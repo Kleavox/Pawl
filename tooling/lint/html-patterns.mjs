@@ -9,9 +9,7 @@ function collect(directory, found = []) {
   for (const entry of readdirSync(directory, { withFileTypes: true })) {
     const path = resolve(directory, entry.name);
     if (entry.isDirectory()) {
-      if (
-        ["node_modules", "dist", ".turbo", ".wrangler"].includes(entry.name)
-      ) {
+      if (["node_modules", "dist", ".wrangler"].includes(entry.name)) {
         continue;
       }
       collect(path, found);

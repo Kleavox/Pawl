@@ -4,17 +4,17 @@ import { once } from "node:events";
 import { createServer } from "node:http";
 import { test } from "node:test";
 
-test("passes when Pawl's own two Workers are healthy, asking no app", async (context) => {
+test("passes when the one Worker is healthy and ready", async (context) => {
   const server = createServer((request, response) => {
     const path = request.url;
 
-    if (path === "/gateway/health") {
-      return json(response, { service: "gateway", status: "ok" });
+    if (path === "/pawl/health") {
+      return json(response, { service: "pawl", status: "ok" });
     }
-    if (path === "/pass/ready") {
-      return json(response, { service: "pass", status: "ready" });
+    if (path === "/pawl/ready") {
+      return json(response, { service: "pawl", status: "ready" });
     }
-    if (path === "/pass/api/oauth/providers") {
+    if (path === "/pawl/api/oauth/providers") {
       return json(response, { google: false, github: false });
     }
     response.writeHead(404);
@@ -33,8 +33,7 @@ test("passes when Pawl's own two Workers are healthy, asking no app", async (con
     env: {
       ...process.env,
       ROOT_DOMAIN: "example.com",
-      GATEWAY_ORIGIN: `${origin}/gateway`,
-      PASS_ORIGIN: `${origin}/pass`,
+      PASS_ORIGIN: `${origin}/pawl`,
       HEALTH_ATTEMPTS: "1",
       HEALTH_DELAY_MS: "0",
     },
@@ -55,6 +54,29 @@ test("passes when Pawl's own two Workers are healthy, asking no app", async (con
   const [exitCode] = await once(child, "exit");
   assert.equal(exitCode, 0, `${stdout}\n${stderr}`);
   assert.match(stdout, /All services passed\./);
+});
+
+test("looks for the one Worker on the pawl host of the root domain when no origin is given", async () => {
+  const env = {
+    ...process.env,
+    ROOT_DOMAIN: "example.invalid",
+    HEALTH_ATTEMPTS: "1",
+    HEALTH_DELAY_MS: "0",
+  };
+  delete env.PASS_ORIGIN;
+  const child = spawn(process.execPath, ["check.mjs"], {
+    cwd: import.meta.dirname,
+    env,
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  let stdout = "";
+  child.stdout.setEncoding("utf8");
+  child.stdout.on("data", (chunk) => {
+    stdout += chunk;
+  });
+  await once(child, "exit");
+  assert.match(stdout, /https:\/\/pawl\.example\.invalid\/health/);
+  assert.doesNotMatch(stdout, /https:\/\/paw\.example\.invalid/);
 });
 
 function json(response, value) {

@@ -5,7 +5,7 @@
     "packages/ui": {
       "ignore": ["scripts/page-css.d.mts"]
     },
-    "apps/pass": {
+    "apps/key": {
       "entry": [
         "index.html",
         "src/entry.tsx",
@@ -14,38 +14,20 @@
       ],
       "vite": false
     },
-    "apps/web": {
-      "entry": [
-        "index.html",
-        "privacy.html",
-        "terms.html",
-        "src/cabinet-entry.tsx",
-        "src/receipt-entry.tsx",
-        "src/prerender.tsx",
-        "vite.config.ts"
-      ],
-      "vite": false
-    },
     "packages/crypto": {
       "ignoreUnresolved": ["../pkg/crypto.js"]
-    },
-    "packages/oidc": {
-      "ignoreUnresolved": ["../pkg/oidc.js"]
-    },
-    "packages/registry": {
-      "ignoreUnresolved": ["../pkg/registry.js"]
     },
     "tooling/e2e": {
       "entry": [
         "playwright.config.ts",
         "prepare.mjs",
         "tests/**/*.ts",
-        "fixture/worker.ts"
+        "fixture/app.ts"
       ],
       "playwright": false
     },
     "worker": {
-      "ignoreDependencies": ["@pawl/pass-app", "@pawl/web-app"]
+      "ignoreDependencies": ["@pawl/key"]
     }
   }
 }

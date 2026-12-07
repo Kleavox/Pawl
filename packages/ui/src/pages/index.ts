@@ -1,4 +1,5 @@
 export { renderConsentPage, type ConsentPageOptions } from "./ConsentPage";
+export { renderLogoutPage, type LogoutPageOptions } from "./LogoutPage";
 export {
   errorCodeCopy,
   renderErrorPage,

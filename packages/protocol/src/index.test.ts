@@ -3,15 +3,14 @@ import { describe, expect, it } from "vitest";
 import {
   accountCredentialSchema,
   loginRequestSchema,
+  preloginResponseSchema,
   registerRequestSchema,
   usernameSchema,
 } from "./index";
 
-const keys = {
+const credential = {
   salt: "s".repeat(16),
   authVerifier: "v".repeat(40),
-  accountPublicKey: "p".repeat(40),
-  wrappedPrivateKey: "w".repeat(40),
 };
 
 describe("Pass protocol v1", () => {
@@ -34,16 +33,37 @@ describe("Pass protocol v1", () => {
     ).toBe(false);
   });
 
-  it("requires a complete Account Credential during registration", () => {
+  it("requires a salt and a verifier, and nothing else, during registration", () => {
     expect(
       registerRequestSchema.safeParse({
         email: "user@example.com",
         username: "pawl_user",
-        keys,
+        credential,
       }).success,
     ).toBe(true);
     expect(
-      accountCredentialSchema.safeParse({ ...keys, salt: "short" }).success,
+      accountCredentialSchema.safeParse({ ...credential, salt: "short" })
+        .success,
+    ).toBe(false);
+    expect(
+      accountCredentialSchema.safeParse({ salt: credential.salt }).success,
+    ).toBe(false);
+  });
+
+  it("refuses a key pair in a credential", () => {
+    expect(
+      accountCredentialSchema.safeParse({
+        ...credential,
+        accountPublicKey: "p".repeat(40),
+        wrappedPrivateKey: "w".repeat(40),
+      }).success,
+    ).toBe(false);
+    expect(
+      registerRequestSchema.safeParse({
+        email: "user@example.com",
+        username: "pawl_user",
+        keys: credential,
+      }).success,
     ).toBe(false);
   });
 });
@@ -57,5 +77,16 @@ describe("usernameSchema", () => {
 
   it("accepts an ordinary username", () => {
     expect(usernameSchema.safeParse("ada_lovelace").success).toBe(true);
+  });
+});
+
+describe("the prelogin answer", () => {
+  it("is always a salt, never a sign that the address has none", () => {
+    expect(
+      preloginResponseSchema.safeParse({ salt: "s".repeat(22) }).success,
+    ).toBe(true);
+    expect(preloginResponseSchema.safeParse({ salt: null }).success).toBe(
+      false,
+    );
   });
 });

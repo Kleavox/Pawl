@@ -1,5 +1,4 @@
 node_modules/
-.turbo/
 .wrangler/
 .cache/
 .pnpm-store/
@@ -16,7 +15,6 @@ coverage/
 
 # Framework output
 .vite/
-/worker/assets/
 
 # Playwright
 test-results/

@@ -21,7 +21,6 @@ manifest; see [Registering apps](#registering-apps).
 | `packages/topology`                                | Canonical hosts, origins, and local ports                                                                                             |
 | `packages/auth`, `config`, `core`, `testing`, `ui` | Shared TypeScript capabilities                                                                                                        |
 | `packages/crypto`, `crates/crypto`                 | Rust/WASM password derivation and streaming encryption                                                                                |
-| `packages/oidc`, `crates/oidc`                     | Rust/WASM ES256 signing and verification, PKCE, pairwise subjects                                                                     |
 | `packages/registry`, `crates/registry`             | Rust/WASM manifest validation and routing                                                                                             |
 | `crates/cli`                                       | The `pawl` operator binary: assets, local configs, deploy, clients, admins                                                            |
 | `tooling`                                          | E2E, the local provider port, health-check, lint, TypeScript, and Vite tooling                                                        |
@@ -114,29 +113,29 @@ pnpm exec wrangler dev --config .wrangler/local/pawl.json --port 8786 --persist-
 pnpm --dir tooling/dev exec wrangler dev
 ```
 
-The rendered config carries a throwaway signing key made for that run. Start
+The rendered config carries two throwaway signing keys (`OIDC_KEY_A`, `OIDC_KEY_B`) made for that run. Start
 each app's own Worker on the `local.port` its manifest entry names.
 
 ## Check
 
-| Command                                                             | Purpose                                                                      |
-| ------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
-| `pnpm build`                                                        | Build all TypeScript applications, Workers, and packages                     |
-| `pnpm test`                                                         | Run workspace unit tests                                                     |
-| `pnpm typecheck`                                                    | Type-check runtime and tooling interfaces with TypeScript 7                  |
-| `pnpm lint`                                                         | Verify formatting, unused files and exports, and async error handling        |
-| `pnpm lint:async`                                                   | Reject async event handlers that discard their failure                       |
-| `pnpm lint:ports`                                                   | Reject a Worker dev port that drifts from `packages/topology`                |
-| `pnpm format:check`                                                 | Verify repository formatting                                                 |
-| `pnpm native:check`                                                 | Validate Rust formatting and tests                                           |
-| `pnpm check`                                                        | Run the complete static, unit, native, and build verification gate           |
-| `pnpm e2e`                                                          | Reset local Wrangler state and test the Worker and the fixture apps          |
-| `pnpm health:check`                                                 | Verify deployed public service health endpoints                              |
-| `pnpm pawl deploy`                                                  | Provision, migrate and deploy the Worker (what the deploy job runs)          |
-| `pnpm pawl manifest check estate.json`                              | Validate a manifest and print where each app sits in the cabinet             |
-| `pnpm pawl manifest pin estate.json`                                | Write the current bay placement into the manifest so it never moves          |
-| `pnpm admin:client -- --id <id> --name <name> --redirect-uri <uri>` | Register an OpenID Connect client; a confidential one prints its secret once |
-| `pnpm admin:promote -- --email <email>`                             | Promote an existing verified account to admin                                |
+| Command                                                   | Purpose                                                                      |
+| --------------------------------------------------------- | ---------------------------------------------------------------------------- |
+| `pnpm build`                                              | Build all TypeScript applications, Workers, and packages                     |
+| `pnpm test`                                               | Run workspace unit tests                                                     |
+| `pnpm typecheck`                                          | Type-check runtime and tooling interfaces with TypeScript 7                  |
+| `pnpm lint`                                               | Verify formatting, unused files and exports, and async error handling        |
+| `pnpm lint:async`                                         | Reject async event handlers that discard their failure                       |
+| `pnpm lint:ports`                                         | Reject a Worker dev port that drifts from `packages/topology`                |
+| `pnpm format:check`                                       | Verify repository formatting                                                 |
+| `pnpm native:check`                                       | Validate Rust formatting and tests                                           |
+| `pnpm check`                                              | Run the complete static, unit, native, and build verification gate           |
+| `pnpm e2e`                                                | Reset local Wrangler state and test the Worker and the fixture apps          |
+| `pnpm health:check`                                       | Verify deployed public service health endpoints                              |
+| `pnpm pawl deploy`                                        | Provision, migrate and deploy the Worker (what the deploy job runs)          |
+| `pnpm pawl manifest check estate.json`                    | Validate a manifest and print where each app sits in the cabinet             |
+| `pnpm pawl manifest pin estate.json`                      | Write the current bay placement into the manifest so it never moves          |
+| `pnpm admin:client -- --name <name> --redirect-uri <uri>` | Register an OpenID Connect client; a confidential one prints its secret once |
+| `pnpm admin:promote -- --email <email>`                   | Promote an existing verified account to admin                                |
 
 `pnpm e2e` registers two fixture apps from `tooling/e2e/fixture/estate.json`
 and boots them as fixture Workers, plus a third relying party on 8792 that
@@ -164,7 +163,7 @@ ships the Worker. **Run workflow** on `Validate` deploys by hand. The job runs
 2. renders the Worker's config from `ROOT_DOMAIN` and `ESTATE_MANIFEST`;
 3. applies D1 migrations;
 4. makes, once, each secret the Worker does not already hold:
-   `OIDC_SIGNING_KEY`, `OIDC_SUB_SECRET`, `IP_HASH_SECRET`, and the cabinet's
+   `OIDC_KEY_A`, `OIDC_KEY_B`, `OIDC_KEY_C` (the signing key ring, below), `OIDC_SUB_SECRET`, `IP_HASH_SECRET`, and the cabinet's
    `OIDC_CLIENT_SECRET`, registering the cabinet as the client `gateway` with
    its hash. They go straight into the Worker's secrets, are never printed, and
    a later deploy keeps them;
@@ -188,6 +187,16 @@ Scripts Edit, Workers KV Storage Edit, D1 Edit and Account Settings Read, and on
 the domain's zone Zone Read, Workers Routes Edit and DNS Edit. A domain still attached to
 another Worker fails the deploy at the route step; detach it in the dashboard
 first.
+
+Signing keys live in a ring of three Worker secrets, `OIDC_KEY_A`, `OIDC_KEY_B`
+and `OIDC_KEY_C`; Cloudflare cannot read a secret back, so D1's
+`settings.signing_slot` names the one that signs and the CLI never reads a key.
+JWKS lists the current slot, the next and the previous, so a fresh key is
+published before it signs and the old one stays until the next rotation.
+`pnpm pawl keys rotate` writes a new key into the previous slot (over stdin,
+never printed) and then moves the pointer one slot on. It refuses a second
+rotation within 24 hours. A deploy makes any missing slot and never overwrites a
+set one.
 
 Deleting the `pawl` Worker deletes its secrets. The next deploy makes new ones,
 and with a new `OIDC_SUB_SECRET` every third-party app sees every person as
@@ -289,11 +298,9 @@ redirect URIs, and no dynamic registration.
 | `POST /oauth/consent`                   | The consent form's answer                                                                                                          |
 | `POST /oauth/token`                     | Code for tokens; refresh for third-party clients                                                                                   |
 | `GET /oauth/userinfo`                   | Claims for the access token's scopes                                                                                               |
-| `GET /oauth/jwks.json`                  | The current and previous public signing keys                                                                                       |
+| `GET /oauth/jwks.json`                  | The ring's public signing keys: current, next, previous                                                                            |
 | `POST /oauth/revoke`                    | Revoke an access or refresh token, and with it the grant                                                                           |
-| `POST /oauth/logout`                    | End this browser's Pawl session (`end_session_endpoint`)                                                                           |
-| `GET`/`POST /oauth/connect`             | Consent to an outside app from the cabinet, before its card can be asked                                                           |
-| `POST /oauth/subjects`                  | Which of a client's subjects still exist (`pawl_subjects_endpoint`)                                                                |
+| `GET`, `POST /oauth/logout`             | RP-initiated logout (`end_session_endpoint`); tells each client with a back-channel address                                        |
 
 Every response carries `X-Clacks-Overhead: GNU Terry Pratchett`. Pawl's own
 answers, on both hosts, also carry `Strict-Transport-Security` (no
@@ -307,19 +314,34 @@ either way, and the Privacy receipt promises no analytics).
 `GET /.well-known/security.txt` (RFC 9116) names the privacy contact on both
 hosts.
 
-`/oauth/logout` is a form POST, so a cross-site page cannot sign anyone out: the
-`SameSite=Lax` session cookie never rides a cross-site POST. It returns to
-`post_logout_redirect_uri` only when that URI's origin is the origin of one of
-the client's registered redirect URIs, and to Pawl's own page otherwise.
+`/oauth/logout` ends the session only on intent. A `GET` with an
+`id_token_hint` made in the current session signs out at once and answers 302 to
+the client's registered `post_logout_redirect_uri` (exact match, `state` handed
+back), or shows a signed-out page when none is registered. Any other `GET`
+shows a page whose button is a same-origin form `POST`, so a link or an image
+cannot sign anyone out; the `SameSite=Lax` session cookie never rides a
+cross-site `POST` either. A `POST` returns to the registered address, or to
+Pawl's own page. A hint may be expired, but must be a Pawl ID token for the
+client, with the session's `sid`.
 
-A first-party access token also names the Pawl session it was made in (`sid`).
+Every session that ends (sign-out, signing a device out, signing out everywhere,
+a password reset, deleting the account) is told to each client that session
+signed in to (recorded when its code is exchanged) that still has a live grant
+and a registered back-channel address: Pawl posts `logout_token=<jwt>`
+(`typ: logout+jwt`; `iss`, `aud`, `iat`, `exp` 120 s later, `jti`, `sub`, `sid`,
+`events`; never a `nonce`) after the answer is sent (`waitUntil`), with 5 s per
+attempt (the clock starts when its connection does; at most six at a time) and
+one retry after 1 s, never following a redirect. A failure is
+recorded in `auth_events` as `backchannel_logout_failed` with the client id.
+
+Every ID token, a refresh's included, and a first-party access token, names the Pawl session it was made in (`sid`): a value of its own for each client, never the session's id at Pawl. A third-party client's refresh token is tied to the session its code was exchanged in, and stops working when that session is revoked, reaches its absolute end (30 days), its owner is disabled or the person's sessions are invalidated (password reset); idle time at Pawl alone does not end it, and a refresh never lengthens the session.
 The gateway renews its own expired token in-process
 (`POST pass.internal/internal/renew`) for as long as that session lives, so the
 cabinet never redirects to stay signed in, and signing out of Pawl, revoking
 the device or changing the password ends the cabinet's session at its next
 renewal.
 
-A client registered `--first-party` skips consent, receives the account id as
+A client registered with trust `first_party` skips consent, receives the account id as
 `sub`, gets no refresh token, and finds the person in its access token: `role`,
 `preferred_username` with the `profile` scope, and `email` with
 `email_verified` under the `email` scope when the address is verified. A
@@ -358,32 +380,28 @@ The cabinet sends e-mailed codes to Pawl itself, so the Pawl session lands on
 as the client `gateway`. Any other app is registered once by hand:
 
 ```bash
-pnpm admin:client -- --id <id> --name <name> --redirect-uri https://<app>/auth/callback [--first-party]
+pnpm admin:client -- --name <name> --redirect-uri https://<app>/auth/callback [--trust first_party]
 ```
 
 and its printed secret goes where that app reads it. `pawl` finds the D1
 database `pawl` by name, so it needs only `wrangler login`.
 
-### Outside apps
+### The client registry
 
-An app that runs somewhere else, behind its own address, is registered from
-`paw.` instead: an admin opens **Account → Registered apps → New app** and gives
-its title, its address (an origin), a label, who may take its bay, its return
-address and whether it **shows a card on the cabinet**. Pawl makes a
-third-party confidential client whose id is the app's key, shows its secret
-once, and puts the app in a bay that links to its address. Registering and
-removing need a sign-in within the last 15 minutes; both are audited.
-**Remove** deletes the client, and with it every grant.
-
-The registry checks the stored apps together with the manifest, so an outside
-app can never take a key, label or address the manifest already uses. When Pawl
-cannot list them, the cabinet shows the manifest alone.
-
-`POST /oauth/subjects` takes `{ "subjects": [...] }` (at most 1000) with the
-client's Basic credentials and answers `{ "live": [...] }`: the subjects of
-that client whose account still exists and still has a grant. An app that asks
-now and then can end what it gave a person who deleted their account or
-disconnected it.
+`oauth_clients` is the only registry. Every client has a **trust**: `first_party`
+skips consent, `outside` asks once on `/oauth/authorize`. The owner registers
+clients from **Account → Registered apps**, over `/api/registry/clients`
+(`GET`, `POST`, `PATCH /:id`, `DELETE /:id`, owner session only), or with
+`pnpm admin:client` (`--trust`, `--post-logout`, `--backchannel`). A client has
+a 12-character random id (lowercase base32: `a-z` and `2-7`), redirect and
+post-logout addresses (`https`, or `http` on `localhost` and `127.0.0.1`, no
+fragment), an optional back-channel logout address (`https`, or
+`http://localhost`) and, when confidential, a secret that is shown once and
+stored only as its hash. All redirect addresses share one host, and that host
+is the client's pairwise sector: it never changes, and neither do its trust or
+its type (confidential or public), because they decide how its subjects are
+made. A host with a dot at its end is refused. `DELETE` disables the client and
+revokes its grants.
 
 ### Signing in to an app behind Cloudflare Access
 
@@ -394,7 +412,7 @@ PKCE, which is what Pawl serves.
 1. Register Access as a client, with your Zero Trust team name:
 
    ```bash
-   pnpm admin:client -- --id <app>-access --name "<App>" --redirect-uri https://<team>.cloudflareaccess.com/cdn-cgi/access/callback
+   pnpm admin:client -- --name "<App>" --redirect-uri https://<team>.cloudflareaccess.com/cdn-cgi/access/callback
    ```
 
 2. In Zero Trust → Settings → Authentication → Login methods, add

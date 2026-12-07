@@ -146,9 +146,9 @@ mod tests {
             find(d1, "name", "pawl", "uuid").unwrap().as_deref(),
             Some("b")
         );
-        let kv = "Listing namespaces\n[{\"id\":\"k1\",\"title\":\"pawl\"}]";
+        let noisy = "Listing databases\n[{\"uuid\":\"k1\",\"name\":\"pawl\"}]";
         assert_eq!(
-            find(kv, "title", "pawl", "id").unwrap().as_deref(),
+            find(noisy, "name", "pawl", "uuid").unwrap().as_deref(),
             Some("k1")
         );
         assert_eq!(find("[]", "name", "pawl", "uuid").unwrap(), None);

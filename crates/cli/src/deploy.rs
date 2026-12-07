@@ -2,10 +2,9 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::{env, fs};
 
-use crate::client::{self, Registration};
 use crate::d1::{self, capture, find, scratch, wrangler};
-use crate::render::{self, CLIENT_ID, Production, WORKER};
-use crate::{admin, keygen, root};
+use crate::render::{self, Production, WORKER};
+use crate::{admin, keygen, root, rotate};
 
 const REQUIRED: [&str; 4] = [
     "CLOUDFLARE_API_TOKEN",
@@ -23,11 +22,12 @@ pub const OUTSIDE: [&str; 6] = [
     "GITHUB_CLIENT_SECRET",
 ];
 
-pub const MADE: [&str; 4] = [
-    "OIDC_SIGNING_KEY",
+pub const MADE: [&str; 5] = [
+    "OIDC_KEY_A",
+    "OIDC_KEY_B",
+    "OIDC_KEY_C",
     "OIDC_SUB_SECRET",
     "IP_HASH_SECRET",
-    "OIDC_CLIENT_SECRET",
 ];
 
 pub fn missing_settings(get: impl Fn(&str) -> Option<String>) -> Vec<&'static str> {
@@ -69,43 +69,18 @@ pub fn to_make(held: &[String]) -> Vec<&'static str> {
         .collect()
 }
 
+fn clock_for(made: &[&str]) -> Option<&'static str> {
+    made.iter()
+        .any(|name| name.starts_with("OIDC_KEY_"))
+        .then_some(rotate::ROTATED_SQL)
+}
+
 fn make(name: &str) -> String {
-    if name == "OIDC_SIGNING_KEY" {
+    if name.starts_with("OIDC_KEY_") {
         keygen::generate().signing_key
     } else {
         keygen::secret()
     }
-}
-
-fn redirect_uris(root_domain: &str) -> Vec<String> {
-    vec![format!("https://{root_domain}/auth/callback")]
-}
-
-pub fn cabinet_client(root_domain: &str, secret: &str) -> Result<String, String> {
-    let insert = client::prepare(
-        &Registration {
-            id: CLIENT_ID.into(),
-            name: "Cabinet".into(),
-            redirect_uris: redirect_uris(root_domain),
-            first_party: true,
-            confidential: true,
-            scopes: vec!["openid".into(), "email".into(), "profile".into()],
-            sector: None,
-        },
-        Some(secret),
-    )?;
-    Ok(format!(
-        "{insert} ON CONFLICT(id) DO UPDATE SET secret_hash = excluded.secret_hash, redirect_uris = excluded.redirect_uris"
-    ))
-}
-
-pub fn cabinet_redirect(root_domain: &str) -> Result<String, String> {
-    let uris =
-        serde_json::to_string(&redirect_uris(root_domain)).map_err(|error| error.to_string())?;
-    Ok(format!(
-        "UPDATE oauth_clients SET redirect_uris = '{}' WHERE id = '{CLIENT_ID}'",
-        uris.replace('\'', "''")
-    ))
 }
 
 fn status(args: &[&str]) -> Result<(), String> {
@@ -217,20 +192,11 @@ pub fn run() -> Result<(), String> {
         "uuid",
         "D1 database",
     )?;
-    let kv_id = found_or_created(
-        &["kv", "namespace", "list"],
-        &["kv", "namespace", "create", WORKER],
-        "title",
-        "id",
-        "KV namespace",
-    )?;
 
     let config = render::production(&Production {
         account_id: &setting("CLOUDFLARE_ACCOUNT_ID"),
         root_domain: &root_domain,
-        manifest: &setting("ESTATE_MANIFEST"),
         d1_id: &d1_id,
-        kv_id: &kv_id,
         compatibility_date: &render::compatibility_date(&root_dir)?,
     })?;
     let out = root_dir.join(".wrangler/deploy");
@@ -248,6 +214,7 @@ pub fn run() -> Result<(), String> {
         "--config",
         &config_path,
     ])?;
+    d1::run(rotate::SEED_SQL, false)?;
 
     let held = held_secrets(capture(&[
         "secret", "list", "--name", WORKER, "--format", "json",
@@ -256,19 +223,14 @@ pub fn run() -> Result<(), String> {
         .into_iter()
         .map(|name| (name, make(name)))
         .collect();
-    match made.get("OIDC_CLIENT_SECRET") {
-        Some(secret) => d1::run(&cabinet_client(&root_domain, secret)?, false)?,
-        None => d1::run(&cabinet_redirect(&root_domain)?, false)?,
+    if let Some(sql) = clock_for(&made.keys().copied().collect::<Vec<_>>()) {
+        d1::run(sql, false)?;
     }
 
     let mut secrets: BTreeMap<String, String> = OUTSIDE
         .iter()
         .map(|name| ((*name).to_owned(), setting(name)))
         .collect();
-    let previous = setting("OIDC_PREVIOUS_SIGNING_KEY");
-    if !previous.is_empty() {
-        secrets.insert("OIDC_PREVIOUS_SIGNING_KEY".into(), previous);
-    }
     for (name, value) in &made {
         secrets.insert((*name).to_owned(), value.clone());
     }
@@ -303,6 +265,10 @@ pub fn run() -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use base64::Engine;
+    use base64::engine::general_purpose::STANDARD;
+    use p256::SecretKey;
+    use p256::pkcs8::DecodePrivateKey;
 
     #[test]
     fn names_every_missing_setting_at_once() {
@@ -311,7 +277,6 @@ mod tests {
         assert!(missing.contains(&"CLOUDFLARE_ACCOUNT_ID"));
         assert!(missing.contains(&"TURNSTILE_SECRET_KEY"));
         assert!(!missing.contains(&"ROOT_DOMAIN"));
-        assert!(!missing.contains(&"ESTATE_MANIFEST"));
         assert!(missing.contains(&"ADMIN_EMAIL"));
         assert!(missing_settings(|_| Some("  ".into())).contains(&"ROOT_DOMAIN"));
     }
@@ -319,10 +284,15 @@ mod tests {
     #[test]
     fn makes_only_what_the_worker_does_not_hold() {
         assert_eq!(to_make(&[]), MADE.to_vec());
-        let held = vec!["OIDC_SIGNING_KEY".to_owned(), "RESEND_API_KEY".to_owned()];
+        let held = vec!["OIDC_KEY_B".to_owned(), "RESEND_API_KEY".to_owned()];
         assert_eq!(
             to_make(&held),
-            ["OIDC_SUB_SECRET", "IP_HASH_SECRET", "OIDC_CLIENT_SECRET"]
+            [
+                "OIDC_KEY_A",
+                "OIDC_KEY_C",
+                "OIDC_SUB_SECRET",
+                "IP_HASH_SECRET"
+            ]
         );
         let all: Vec<String> = MADE.iter().map(|name| (*name).to_owned()).collect();
         assert!(to_make(&all).is_empty());
@@ -330,11 +300,8 @@ mod tests {
 
     #[test]
     fn reads_the_secret_names_a_worker_holds_and_treats_a_missing_worker_as_none() {
-        let listed = r#"[{"name":"OIDC_SIGNING_KEY","type":"secret_text"}]"#;
-        assert_eq!(
-            held_secrets(Ok(listed.into())).unwrap(),
-            ["OIDC_SIGNING_KEY"]
-        );
+        let listed = r#"[{"name":"OIDC_KEY_A","type":"secret_text"}]"#;
+        assert_eq!(held_secrets(Ok(listed.into())).unwrap(), ["OIDC_KEY_A"]);
         assert!(
             held_secrets(Err(
                 "This Worker does not exist on your account. [code: 10007]".into()
@@ -354,26 +321,6 @@ mod tests {
     }
 
     #[test]
-    fn registers_the_cabinet_with_the_hash_of_its_secret_and_survives_a_rerun() {
-        let sql = cabinet_client("product.test", "the-secret").unwrap();
-        assert!(sql.starts_with("INSERT INTO oauth_clients"));
-        assert!(sql.contains(&client::hash("the-secret")));
-        assert!(!sql.contains("the-secret"));
-        assert!(sql.contains("https://product.test/auth/callback"));
-        assert!(sql.ends_with(
-            "ON CONFLICT(id) DO UPDATE SET secret_hash = excluded.secret_hash, redirect_uris = excluded.redirect_uris"
-        ));
-    }
-
-    #[test]
-    fn keeps_the_cabinets_redirect_in_step_with_the_domain() {
-        assert_eq!(
-            cabinet_redirect("product.test").unwrap(),
-            r#"UPDATE oauth_clients SET redirect_uris = '["https://product.test/auth/callback"]' WHERE id = 'gateway'"#
-        );
-    }
-
-    #[test]
     fn promotes_only_an_account_whose_address_is_verified() {
         let unverified = serde_json::json!({ "role": "USER", "email_verified_at": null });
         assert!(refusal(Some(&unverified)).unwrap().contains("not verified"));
@@ -386,8 +333,46 @@ mod tests {
     }
 
     #[test]
-    fn makes_a_signing_key_the_provider_can_read_and_fresh_secrets_otherwise() {
-        assert!(oidc::public_jwk(&make("OIDC_SIGNING_KEY")).is_ok());
+    fn makes_a_signing_key_for_every_slot_and_fresh_secrets_otherwise() {
+        for slot in rotate::SLOTS {
+            let der = STANDARD
+                .decode(make(&rotate::secret_name(slot)))
+                .expect("base64");
+            assert!(SecretKey::from_pkcs8_der(&der).is_ok(), "{slot}");
+        }
         assert_ne!(make("OIDC_SUB_SECRET"), make("OIDC_SUB_SECRET"));
+        assert_ne!(make("OIDC_KEY_A"), make("OIDC_KEY_A"));
+    }
+
+    #[test]
+    fn starts_the_rotation_clock_whenever_it_makes_a_signing_key() {
+        for slot in rotate::SLOTS {
+            let made = [rotate::secret_name(slot)];
+            let names: Vec<&str> = made.iter().map(String::as_str).collect();
+            assert_eq!(clock_for(&names), Some(rotate::ROTATED_SQL), "{slot}");
+        }
+        assert_eq!(
+            clock_for(&["OIDC_KEY_A", "OIDC_KEY_B", "OIDC_KEY_C", "OIDC_SUB_SECRET"]),
+            Some(rotate::ROTATED_SQL)
+        );
+        assert!(rotate::ROTATED_SQL.contains("'rotated_at'"));
+        assert!(rotate::ROTATED_SQL.contains("strftime('%Y-%m-%dT%H:%M:%fZ', 'now')"));
+    }
+
+    #[test]
+    fn leaves_the_rotation_clock_alone_when_it_makes_no_signing_key() {
+        assert_eq!(clock_for(&[]), None);
+        assert_eq!(clock_for(&["OIDC_SUB_SECRET", "IP_HASH_SECRET"]), None);
+    }
+
+    #[test]
+    fn makes_the_slots_the_ring_names_and_no_retired_key() {
+        for slot in rotate::SLOTS {
+            assert!(MADE.contains(&rotate::secret_name(slot).as_str()), "{slot}");
+        }
+        assert!(!MADE.iter().any(|name| name.contains("SIGNING_KEY")));
+        let held: Vec<String> = ["OIDC_KEY_A", "OIDC_KEY_C"].map(str::to_owned).to_vec();
+        assert!(to_make(&held).contains(&"OIDC_KEY_B"));
+        assert!(!to_make(&held).contains(&"OIDC_KEY_A"));
     }
 }

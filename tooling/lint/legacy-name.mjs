@@ -6,11 +6,6 @@ import { fileURLToPath } from "node:url";
 const OLD = ["kle", "avox"].join("");
 const SHORT = ["k", "vx"].join("");
 const PATTERN = new RegExp(`${OLD}|\\b${SHORT}\\b`, "iu");
-const FROZEN_FILE = "packages/crypto/src/index.ts";
-const FROZEN_LINE = new RegExp(
-  `^const HKDF_(MK|AUTH|SEAL)_INFO = new TextEncoder\\(\\)\\.encode\\("${OLD}/(mk|auth|seal)/v1"\\);$`,
-  "u",
-);
 
 export function findLegacyNames(root, files) {
   const hits = [];
@@ -22,10 +17,8 @@ export function findLegacyNames(root, files) {
       continue;
     }
     const lines = text.split(/\r?\n/u);
-    const count = lines.filter(
-      (line) =>
-        PATTERN.test(line.replace(/<[^>]*>/gu, "")) &&
-        !(file === FROZEN_FILE && FROZEN_LINE.test(line.trim())),
+    const count = lines.filter((line) =>
+      PATTERN.test(line.replace(/<[^>]*>/gu, "")),
     ).length;
     if (count > 0) hits.push({ file, count });
   }

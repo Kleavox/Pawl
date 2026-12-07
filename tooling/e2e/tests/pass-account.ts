@@ -1,10 +1,8 @@
 import { execSync } from "node:child_process";
-import { rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { createHash } from "node:crypto";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, type Locator, type Page } from "@playwright/test";
-import { localWorkerOrigin } from "@pawl/topology";
 
 const repoRoot = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -14,7 +12,9 @@ const repoRoot = path.resolve(
 );
 
 const passDir = path.join(repoRoot, "worker");
-const PASS = localWorkerOrigin("pass", "localhost");
+
+export const PROVIDER = "http://localhost:8787";
+export const RELYING_PARTY = "http://localhost:8790";
 
 export const PROBE_PASSWORD = "probe-password-1";
 
@@ -27,51 +27,25 @@ export function passSql(command: string): void {
   );
 }
 
-export function passQuery(command: string): Record<string, unknown>[] {
-  const output = execSync(
-    `pnpm exec wrangler d1 execute local-pawl --local --json --command "${command}"`,
-    { cwd: passDir, stdio: "pipe" },
-  ).toString();
-  const parsed = JSON.parse(output.slice(output.indexOf("["))) as {
-    results?: Record<string, unknown>[];
-  }[];
-  return parsed[0]?.results ?? [];
+export function clearRateLimits(): void {
+  passSql("DELETE FROM rate_hits");
 }
 
-export function clearRateLimits(): void {
-  let listed = "";
-  try {
-    listed = execSync(
-      "pnpm exec wrangler kv key list --binding SESSIONS --local --prefix rate:",
-      { cwd: passDir, stdio: "pipe" },
-    ).toString();
-  } catch {
-    return;
-  }
-  const start = listed.indexOf("[");
-  if (start < 0) return;
-  let keys: Array<{ name: string }> = [];
-  try {
-    keys = JSON.parse(listed.slice(start)) as Array<{ name: string }>;
-  } catch {
-    return;
-  }
-  const stale = keys
-    .map((key) => key.name)
-    .filter((name) => name.startsWith("rate:"));
-  if (stale.length === 0) return;
-  const list = path.join(tmpdir(), `pawl-rate-keys-${process.pid}.json`);
-  writeFileSync(list, JSON.stringify(stale));
-  try {
-    execSync(
-      `pnpm exec wrangler kv bulk delete --binding SESSIONS --local --force "${list}"`,
-      { cwd: passDir, stdio: "pipe" },
-    );
-  } catch {
-    return;
-  } finally {
-    rmSync(list, { force: true });
-  }
+export function setCode(
+  email: string,
+  purpose: "otp" | "confirm" = "otp",
+  code = "123456",
+): string {
+  const address = email.trim().toLowerCase();
+  const sha = (text: string) =>
+    createHash("sha256").update(text).digest("base64url");
+  passSql(
+    `INSERT INTO otp_codes (key, code_hash, attempts, expires_at) ` +
+      `VALUES ('${purpose}:${sha(address)}', '${sha(`${address}:${code}`)}', 0, ${Date.now() + 600_000}) ` +
+      `ON CONFLICT(key) DO UPDATE SET code_hash = excluded.code_hash, ` +
+      `attempts = 0, expires_at = excluded.expires_at`,
+  );
+  return code;
 }
 
 export function view(target: Page, name: string): Locator {
@@ -92,6 +66,46 @@ export async function openSection(
   await expect(view(target, name.toLowerCase())).toBeVisible();
 }
 
+export async function reachCode(
+  target: Page,
+  email = `otpprobe-${Date.now().toString().slice(-6)}@example.com`,
+): Promise<string> {
+  if (!(await view(target, "methods").isVisible())) {
+    await target.goto(`${PROVIDER}/`);
+  }
+  await view(target, "methods").locator("[data-method='email']").click();
+  await view(target, "email").locator("#code-email").fill(email);
+  await view(target, "email")
+    .getByRole("button", { name: "Send code" })
+    .click();
+  await expect(view(target, "code")).toBeVisible({ timeout: 20_000 });
+  return email;
+}
+
+export async function typeCode(target: Page, code: string): Promise<void> {
+  for (const digit of code) {
+    await target.locator(`[data-key='${digit}']`).click();
+  }
+}
+
+export async function confirmByCode(
+  target: Page,
+  account: PassAccount,
+  ask: () => Promise<void>,
+): Promise<void> {
+  const started = target.waitForResponse(
+    (response) => response.url().endsWith("/api/confirm/otp/start"),
+    { timeout: 20_000 },
+  );
+  await ask();
+  await expect(view(target, "code")).toBeVisible({ timeout: 20_000 });
+  await expect(target.locator("[data-screen]")).toHaveText("CONFIRM CODE 0/6");
+  await started;
+  setCode(account.email, "confirm");
+  await typeCode(target, "123456");
+  await goKey(target).click();
+}
+
 export async function freshAccount(
   target: Page,
   label: string,
@@ -103,7 +117,7 @@ export async function freshAccount(
     user: `${label}${stamp}`.slice(0, 20),
     email: `${label}-${stamp}@example.com`,
   };
-  await target.goto(`${PASS}/`);
+  await target.goto(`${PROVIDER}/`);
   await view(target, "methods")
     .getByRole("button", { name: "Create one" })
     .click();
@@ -140,21 +154,10 @@ export async function submitPassword(
 export async function signIn(
   target: Page,
   account: PassAccount,
-  origin: string = PASS,
+  origin: string = PROVIDER,
 ): Promise<void> {
-  clearRateLimits();
   await submitPassword(target, origin, account.email, PROBE_PASSWORD);
   await expect(
     view(target, "account").getByRole("heading", { name: account.user }),
   ).toBeVisible({ timeout: 20000 });
-}
-
-export async function signedInAs(
-  target: Page,
-  label: string,
-  role: "USER" | "ADMIN",
-): Promise<PassAccount> {
-  const account = await freshAccount(target, label, role);
-  await signIn(target, account);
-  return account;
 }

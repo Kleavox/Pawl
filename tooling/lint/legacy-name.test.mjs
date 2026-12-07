@@ -32,31 +32,16 @@ test("finds the old name in any case and its abbreviation", () => {
   ]);
 });
 
-test("allows exactly the three frozen key-derivation labels", () => {
+test("flags an old key-derivation label in the crypto file like anywhere else", () => {
   const root = tree({
-    "packages/crypto/src/index.ts": [
-      `const HKDF_MK_INFO = new TextEncoder().encode("${OLD}/mk/v1");`,
-      `const HKDF_AUTH_INFO = new TextEncoder().encode("${OLD}/auth/v1");`,
-      `const HKDF_SEAL_INFO = new TextEncoder().encode("${OLD}/seal/v1");`,
-    ].join("\n"),
-  });
-  assert.deepEqual(findLegacyNames(root, ["packages/crypto/src/index.ts"]), []);
-});
-
-test("does not allow the frozen label anywhere else", () => {
-  const root = tree({
+    "packages/crypto/src/index.ts": `const HKDF_MK_INFO = new TextEncoder().encode("${OLD}/mk/v1");`,
     "other.ts": `const HKDF_MK_INFO = new TextEncoder().encode("${OLD}/mk/v1");`,
   });
-  assert.equal(findLegacyNames(root, ["other.ts"]).length, 1);
-});
-
-test("does not allow a fourth label in the crypto file", () => {
-  const root = tree({
-    "packages/crypto/src/index.ts": `const D = "${OLD}/other/v1";`,
-  });
-  assert.equal(
-    findLegacyNames(root, ["packages/crypto/src/index.ts"]).length,
-    1,
+  assert.deepEqual(
+    findLegacyNames(root, ["packages/crypto/src/index.ts", "other.ts"]).map(
+      (hit) => hit.file,
+    ),
+    ["packages/crypto/src/index.ts", "other.ts"],
   );
 });
 

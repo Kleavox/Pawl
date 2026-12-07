@@ -41,8 +41,6 @@ export const accountCredentialSchema = z
   .object({
     salt: z.string().min(16).max(128),
     authVerifier: z.string().min(40).max(128),
-    accountPublicKey: z.string().min(40).max(512),
-    wrappedPrivateKey: z.string().min(40).max(512),
   })
   .strict();
 
@@ -50,7 +48,7 @@ export const registerRequestSchema = z
   .object({
     email: emailSchema,
     username: usernameSchema,
-    keys: accountCredentialSchema,
+    credential: accountCredentialSchema,
   })
   .strict();
 
@@ -73,7 +71,7 @@ export const tokenActionRequestSchema = z
 export const resetCredentialRequestSchema = z
   .object({
     token: tokenSchema,
-    keys: accountCredentialSchema,
+    credential: accountCredentialSchema,
   })
   .strict();
 
@@ -92,13 +90,13 @@ export const accountUpdateRequestSchema = z
 export const accountSetupRequestSchema = z
   .object({
     username: usernameSchema,
-    keys: accountCredentialSchema.optional(),
+    credential: accountCredentialSchema.optional(),
   })
   .strict();
 
 export const oauthLinkRequestSchema = z.object({ token: tokenSchema }).strict();
 export const accountCredentialRequestSchema = z
-  .object({ keys: accountCredentialSchema })
+  .object({ credential: accountCredentialSchema })
   .strict();
 export const accountDeleteRequestSchema = z
   .object({ confirmEmail: emailSchema })
@@ -120,14 +118,15 @@ export const passSessionResponseSchema = z.discriminatedUnion("authenticated", [
   }),
 ]);
 
-export const preloginResponseSchema = z.object({ salt: z.string().nullable() });
+export const preloginResponseSchema = z.object({ salt: z.string() });
 
 export const deviceSessionSchema = z.object({
   id: z.string().min(1),
   createdAt: z.string(),
+  lastSeenAt: z.string(),
   expiresAt: z.string(),
-  userAgent: z.string().nullable(),
-  ip: z.string().nullable(),
+  device: z.string().nullable(),
+  place: z.string().nullable(),
   current: z.boolean(),
 });
 
@@ -140,3 +139,23 @@ export type RegisterRequest = z.infer<typeof registerRequestSchema>;
 export type LoginRequest = z.infer<typeof loginRequestSchema>;
 export type PassSessionResponse = z.infer<typeof passSessionResponseSchema>;
 export type DeviceSession = z.infer<typeof deviceSessionSchema>;
+
+export type DeployEnvironment = "development" | "preview" | "production";
+
+export interface Identity {
+  id: string;
+  email: string;
+  username: string | null;
+  role: "ADMIN" | "USER";
+}
+
+export type ConfirmMethod =
+  "password" | "code" | "google" | "github" | "passkey";
+
+export interface SessionIdentity {
+  identity: Identity;
+  sessionId: string;
+  expiresAt: string;
+  confirmedAt: string | null;
+  confirmedBy: ConfirmMethod | null;
+}

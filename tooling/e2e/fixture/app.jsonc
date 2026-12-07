@@ -1,0 +1,19 @@
+{
+  "name": "local-app",
+  "main": "app.ts",
+  "compatibility_date": "2026-06-05",
+  "dev": {
+    "port": 8790,
+  },
+  "workers_dev": true,
+  "preview_urls": false,
+  "vars": {
+    "APP_KEY": "app",
+    "PUBLIC_ORIGIN": "http://localhost:8790",
+    "PROVIDER": "http://localhost:8787",
+    "CLIENT_ID": "fixture-app",
+    "OUTSIDE_ID": "fixture-outside",
+    "SECRET_ID": "fixture-secret",
+    "CLIENT_SECRET": "fixture-secret-value",
+  },
+}

@@ -1,19 +1,31 @@
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use rand_core::{OsRng, RngCore};
 use sha2::{Digest, Sha256};
 
 pub struct Registration {
     pub id: String,
     pub name: String,
     pub redirect_uris: Vec<String>,
-    pub first_party: bool,
+    pub post_logout_redirect_uris: Vec<String>,
+    pub backchannel_logout_uri: Option<String>,
+    pub trust: String,
     pub confidential: bool,
     pub scopes: Vec<String>,
-    pub sector: Option<String>,
 }
 
 const OFFERED_SCOPES: [&str; 3] = ["openid", "email", "profile"];
-const LOOPBACK: [&str; 3] = ["127.0.0.1", "localhost", "[::1]"];
+const LOOPBACK: [&str; 2] = ["127.0.0.1", "localhost"];
+const ID_ALPHABET: &[u8; 32] = b"abcdefghijklmnopqrstuvwxyz234567";
+
+pub fn new_id() -> String {
+    let mut bytes = [0u8; 12];
+    OsRng.fill_bytes(&mut bytes);
+    bytes
+        .iter()
+        .map(|byte| char::from(ID_ALPHABET[usize::from(byte & 31)]))
+        .collect()
+}
 
 fn quoted(value: &str) -> String {
     format!("'{}'", value.replace('\'', "''"))
@@ -33,8 +45,37 @@ fn slug(id: &str) -> bool {
         && bytes[bytes.len() - 1] != b'-'
 }
 
-fn authority(uri: &str) -> Result<String, String> {
-    let not_a_url = || format!("Redirect URI is not a URL: {uri}");
+fn dotted_quad(host: &str) -> bool {
+    let parts: Vec<&str> = host.split('.').collect();
+    parts.len() == 4
+        && parts.iter().all(|part| {
+            !part.is_empty()
+                && part.bytes().all(|byte| byte.is_ascii_digit())
+                && (part.len() == 1 || !part.starts_with('0'))
+                && part.parse::<u8>().is_ok()
+        })
+}
+
+fn is_port(port: &str) -> bool {
+    port.bytes().all(|byte| byte.is_ascii_digit()) && port.parse::<u16>().is_ok_and(|port| port > 0)
+}
+
+fn plain_host(host: &str) -> bool {
+    if host.is_empty()
+        || host.ends_with('.')
+        || !host
+            .bytes()
+            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || b".-".contains(&byte))
+    {
+        return false;
+    }
+    let last = host.rsplit('.').next().unwrap_or_default();
+    let number = last.bytes().all(|byte| byte.is_ascii_digit()) || last.starts_with("0x");
+    !number || dotted_quad(host)
+}
+
+fn split(uri: &str) -> Result<(String, String), String> {
+    let not_a_url = || format!("Not a URL: {uri}");
     if uri
         .chars()
         .any(|character| character.is_whitespace() || character.is_control())
@@ -43,23 +84,47 @@ fn authority(uri: &str) -> Result<String, String> {
     }
     let (scheme, rest) = uri.split_once("://").ok_or_else(not_a_url)?;
     if uri.contains('*') {
-        return Err(format!("Redirect URI may not contain a wildcard: {uri}"));
+        return Err(format!("A wildcard is not allowed: {uri}"));
     }
     if uri.contains('#') {
-        return Err(format!("Redirect URI may not carry a fragment: {uri}"));
+        return Err(format!("A fragment is not allowed: {uri}"));
     }
     let authority = rest.split(['/', '?']).next().unwrap_or_default();
-    if authority.is_empty() {
+    if authority.is_empty() || authority.contains('@') {
         return Err(not_a_url());
     }
-    let host = match authority.find(']') {
-        Some(end) if authority.starts_with('[') => &authority[..=end],
-        _ => authority.split(':').next().unwrap_or_default(),
+    let (host, port) = match authority.split_once(':') {
+        Some((host, port)) => (host, Some(port)),
+        None => (authority, None),
     };
-    match scheme.to_ascii_lowercase().as_str() {
-        "https" => Ok(authority.to_owned()),
-        "http" if LOOPBACK.contains(&host) => Ok(authority.to_owned()),
-        _ => Err(format!("Redirect URI must be https: {uri}")),
+    if port.is_some_and(|port| !is_port(port)) {
+        return Err(format!("The port must be digits from 1 to 65535: {uri}"));
+    }
+    let host = host.to_ascii_lowercase();
+    if !plain_host(&host) {
+        return Err(format!(
+            "The host must be plain ASCII letters, digits, dots and dashes, with no dot at the end and an IP address only as a dotted quad: {uri}"
+        ));
+    }
+    Ok((scheme.to_ascii_lowercase(), host))
+}
+
+fn host(uri: &str) -> Result<String, String> {
+    let (scheme, host) = split(uri)?;
+    match scheme.as_str() {
+        "https" => Ok(host),
+        "http" if LOOPBACK.contains(&host.as_str()) => Ok(host),
+        _ => Err(format!("Must be https: {uri}")),
+    }
+}
+
+fn backchannel(uri: &str) -> Result<(), String> {
+    let (scheme, host) = split(uri)?;
+    match (scheme.as_str(), host.as_str()) {
+        ("https", _) | ("http", "localhost") => Ok(()),
+        _ => Err(format!(
+            "The back-channel URI must be https (or http://localhost): {uri}"
+        )),
     }
 }
 
@@ -74,11 +139,26 @@ pub fn prepare(input: &Registration, secret: Option<&str>) -> Result<String, Str
     if input.redirect_uris.is_empty() {
         return Err("A client needs at least one redirect URI.".into());
     }
-    let authorities = input
+    if !["first_party", "outside"].contains(&input.trust.as_str()) {
+        return Err(format!(
+            "Trust is first_party or outside, not {}.",
+            input.trust
+        ));
+    }
+    let hosts = input
         .redirect_uris
         .iter()
-        .map(|uri| authority(uri))
+        .map(|uri| host(uri))
         .collect::<Result<Vec<_>, _>>()?;
+    if hosts.iter().any(|each| each != &hosts[0]) {
+        return Err("Every redirect URI must be on the same host.".into());
+    }
+    for uri in &input.post_logout_redirect_uris {
+        host(uri)?;
+    }
+    if let Some(uri) = &input.backchannel_logout_uri {
+        backchannel(uri)?;
+    }
     if !input.scopes.iter().any(|scope| scope == "openid") {
         return Err("A client must ask for the openid scope.".into());
     }
@@ -96,23 +176,30 @@ pub fn prepare(input: &Registration, secret: Option<&str>) -> Result<String, Str
         (false, Some(_)) => return Err("A public client must not be given a secret.".into()),
         _ => {}
     }
-    let sector = input
-        .sector
-        .clone()
-        .unwrap_or_else(|| authorities[0].clone());
+    let json = |list: &Vec<String>| {
+        serde_json::to_string(list)
+            .map(|text| quoted(&text))
+            .map_err(|error| error.to_string())
+    };
     let values = [
         quoted(&input.id),
         quoted(name),
-        quoted(&serde_json::to_string(&input.redirect_uris).map_err(|error| error.to_string())?),
-        quoted(&serde_json::to_string(&input.scopes).map_err(|error| error.to_string())?),
+        json(&input.redirect_uris)?,
+        json(&input.post_logout_redirect_uris)?,
+        input
+            .backchannel_logout_uri
+            .as_deref()
+            .map_or_else(|| "NULL".to_owned(), quoted),
+        json(&input.scopes)?,
         u8::from(input.confidential).to_string(),
-        u8::from(input.first_party).to_string(),
+        quoted(&input.trust),
         secret.map_or_else(|| "NULL".to_owned(), |secret| quoted(&hash(secret))),
-        quoted(&sector),
+        quoted(&hosts[0]),
         "datetime('now')".to_owned(),
+        "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')".to_owned(),
     ];
     Ok(format!(
-        "INSERT INTO oauth_clients (id, name, redirect_uris, allowed_scopes, confidential, first_party, secret_hash, sector, approved_at) VALUES ({})",
+        "INSERT INTO oauth_clients (id, name, redirect_uris, post_logout_redirect_uris, backchannel_logout_uri, allowed_scopes, confidential, trust, secret_hash, sector, approved_at, created_at) VALUES ({})",
         values.join(", ")
     ))
 }
@@ -126,10 +213,11 @@ mod tests {
             id: "krynodes-access".into(),
             name: "Krynodes".into(),
             redirect_uris: vec!["https://team.cloudflareaccess.com/cdn-cgi/access/callback".into()],
-            first_party: false,
+            post_logout_redirect_uris: Vec::new(),
+            backchannel_logout_uri: None,
+            trust: "outside".into(),
             confidential: true,
             scopes: vec!["openid".into(), "email".into(), "profile".into()],
-            sector: None,
         }
     }
 
@@ -150,11 +238,101 @@ mod tests {
     }
 
     #[test]
-    fn registers_the_client_approved_and_with_its_flags() {
+    fn registers_the_client_approved_and_with_its_trust() {
         let sql = prepare(&access(), Some("s")).expect("valid");
         assert!(sql.starts_with("INSERT INTO oauth_clients"));
-        assert!(sql.contains(", 1, 0, "));
-        assert!(sql.ends_with("datetime('now'))"));
+        assert!(sql.contains(", 1, 'outside', "));
+        assert!(sql.contains("datetime('now'), strftime("));
+        let mut own = access();
+        own.trust = "first_party".into();
+        assert!(
+            prepare(&own, Some("s"))
+                .expect("valid")
+                .contains(", 1, 'first_party', ")
+        );
+    }
+
+    #[test]
+    fn refuses_a_trust_that_is_neither_first_party_nor_outside() {
+        for trust in ["", "admin", "FIRST_PARTY"] {
+            let mut odd = access();
+            odd.trust = trust.into();
+            assert!(prepare(&odd, Some("s")).is_err(), "{trust}");
+        }
+    }
+
+    #[test]
+    fn keeps_the_post_logout_and_back_channel_addresses() {
+        let mut full = access();
+        full.post_logout_redirect_uris = vec!["https://team.cloudflareaccess.com/".into()];
+        full.backchannel_logout_uri = Some("https://team.cloudflareaccess.com/bc".into());
+        let sql = prepare(&full, Some("s")).expect("valid");
+        assert!(sql.contains(r#"'["https://team.cloudflareaccess.com/"]'"#));
+        assert!(sql.contains("'https://team.cloudflareaccess.com/bc'"));
+        assert!(
+            prepare(&access(), Some("s"))
+                .expect("valid")
+                .contains("'[]', NULL, ")
+        );
+    }
+
+    #[test]
+    fn takes_a_back_channel_address_on_https_or_http_localhost_only() {
+        for uri in [
+            "http://app.test/bc",
+            "http://127.0.0.1/bc",
+            "https://app.test/bc#x",
+            "bc",
+        ] {
+            let mut bad = access();
+            bad.backchannel_logout_uri = Some(uri.into());
+            assert!(prepare(&bad, Some("s")).is_err(), "{uri}");
+        }
+        let mut local = access();
+        local.backchannel_logout_uri = Some("http://localhost:9000/bc".into());
+        assert!(prepare(&local, Some("s")).is_ok());
+    }
+
+    #[test]
+    fn holds_post_logout_addresses_to_the_redirect_rules() {
+        for uri in ["http://app.test/out", "https://app.test/out#x", "out"] {
+            let mut bad = access();
+            bad.post_logout_redirect_uris = vec![uri.into()];
+            assert!(prepare(&bad, Some("s")).is_err(), "{uri}");
+        }
+    }
+
+    #[test]
+    fn refuses_redirect_uris_on_two_hosts_and_ignores_the_port_for_the_sector() {
+        let mut split = access();
+        split.redirect_uris = vec!["https://a.test/cb".into(), "https://b.test/cb".into()];
+        assert!(prepare(&split, Some("s")).is_err());
+        let mut ported = access();
+        ported.redirect_uris = vec![
+            "https://A.test:8443/cb".into(),
+            "https://a.test/other".into(),
+        ];
+        assert!(
+            prepare(&ported, Some("s"))
+                .expect("valid")
+                .contains("'a.test'")
+        );
+    }
+
+    #[test]
+    fn refuses_sign_in_details_in_a_redirect_uri() {
+        let mut bad = access();
+        bad.redirect_uris = vec!["https://user:pass@app.test/cb".into()];
+        assert!(prepare(&bad, Some("s")).is_err());
+    }
+
+    #[test]
+    fn makes_twelve_random_base32_characters_for_an_id() {
+        let first = new_id();
+        assert_eq!(first.len(), 12);
+        assert!(first.bytes().all(|byte| ID_ALPHABET.contains(&byte)));
+        assert!(slug(&first));
+        assert_ne!(first, new_id());
     }
 
     #[test]
@@ -192,7 +370,7 @@ mod tests {
         assert!(
             prepare(&public, None)
                 .expect("valid")
-                .contains(", 0, 0, NULL, ")
+                .contains(", 0, 'outside', NULL, ")
         );
     }
 
@@ -201,14 +379,109 @@ mod tests {
         let mut plain = access();
         plain.redirect_uris = vec!["http://app.test/cb".into()];
         assert!(prepare(&plain, Some("s")).is_err());
-        for loopback in [
-            "http://127.0.0.1:8788/callback",
-            "http://localhost/cb",
-            "http://[::1]:9000/cb",
-        ] {
+        for loopback in ["http://127.0.0.1:8788/callback", "http://localhost/cb"] {
             plain.redirect_uris = vec![loopback.into()];
             assert!(prepare(&plain, Some("s")).is_ok(), "{loopback}");
         }
+        for other in ["http://[::1]:9000/cb", "https://[::1]/cb"] {
+            plain.redirect_uris = vec![other.into()];
+            assert!(prepare(&plain, Some("s")).is_err(), "{other}");
+        }
+    }
+
+    #[test]
+    fn refuses_a_host_that_is_not_plain_ascii() {
+        for uri in [
+            "https://exämple.test/cb",
+            "https://ex%61mple.test/cb",
+            "https://under_score.test/cb",
+            "https://a b.test/cb",
+        ] {
+            let mut bad = access();
+            bad.redirect_uris = vec![uri.into()];
+            assert!(prepare(&bad, Some("s")).is_err(), "{uri}");
+        }
+        let mut upper = access();
+        upper.redirect_uris = vec!["https://App-1.Test/cb".into()];
+        assert!(
+            prepare(&upper, Some("s"))
+                .expect("valid")
+                .contains("'app-1.test'")
+        );
+    }
+
+    #[test]
+    fn refuses_ipv4_shorthand_and_takes_a_plain_dotted_quad() {
+        for uri in [
+            "http://127.1/cb",
+            "http://2130706433/cb",
+            "http://0x7f.0.0.1/cb",
+            "http://0177.0.0.1/cb",
+            "http://127.0.0/cb",
+            "https://10.1/cb",
+            "https://256.0.0.1/cb",
+            "http://127.0.0.1.1/cb",
+        ] {
+            let mut bad = access();
+            bad.redirect_uris = vec![uri.into()];
+            assert!(prepare(&bad, Some("s")).is_err(), "{uri}");
+        }
+        let mut quad = access();
+        quad.redirect_uris = vec!["https://10.0.0.7:8443/cb".into()];
+        assert!(prepare(&quad, Some("s")).is_ok());
+        let mut name = access();
+        name.redirect_uris = vec!["https://123abc.test/cb".into()];
+        assert!(prepare(&name, Some("s")).is_ok());
+    }
+
+    #[test]
+    fn refuses_a_port_that_is_not_digits_from_1_to_65535() {
+        for port in [
+            "", "0", "65536", "99999", "-1", "+80", "80a", "0x50", "８０", " 80",
+        ] {
+            for uri in [
+                format!("https://app.test:{port}/cb"),
+                format!("http://localhost:{port}/cb"),
+            ] {
+                let mut bad = access();
+                bad.redirect_uris = vec![uri.clone()];
+                assert!(prepare(&bad, Some("s")).is_err(), "{uri}");
+            }
+            let mut out = access();
+            out.post_logout_redirect_uris = vec![format!("https://app.test:{port}/")];
+            assert!(prepare(&out, Some("s")).is_err(), "post-logout {port}");
+            let mut back = access();
+            back.backchannel_logout_uri = Some(format!("https://app.test:{port}/bc"));
+            assert!(prepare(&back, Some("s")).is_err(), "back-channel {port}");
+        }
+        for port in ["1", "80", "8443", "65535"] {
+            let mut good = access();
+            good.redirect_uris = vec![format!("https://app.test:{port}/cb")];
+            good.post_logout_redirect_uris = vec![format!("https://app.test:{port}/")];
+            good.backchannel_logout_uri = Some(format!("http://localhost:{port}/bc"));
+            assert!(prepare(&good, Some("s")).is_ok(), "{port}");
+        }
+    }
+
+    #[test]
+    fn refuses_a_host_that_ends_with_a_dot() {
+        for uri in [
+            "https://app.test./cb",
+            "https://app.test.:8443/cb",
+            "http://localhost./cb",
+        ] {
+            let mut bad = access();
+            bad.redirect_uris = vec![uri.into()];
+            assert!(prepare(&bad, Some("s")).is_err(), "{uri}");
+        }
+        let mut out = access();
+        out.post_logout_redirect_uris = vec!["https://team.cloudflareaccess.com./".into()];
+        assert!(prepare(&out, Some("s")).is_err());
+        let mut back = access();
+        back.backchannel_logout_uri = Some("https://team.cloudflareaccess.com./bc".into());
+        assert!(prepare(&back, Some("s")).is_err());
+        back.backchannel_logout_uri = Some("http://localhost./bc".into());
+        assert!(prepare(&back, Some("s")).is_err());
     }
 
     #[test]

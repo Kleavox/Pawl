@@ -2,7 +2,12 @@ import { describe, expect, it } from "vitest";
 
 import { LCD_FIT, MACHINE_PARTS } from "../machine/parts";
 import { PAGE_CSS } from "../page-css";
-import { errorCodeCopy, renderConsentPage, renderErrorPage } from "./index";
+import {
+  errorCodeCopy,
+  renderConsentPage,
+  renderErrorPage,
+  renderLogoutPage,
+} from "./index";
 
 const CONSENT = {
   clientName: "Docs <beta>",
@@ -12,6 +17,13 @@ const CONSENT = {
   query: 'client_id=docs&state=a"b',
   rootOrigin: "https://example.test",
   siteName: "Fixture",
+};
+
+const LOGOUT = { home: "https://example.test", siteName: "Fixture" };
+const FIELDS = {
+  client_id: "docs",
+  post_logout_redirect_uri: "https://docs.example/bye?a=1&b=2",
+  state: '"><script>x</script>',
 };
 
 describe("errorCodeCopy", () => {
@@ -35,6 +47,8 @@ describe("the Worker's pages", () => {
     for (const html of [
       renderErrorPage({ code: "404" }),
       renderConsentPage(CONSENT),
+      renderLogoutPage(LOGOUT),
+      renderLogoutPage({ ...LOGOUT, ask: { fields: FIELDS } }),
     ]) {
       expect(html).toMatch(/^<!doctype html>/);
       for (const part of MACHINE_PARTS) {
@@ -206,5 +220,46 @@ describe("renderConsentPage", () => {
       }
     }
     expect(html).toMatch(/id="keys-caption">CLR deny · GO allow<\/p>/);
+  });
+});
+
+describe("renderLogoutPage", () => {
+  it("says the person is signed out, and offers the way home", () => {
+    const html = renderLogoutPage(LOGOUT);
+    expect(html).toContain("You are signed out of Fixture");
+    expect(html).toMatch(/data-screen[^>]*>SIGNED OUT</);
+    expect(html).toContain('href="https://example.test/"');
+    expect(html).not.toContain("<form");
+  });
+
+  it("asks first with a same-origin POST that carries the fields, escaped", () => {
+    const html = renderLogoutPage({ ...LOGOUT, ask: { fields: FIELDS } });
+    const form = /<form id="logout"[^>]*>/.exec(html)?.[0] ?? "";
+    expect(form).toContain('method="post"');
+    expect(form).toContain('action="/oauth/logout"');
+    expect(html).toContain(
+      '<input type="hidden" name="post_logout_redirect_uri" value="https://docs.example/bye?a=1&amp;b=2"/>',
+    );
+    expect(html).toContain("&quot;&gt;&lt;script&gt;x&lt;/script&gt;");
+    expect(html).not.toContain("<script");
+    expect(html).toMatch(/<button[^>]*type="submit"[^>]*>Sign out</);
+    expect(html).toMatch(/<button[^>]*form="logout"[^>]*>GO/);
+    expect(html).toContain("Stay signed in");
+  });
+
+  it("keeps its LCD lines within what the display shows", () => {
+    const line = (html: string, mark: string) =>
+      new RegExp(`${mark}[^>]*>([^<]*)<`).exec(html)?.[1] ?? "";
+    for (const html of [
+      renderLogoutPage(LOGOUT),
+      renderLogoutPage({ ...LOGOUT, ask: { fields: {} } }),
+    ]) {
+      expect(line(html, "data-screen").length).toBeLessThanOrEqual(
+        LCD_FIT.main,
+      );
+      expect(line(html, "data-screen-sub").length).toBeLessThanOrEqual(
+        LCD_FIT.sub,
+      );
+    }
   });
 });

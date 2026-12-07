@@ -4,11 +4,10 @@ import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
 const SRC_BUDGET = {
-  "apps/pass/src": 0,
-  "apps/web/src": 0,
+  "apps/key/src": 0,
   "packages/ui/src": 0,
 };
-const HTML_BUDGET = { pass: 5, web: 0 };
+const HTML_BUDGET = { key: 5 };
 const EXTENSIONS = [".css", ".ts", ".tsx", ".js", ".jsx", ".html", ".mjs"];
 
 const tokens = new Set(

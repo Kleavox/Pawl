@@ -1,25 +1,20 @@
-import { publicOrigin } from "@pawl/topology";
-
 const rootDomain = requiredEnvironment("ROOT_DOMAIN");
-const origins = {
-  gateway: process.env.GATEWAY_ORIGIN ?? publicOrigin(rootDomain, "gateway"),
-  pass: process.env.PASS_ORIGIN ?? publicOrigin(rootDomain, "pass"),
-};
+const origin = process.env.PASS_ORIGIN ?? `https://pawl.${rootDomain}`;
 
 const checks = [
   {
-    name: "Gateway",
-    url: `${origins.gateway}/health`,
-    accept: jsonStatus("gateway", ["ok"]),
+    name: "Health",
+    url: `${origin}/health`,
+    accept: jsonStatus("pawl", ["ok"]),
   },
   {
-    name: "Pass readiness",
-    url: `${origins.pass}/ready`,
-    accept: jsonStatus("pass", ["ready"]),
+    name: "Readiness",
+    url: `${origin}/ready`,
+    accept: jsonStatus("pawl", ["ready"]),
   },
   {
-    name: "Pass OAuth",
-    url: `${origins.pass}/api/oauth/providers`,
+    name: "OAuth providers",
+    url: `${origin}/api/oauth/providers`,
     accept: async (response) => {
       const value = await response.json();
       return (

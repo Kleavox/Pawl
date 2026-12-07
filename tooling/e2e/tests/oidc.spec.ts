@@ -1,180 +1,380 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page, type Request } from "@playwright/test";
 
 import {
+  confirmByCode,
   freshAccount,
   openSection,
+  PROVIDER,
+  RELYING_PARTY,
   signIn,
+  view,
   type PassAccount,
 } from "./pass-account";
 
-const PROVIDER = "http://127.0.0.1:8787";
-const RELYING_PARTY = "http://localhost:8790";
-
-async function signInAtProvider(page: Page, account: PassAccount) {
-  await signIn(page, account, PROVIDER);
+interface Arrival {
+  sid: string;
+  sub: string;
+  idToken: string;
 }
 
-async function partSizes(page: Page): Promise<Record<string, string>> {
-  return page.evaluate(() =>
-    Object.fromEntries(
-      [...document.querySelectorAll<HTMLElement>("[data-part]")].map((node) => [
-        node.dataset.part!,
-        `${node.offsetWidth}x${node.offsetHeight}`,
-      ]),
-    ),
-  );
+interface LogoutRecord {
+  valid: boolean;
+  reason: string | null;
+  typ: string;
+  iss: string;
+  aud: string;
+  sub: string;
+  sid: string;
+  jti: string;
+  nonce?: string;
+  events: Record<string, unknown>;
 }
 
-test("a relying party on another host signs a person in through Pawl", async ({
-  page,
-}) => {
-  test.setTimeout(180_000);
-  const account = await freshAccount(page, "proberp");
-  await signInAtProvider(page, account);
+const BACKCHANNEL_EVENT = "http://schemas.openid.net/event/backchannel-logout";
+
+async function arriveAtRelyingParty(
+  page: Page,
+  account: PassAccount,
+): Promise<Arrival> {
   await page.goto(`${RELYING_PARTY}/login`);
   await expect(
     page.getByRole("heading", { name: `signed in as ${account.user}` }),
   ).toBeVisible({ timeout: 20_000 });
-  await expect(page.locator("[data-aud]")).toHaveText("fixture-notes");
+  return {
+    sid: (await page.locator("[data-sid]").textContent()) ?? "",
+    sub: (await page.locator("[data-sub]").textContent()) ?? "",
+    idToken: (await page.locator("[data-id-token]").textContent()) ?? "",
+  };
+}
+
+function chainOf(request: Request): string[] {
+  const chain: string[] = [];
+  for (
+    let step: Request | null = request;
+    step !== null;
+    step = step.redirectedFrom()
+  ) {
+    chain.unshift(step.url());
+  }
+  return chain;
+}
+
+test.describe("a relying party registered as first party", () => {
+  let account: PassAccount;
+
+  test.beforeAll(async ({ browser }) => {
+    test.setTimeout(180_000);
+    const page = await browser.newPage();
+    account = await freshAccount(page, "proberp");
+    await page.close();
+  });
+
+  test("signs a person in through Pawl and gets ID and access tokens it can verify", async ({
+    page,
+  }) => {
+    await signIn(page, account);
+    const arrival = await arriveAtRelyingParty(page, account);
+    await expect(page.locator("[data-aud]")).toHaveText("fixture-app");
+    await expect(page.locator("[data-iss]")).toHaveText(PROVIDER);
+    await expect(page.locator("[data-role]")).toHaveText("USER");
+    await expect(page.locator("[data-access-typ]")).toHaveText("at+jwt");
+    await expect(page.locator("[data-refresh]")).toHaveText("no");
+    expect(arrival.sid.length).toBeGreaterThan(20);
+    expect(arrival.sub.length).toBeGreaterThan(0);
+  });
+
+  test("sends a signed-out person to Pawl's sign-in, carrying the request in returnTo", async ({
+    page,
+  }) => {
+    await page.goto(`${RELYING_PARTY}/login`);
+    await expect(page).toHaveURL(/^http:\/\/localhost:8787\/\?returnTo=/u);
+    await expect(view(page, "methods")).toBeVisible();
+  });
+
+  test("is told a guest asked silently is a guest, with the issuer named", async ({
+    page,
+  }) => {
+    await page.goto(`${RELYING_PARTY}/login?prompt=none`);
+    await expect(page.locator("[data-error]")).toHaveText("login_required");
+    await expect(page.locator("[data-iss]")).toHaveText(PROVIDER);
+  });
+
+  test("takes a person already signed in back through one redirect and no page", async ({
+    page,
+  }) => {
+    await signIn(page, account);
+    const answers: { url: string; status: number }[] = [];
+    page.on("response", (response) => {
+      if (response.request().resourceType() === "document") {
+        answers.push({ url: response.url(), status: response.status() });
+      }
+    });
+    const arrived = await page.goto(`${RELYING_PARTY}/login?prompt=none`);
+    await expect(
+      page.getByRole("heading", { name: `signed in as ${account.user}` }),
+    ).toBeVisible({ timeout: 20_000 });
+
+    const chain = chainOf(arrived!.request());
+    expect(chain).toHaveLength(3);
+    expect(chain[0]).toBe(`${RELYING_PARTY}/login?prompt=none`);
+    expect(chain[1]).toMatch(/^http:\/\/localhost:8787\/oauth\/authorize\?/u);
+    expect(chain[2]).toMatch(
+      /^http:\/\/localhost:8790\/callback\?code=[^&]+&state=[^&]+&iss=/u,
+    );
+    const fromPawl = answers.filter((answer) =>
+      answer.url.startsWith(PROVIDER),
+    );
+    expect(fromPawl).toEqual([{ url: chain[1], status: 302 }]);
+
+    const silent = await page.request.get(chain[1]!, { maxRedirects: 0 });
+    expect(silent.status()).toBe(302);
+    expect(silent.headers()["content-type"] ?? "").not.toContain("text/html");
+    expect(await silent.text()).toBe("");
+    expect(silent.headers().location).toMatch(
+      /^http:\/\/localhost:8790\/callback\?code=[^&]+&state=[^&]+&iss=/u,
+    );
+  });
+
+  test("ends the Pawl session when a person signs out of it", async ({
+    page,
+  }) => {
+    await signIn(page, account);
+    await page.goto(`${RELYING_PARTY}/signout`);
+    await page.getByRole("button", { name: "sign out" }).click();
+    await expect(
+      page.getByRole("heading", { name: "Sign out of Pawl?" }),
+    ).toBeVisible();
+    await page.getByRole("button", { name: "Sign out", exact: true }).click();
+    await expect(page).toHaveURL(`${RELYING_PARTY}/`);
+    await page.goto(`${RELYING_PARTY}/login?prompt=none`);
+    await expect(page.locator("[data-error]")).toHaveText("login_required");
+  });
+
+  test("signs a person out with an ID token hint, with no page, only to an address it registered", async ({
+    page,
+  }) => {
+    await signIn(page, account);
+    const first = await arriveAtRelyingParty(page, account);
+    const hinted = (address: string) =>
+      `${PROVIDER}/oauth/logout?id_token_hint=${first.idToken}&post_logout_redirect_uri=${encodeURIComponent(address)}&state=bye`;
+
+    const left = await page.goto(hinted(`${RELYING_PARTY}/`));
+    await expect(page).toHaveURL(`${RELYING_PARTY}/?state=bye`);
+    expect(chainOf(left!.request())).toEqual([
+      hinted(`${RELYING_PARTY}/`),
+      `${RELYING_PARTY}/?state=bye`,
+    ]);
+    await page.goto(`${RELYING_PARTY}/login?prompt=none`);
+    await expect(page.locator("[data-error]")).toHaveText("login_required");
+
+    await signIn(page, account);
+    const second = await arriveAtRelyingParty(page, account);
+    await page.goto(
+      `${PROVIDER}/oauth/logout?id_token_hint=${second.idToken}&post_logout_redirect_uri=${encodeURIComponent(`${RELYING_PARTY}/elsewhere`)}`,
+    );
+    await expect(page).toHaveURL(/^http:\/\/localhost:8787\/oauth\/logout\?/u);
+    await expect(
+      page.getByRole("heading", { name: "You are signed out of Pawl" }),
+    ).toBeVisible();
+    await page.goto(`${RELYING_PARTY}/login?prompt=none`);
+    await expect(page.locator("[data-error]")).toHaveText("login_required");
+  });
+
+  test("never redirects a sign-out to an address it did not register", async ({
+    request,
+  }) => {
+    const form = {
+      client_id: "fixture-app",
+      post_logout_redirect_uri: "http://localhost:8790/elsewhere",
+    };
+    const refused = await request.post(`${PROVIDER}/oauth/logout`, {
+      form,
+      headers: { origin: PROVIDER },
+      maxRedirects: 0,
+    });
+    expect(refused.status()).toBe(303);
+    expect(refused.headers().location).toBe(`${PROVIDER}/`);
+
+    const crossSite = await request.post(`${PROVIDER}/oauth/logout`, {
+      form,
+      headers: { origin: RELYING_PARTY },
+      maxRedirects: 0,
+    });
+    expect(crossSite.status()).toBe(303);
+    const sentOn = new URL(crossSite.headers().location ?? "");
+    expect(sentOn.origin + sentOn.pathname).toBe(`${PROVIDER}/oauth/logout`);
+  });
+
+  test("receives a back-channel logout token whose sid is its ID token's, when a person signs out at Pawl", async ({
+    page,
+  }) => {
+    await signIn(page, account);
+    const arrival = await arriveAtRelyingParty(page, account);
+
+    await page.goto(`${PROVIDER}/`);
+    await openSection(page, "Security");
+    await view(page, "security")
+      .getByRole("button", { name: "Sign out", exact: true })
+      .click();
+    await expect(view(page, "methods")).toBeVisible({ timeout: 20_000 });
+
+    let delivered: LogoutRecord | undefined;
+    await expect
+      .poll(
+        async () => {
+          const records = (await (
+            await page.request.get(`${RELYING_PARTY}/fixture/logout-tokens`)
+          ).json()) as LogoutRecord[];
+          delivered = records.find((record) => record.sid === arrival.sid);
+          return delivered !== undefined;
+        },
+        { timeout: 20_000, intervals: [500] },
+      )
+      .toBe(true);
+    expect(delivered?.reason).toBeNull();
+    expect(delivered?.valid).toBe(true);
+    expect(delivered?.typ).toBe("logout+jwt");
+    expect(delivered?.iss).toBe(PROVIDER);
+    expect(delivered?.aud).toBe("fixture-app");
+    expect(delivered?.sub).toBe(arrival.sub);
+    expect(delivered?.nonce).toBeUndefined();
+    expect(Object.keys(delivered?.events ?? {})).toEqual([BACKCHANNEL_EVENT]);
+    expect(delivered?.jti.length).toBeGreaterThan(8);
+
+    await page.goto(`${RELYING_PARTY}/login?prompt=none`);
+    await expect(page.locator("[data-error]")).toHaveText("login_required");
+  });
 });
 
-test("a relying party learns a signed-out person must sign in, without a page in between", async ({
-  page,
-}) => {
-  await page.goto(`${RELYING_PARTY}/login`);
-  await expect(page).toHaveURL(/^http:\/\/127\.0\.0\.1:8787\/\?returnTo=/u);
+test.describe("relying parties an outsider asks to be allowed", () => {
+  let account: PassAccount;
+
+  test.beforeAll(async ({ browser }) => {
+    test.setTimeout(180_000);
+    const page = await browser.newPage();
+    account = await freshAccount(page, "probeoutside");
+    await page.close();
+  });
+
+  test("an outside app is asked once: Deny sends it away, Allow signs in, a grant re-enters silently, Disconnect asks again", async ({
+    page,
+  }) => {
+    test.setTimeout(120_000);
+    await signIn(page, account);
+
+    await page.goto(`${RELYING_PARTY}/outside/login`);
+    await expect(
+      page.getByRole("heading", { name: "Sign in to Outside app with Pawl" }),
+    ).toBeVisible();
+    await expect(page).toHaveURL(
+      /^http:\/\/localhost:8787\/oauth\/authorize\?/u,
+    );
+    await page.getByRole("button", { name: "Deny" }).click();
+    await expect(page.locator("[data-error]")).toHaveText("access_denied");
+    await expect(page.locator("[data-iss]")).toHaveText(PROVIDER);
+
+    await page.goto(`${RELYING_PARTY}/outside/login`);
+    await page.getByRole("button", { name: "Allow" }).click();
+    await expect(
+      page.getByRole("heading", { name: `signed in as ${account.user}` }),
+    ).toBeVisible({ timeout: 20_000 });
+    await expect(page.locator("[data-aud]")).toHaveText("fixture-outside");
+    await expect(
+      page.locator("[data-role]"),
+      "an outside app's access token says nothing about the person's role",
+    ).toHaveText("undefined");
+    await expect(page.locator("[data-refresh]")).toHaveText("yes");
+    await expect(page.locator("[data-sub]")).toHaveText(/^[A-Za-z0-9_-]{43}$/u);
+
+    await page.goto(`${RELYING_PARTY}/outside/login?prompt=none`);
+    await expect(
+      page.getByRole("heading", { name: `signed in as ${account.user}` }),
+    ).toBeVisible({ timeout: 20_000 });
+
+    await page.goto(`${PROVIDER}/`);
+    await openSection(page, "Apps");
+    const disconnect = page.getByRole("button", {
+      name: "Disconnect Outside app",
+    });
+    await expect(disconnect).toBeVisible({ timeout: 20_000 });
+    await disconnect.click();
+    await expect(disconnect).toBeHidden();
+
+    await page.goto(`${RELYING_PARTY}/outside/login?prompt=none`);
+    await expect(page.locator("[data-error]")).toHaveText("consent_required");
+  });
+
+  test("an app behind its own login, as Cloudflare Access is, signs a person in with a client secret", async ({
+    page,
+  }) => {
+    await signIn(page, account);
+    await page.goto(`${RELYING_PARTY}/secret/login`);
+    await page.getByRole("button", { name: "Allow" }).click();
+    await expect(
+      page.getByRole("heading", { name: `signed in as ${account.user}` }),
+    ).toBeVisible({ timeout: 20_000 });
+    await expect(page.locator("[data-aud]")).toHaveText("fixture-secret");
+    await expect(page.locator("[data-email]")).toHaveText(account.email);
+  });
 });
 
-const SAME_SITE_RP = "http://127.0.0.1:8790";
-
-test("a person signed in at Pawl arrives signed in at a relying party, without a page in between", async ({
+test("a passkey added at Pawl signs a person in on the way back to a relying party", async ({
   page,
+  context,
 }) => {
   test.setTimeout(180_000);
-  const account = await freshAccount(page, "probesilent");
-  await signInAtProvider(page, account);
-  await page.goto(`${RELYING_PARTY}/login?prompt=none`);
-  await expect(
-    page.getByRole("heading", { name: `signed in as ${account.user}` }),
-  ).toBeVisible({ timeout: 20_000 });
-  await expect(page.locator("[data-role]")).toHaveText("USER");
-});
-
-test("a guest asked silently comes back a guest, not to a sign-in page", async ({
-  page,
-}) => {
-  await page.goto(`${RELYING_PARTY}/login?prompt=none`);
-  await expect(page.locator("[data-error]")).toHaveText("login_required");
-});
-
-test("signing out at a relying party ends the Pawl session", async ({
-  page,
-}) => {
-  test.setTimeout(180_000);
-  const account = await freshAccount(page, "probeout");
-  await signInAtProvider(page, account);
-  await page.goto(`${SAME_SITE_RP}/signout`);
-  await page.getByRole("button", { name: "sign out" }).click();
-  await expect(page).toHaveURL(`${SAME_SITE_RP}/`);
-  await page.goto(`${SAME_SITE_RP}/login?prompt=none`);
-  await expect(page.locator("[data-error]")).toHaveText("login_required");
-});
-
-const THIRD_PARTY = "http://127.0.0.1:8791";
-
-test("a person connects a third-party app, finds it in their account, and disconnects it", async ({
-  page,
-}) => {
-  test.setTimeout(180_000);
-  const account = await freshAccount(page, "probeconnect");
-  await signInAtProvider(page, account);
-  await page.goto(`${CABINET}/`);
-  const cabinet = await partSizes(page);
-  await page.goto(`${THIRD_PARTY}/login`);
-  await expect(page.locator("[data-screen]")).toHaveText("CONSENT");
-  expect(
-    await partSizes(page),
-    "the consent page draws the same machine as the cabinet",
-  ).toEqual(cabinet);
-  await expect(page.locator("[data-camera]")).toHaveAttribute(
-    "data-framing",
-    "screen",
+  const account = await freshAccount(page, "probekey");
+  const cdp = await context.newCDPSession(page);
+  await cdp.send("WebAuthn.enable");
+  const { authenticatorId } = await cdp.send(
+    "WebAuthn.addVirtualAuthenticator",
+    {
+      options: {
+        protocol: "ctap2",
+        transport: "internal",
+        hasResidentKey: true,
+        hasUserVerification: true,
+        isUserVerified: true,
+      },
+    },
   );
-  await page.getByRole("button", { name: "Allow" }).click();
+
+  await signIn(page, account);
+  await openSection(page, "Security");
+  await confirmByCode(page, account, () =>
+    view(page, "security")
+      .getByRole("button", { name: "Add a passkey" })
+      .click(),
+  );
+  await expect(view(page, "security").getByText("Passkey added.")).toBeVisible({
+    timeout: 20_000,
+  });
+  const added = await cdp.send("WebAuthn.getCredentials", { authenticatorId });
+  expect(added.credentials).toHaveLength(1);
+  expect(added.credentials[0]?.isResidentCredential).toBe(true);
+
+  await view(page, "security")
+    .getByRole("button", { name: "Sign out", exact: true })
+    .click();
+  await expect(view(page, "methods")).toBeVisible({ timeout: 20_000 });
+
+  await page.goto(`${RELYING_PARTY}/login`);
+  await expect(page).toHaveURL(/^http:\/\/localhost:8787\/\?returnTo=/u);
+  await view(page, "methods").locator("[data-method='passkey']").click();
   await expect(
     page.getByRole("heading", { name: `signed in as ${account.user}` }),
   ).toBeVisible({ timeout: 20_000 });
-  await expect(
-    page.locator("[data-role]"),
-    "a third-party access token says nothing about the person's role",
-  ).toHaveText("undefined");
+  await expect(page.locator("[data-aud]")).toHaveText("fixture-app");
 
-  await page.goto(`${PROVIDER}/`);
-  await openSection(page, "Apps");
-  const disconnect = page.getByRole("button", { name: "Disconnect Docs" });
-  await expect(disconnect).toBeVisible({ timeout: 20_000 });
-  await disconnect.click();
-  await expect(disconnect).toBeHidden();
+  const used = await cdp.send("WebAuthn.getCredentials", { authenticatorId });
+  expect(used.credentials[0]?.signCount).toBeGreaterThan(0);
 
-  await page.goto(`${THIRD_PARTY}/login?prompt=none`);
-  await expect(page.locator("[data-error]")).toHaveText("consent_required");
-});
-
-const CABINET = "http://127.0.0.1:8786";
-
-test("the cabinet trusts only its own session, and gets one from Pawl without a page in between", async ({
-  page,
-}) => {
-  test.setTimeout(180_000);
-  const account = await freshAccount(page, "probecabinet");
-  await signInAtProvider(page, account);
-  const asked = await page.request.get(`${CABINET}/api/session`);
   expect(
-    await asked.json(),
-    "the Pawl cookie alone must not sign anyone in at the gateway",
-  ).toEqual({ authenticated: false });
-  await page.goto(`${CABINET}/`);
-  await expect(page.locator("[data-account-name]")).toHaveText(account.user, {
-    timeout: 20_000,
+    (await context.cookies(PROVIDER)).map((cookie) => cookie.name),
+  ).toContain("__Host-session");
+  const session = await page.request.get(`${PROVIDER}/api/session`);
+  expect(await session.json()).toMatchObject({
+    authenticated: true,
+    user: { username: account.user, email: account.email },
   });
-});
-
-test("signing out on paw. signs the cabinet out at once, not when its token runs out", async ({
-  page,
-}) => {
-  test.setTimeout(180_000);
-  const account = await freshAccount(page, "probeleave");
-  await signInAtProvider(page, account);
-  await page.goto(`${CABINET}/`);
-  await expect(page.locator("[data-account-name]")).toHaveText(account.user, {
-    timeout: 20_000,
-  });
-  await page.goto(`${PROVIDER}/`);
-  await openSection(page, "Devices");
-  await page.getByRole("button", { name: "Sign out of this device" }).click();
-  await expect(page.locator("[data-view-panel='methods']")).toBeVisible({
-    timeout: 20_000,
-  });
-  await page.goto(`${CABINET}/`);
-  await expect(page.locator("[data-cabinet-state]")).toHaveText("GUEST MODE", {
-    timeout: 20_000,
-  });
-  await expect(page.locator("[data-sign-in]")).toBeVisible();
-});
-
-const BEHIND_ITS_OWN_LOGIN = "http://localhost:8792";
-
-test("an app behind its own login, as Cloudflare Access is, signs a person in with a client secret", async ({
-  page,
-}) => {
-  test.setTimeout(180_000);
-  const account = await freshAccount(page, "probeaccess");
-  await signInAtProvider(page, account);
-  await page.goto(`${BEHIND_ITS_OWN_LOGIN}/login`);
-  await page.getByRole("button", { name: "Allow" }).click();
-  await expect(
-    page.getByRole("heading", { name: `signed in as ${account.user}` }),
-  ).toBeVisible({ timeout: 20_000 });
-  await expect(page.locator("[data-aud]")).toHaveText("fixture-monitor");
-  await expect(page.locator("[data-email]")).toHaveText(account.email);
 });

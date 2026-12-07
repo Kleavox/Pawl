@@ -1,16 +1,8 @@
 import { defineConfig } from "@playwright/test";
-import { LOCAL_WORKER_PORTS, localWorkerOrigin } from "@pawl/topology";
+
+const PROVIDER = "http://localhost:8787";
 
 const reuse = !process.env.CI;
-
-function fixture(key: string, port: number) {
-  return {
-    command: `pnpm exec wrangler dev --config fixture/${key}.jsonc --port ${port}`,
-    url: `http://127.0.0.1:${port}/health`,
-    reuseExistingServer: reuse,
-    timeout: 90_000,
-  };
-}
 
 export default defineConfig({
   testDir: "./tests",
@@ -20,24 +12,21 @@ export default defineConfig({
   timeout: 45_000,
   reporter: process.env.CI ? "github" : "list",
   use: {
-    baseURL: localWorkerOrigin("gateway"),
+    baseURL: PROVIDER,
     trace: "retain-on-failure",
   },
   webServer: [
     {
-      command: `pnpm exec wrangler dev --config ../../.wrangler/local/pawl.json --port ${LOCAL_WORKER_PORTS.gateway} --persist-to ../../worker/.wrangler/state`,
-      url: `${localWorkerOrigin("gateway")}/health`,
+      command: `pnpm exec wrangler dev --config ../../.wrangler/local/pawl.json --port 8787 --persist-to ../../worker/.wrangler/state`,
+      url: `${PROVIDER}/health`,
       reuseExistingServer: reuse,
       timeout: 90_000,
     },
     {
-      command: `pnpm exec wrangler dev --config ../dev/wrangler.jsonc --port ${LOCAL_WORKER_PORTS.pass}`,
-      url: `${localWorkerOrigin("pass")}/health`,
+      command: `pnpm exec wrangler dev --config fixture/app.jsonc --port 8790`,
+      url: "http://127.0.0.1:8790/health",
       reuseExistingServer: reuse,
       timeout: 90_000,
     },
-    fixture("notes", 8790),
-    fixture("docs", 8791),
-    fixture("monitor", 8792),
   ],
 });

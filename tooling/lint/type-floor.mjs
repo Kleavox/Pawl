@@ -4,11 +4,11 @@ import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
 const THEME = resolve(root, "packages/ui/src/theme.css");
-const ROOTS = ["apps/web", "apps/pass", "packages/ui/src"];
+const ROOTS = ["apps/key", "packages/ui/src"];
 const ROOT_PX = 16;
 const FLOOR_REM = 0.68;
 const FLOOR_PX = FLOOR_REM * ROOT_PX;
-const SKIP_DIRECTORIES = ["node_modules", "dist", ".turbo", ".wrangler"];
+const SKIP_DIRECTORIES = ["node_modules", "dist", ".wrangler"];
 const KEYWORDS = new Set([
   "inherit",
   "initial",

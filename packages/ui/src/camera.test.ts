@@ -53,8 +53,8 @@ describe("withCamHint", () => {
     expect(withCamHint("/privacy.html#section-2", "printer")).toBe(
       "/privacy.html#cam=printer",
     );
-    expect(withCamHint("https://paw.example.test/?a=1", "screen")).toBe(
-      "https://paw.example.test/?a=1#cam=screen",
+    expect(withCamHint("https://pawl.example.test/?a=1", "screen")).toBe(
+      "https://pawl.example.test/?a=1#cam=screen",
     );
   });
 });

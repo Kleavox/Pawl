@@ -1,109 +1,100 @@
-import { expect, test, type Page } from "@playwright/test";
+import { createHash, randomBytes } from "node:crypto";
+import { expect, test } from "@playwright/test";
 
 import {
+  confirmByCode,
   freshAccount,
   goKey,
-  passSql,
+  PROVIDER,
+  RELYING_PARTY,
   signIn,
   view,
-  type PassAccount,
 } from "./pass-account";
 
-const PROVIDER = "http://127.0.0.1:8787";
-const CABINET = "http://127.0.0.1:8786";
-const MONITOR = "http://127.0.0.1:8792";
+const ADDRESS = `${RELYING_PARTY}/registered`;
+const RETURN = `${ADDRESS}/callback`;
 
-async function register(page: Page): Promise<{ secret: string }> {
+function claimsOf(token: string): Record<string, unknown> {
+  return JSON.parse(
+    Buffer.from(token.split(".")[1] ?? "", "base64url").toString("utf8"),
+  ) as Record<string, unknown>;
+}
+
+test("an owner registers an app, and the secret shown once signs that app's people in", async ({
+  page,
+}) => {
+  test.setTimeout(240_000);
+  const owner = await freshAccount(page, "probeowner", "ADMIN");
+  await signIn(page, owner);
+
   await view(page, "account")
     .getByRole("button", { name: "Registered apps" })
     .click();
   await expect(view(page, "registry")).toBeVisible();
   await view(page, "registry").getByRole("button", { name: "New app" }).click();
-  await view(page, "registry-name").getByLabel("Name").fill("Monitor");
-  await view(page, "registry-name").getByLabel("Address").fill(MONITOR);
+  await view(page, "registry-name").getByLabel("Name").fill("Registered");
+  await view(page, "registry-name").getByLabel("Address").fill(ADDRESS);
   await goKey(page).click();
-  await expect(
-    view(page, "registry-label").getByLabel("Label on the cartridge"),
-  ).toHaveValue("monitor");
-  await goKey(page).click();
-  await expect(
-    view(page, "registry-return").getByLabel("Return address"),
-  ).toHaveValue(`${MONITOR}/auth/callback`);
-  await goKey(page).click();
-  const secretView = view(page, "registry-secret");
-  await expect(secretView).toBeVisible({ timeout: 20_000 });
-  const values = await secretView.locator("dd span").allTextContents();
-  expect(values[0]).toBe("monitor");
-  return { secret: values[1] ?? "" };
-}
+  const back = view(page, "registry-return").getByLabel("Return address");
+  await expect(back).toHaveValue(`${ADDRESS}/auth/callback`);
+  await back.fill(RETURN);
+  await confirmByCode(page, owner, () => goKey(page).click());
+  const shown = view(page, "registry-secret");
+  await expect(shown).toBeVisible({ timeout: 20_000 });
+  const [clientId, secret] = await shown.locator("dd span").allTextContents();
+  expect(clientId).toMatch(/^[a-z2-7]{12}$/u);
+  expect(secret?.length).toBeGreaterThan(30);
 
-async function takeMonitor(page: Page): Promise<void> {
-  const tile = page.locator("[data-tile]", { hasText: "MONITOR" });
-  await expect(tile).toBeVisible({ timeout: 20_000 });
-  await tile.locator("[data-cartridge]").click();
-  await expect(page.locator("[data-tray]")).not.toHaveAttribute(
-    "data-tray",
-    "none",
-    { timeout: 10_000 },
-  );
-  await page.locator("[data-tray-action]").click();
-  await expect(page.locator("[data-receipt-sheet]")).toHaveAttribute(
-    "data-stage",
-    "hand",
-    { timeout: 20_000 },
-  );
-}
-
-test("an admin registers an outside app; a person connects it on the cabinet, reads its card and goes on", async ({
-  page,
-}) => {
-  test.setTimeout(240_000);
-  let admin: PassAccount | null = null;
-  try {
-    admin = await freshAccount(page, "probeoutside", "ADMIN");
-    await signIn(page, admin, PROVIDER);
-    const { secret } = await register(page);
-
-    await page.goto(`${CABINET}/`);
-    await takeMonitor(page);
-    const card = page.locator("[data-receipt]");
-    await expect(
-      card.getByRole("heading", { name: "Monitor needs to know who you are" }),
-    ).toBeVisible({ timeout: 20_000 });
-    await card.getByRole("link", { name: /Connect/ }).click();
-    await expect(page.locator("[data-screen]")).toHaveText("CONSENT", {
-      timeout: 20_000,
-    });
-    await page.getByRole("button", { name: "Allow" }).click();
-
-    await expect(page).toHaveURL(new RegExp(`^${CABINET}/`), {
-      timeout: 20_000,
-    });
-    await expect(page.locator("[data-tray-action]")).toBeVisible({
-      timeout: 20_000,
-    });
-    await page.locator("[data-tray-action]").click();
-    await expect(
-      card.getByRole("heading", { name: "Monitor card" }),
-    ).toBeVisible({ timeout: 20_000 });
-    await expect(card).toContainText(`Hello ${admin.email}`);
-    const subject =
-      (await card.locator("[data-card-value]").textContent()) ?? "";
-    expect(subject.length).toBeGreaterThan(20);
-
-    const asked = await page.request.post(`${PROVIDER}/oauth/subjects`, {
-      headers: {
-        authorization: `Basic ${Buffer.from(`monitor:${secret}`).toString("base64")}`,
-        "content-type": "application/json",
-      },
-      data: { subjects: [subject, "made-up"] },
-    });
-    expect(await asked.json()).toEqual({ live: [subject] });
-
-    await card.getByRole("link", { name: /Detail/ }).click();
-    await expect(page).toHaveURL(`${MONITOR}/`, { timeout: 20_000 });
-    await expect(page.getByRole("heading", { name: "monitor" })).toBeVisible();
-  } finally {
-    passSql("DELETE FROM oauth_clients WHERE id = 'monitor'");
+  const verifier = randomBytes(32).toString("base64url");
+  const challenge = createHash("sha256").update(verifier).digest("base64url");
+  const authorize = new URL(`${PROVIDER}/oauth/authorize`);
+  for (const [name, value] of Object.entries({
+    client_id: clientId!,
+    redirect_uri: RETURN,
+    response_type: "code",
+    scope: "openid email profile",
+    state: "registered-state",
+    nonce: "registered-nonce",
+    code_challenge: challenge,
+    code_challenge_method: "S256",
+  })) {
+    authorize.searchParams.set(name, value);
   }
+  await page.goto(authorize.toString());
+  await expect(
+    page.getByRole("heading", { name: "Sign in to Registered with Pawl" }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Allow" }).click();
+  await expect(page).toHaveURL(new RegExp(`^${RETURN}\\?`, "u"));
+  const returned = new URL(page.url());
+  expect(returned.searchParams.get("state")).toBe("registered-state");
+  expect(returned.searchParams.get("iss")).toBe(PROVIDER);
+
+  const exchange = (password: string) =>
+    page.request.post(`${PROVIDER}/oauth/token`, {
+      headers: {
+        authorization: `Basic ${Buffer.from(`${clientId}:${password}`).toString("base64")}`,
+      },
+      form: {
+        grant_type: "authorization_code",
+        code: returned.searchParams.get("code")!,
+        redirect_uri: RETURN,
+        code_verifier: verifier,
+      },
+    });
+  const wrong = await exchange("not-the-secret");
+  expect(wrong.status()).toBe(401);
+  const right = await exchange(secret!);
+  expect(right.status()).toBe(200);
+  const body = (await right.json()) as {
+    id_token: string;
+    refresh_token?: string;
+  };
+  const claims = claimsOf(body.id_token);
+  expect(claims.aud).toBe(clientId);
+  expect(claims.iss).toBe(PROVIDER);
+  expect(claims.nonce).toBe("registered-nonce");
+  expect(claims.email).toBe(owner.email);
+  expect(typeof claims.sid).toBe("string");
+  expect(body.refresh_token).toBeTruthy();
 });

@@ -1,7 +1,9 @@
-import type { Context, Env, MiddlewareHandler } from "hono";
+import type { Env, MiddlewareHandler } from "hono";
 
 const HSTS = "max-age=31536000";
 const PERMISSIONS = "camera=(), microphone=(), geolocation=()";
+const CLACKS = "GNU Terry Pratchett";
+const NO_FRAMERS = "frame-ancestors 'none'";
 
 function freshNonce(): string {
   return btoa(
@@ -9,7 +11,7 @@ function freshNonce(): string {
   );
 }
 
-function withNonce(policy: string, nonce: string): string {
+function tightened(policy: string, nonce: string): string {
   const directives = policy
     .split(";")
     .map((part) => part.trim())
@@ -23,25 +25,31 @@ function withNonce(policy: string, nonce: string): string {
   const reaches = fallback !== -1 && directives[fallback]!.includes("'self'");
   if (at("connect-src") === -1 && !reaches)
     directives.push("connect-src 'self'");
+  const framers = at("frame-ancestors");
+  if (framers === -1) directives.push(NO_FRAMERS);
+  else directives[framers] = NO_FRAMERS;
   return directives.join("; ");
 }
 
 export function ownHeaders<E extends Env = Env>(options: {
   referrerPolicy: string;
-  skip?: (context: Context<E>) => boolean;
 }): MiddlewareHandler<E> {
   return async (context, next) => {
     await next();
-    if (options.skip?.(context)) return;
     context.header("Strict-Transport-Security", HSTS);
     context.header("Referrer-Policy", options.referrerPolicy);
     context.header("X-Content-Type-Options", "nosniff");
     context.header("X-Frame-Options", "DENY");
     context.header("Permissions-Policy", PERMISSIONS);
+    context.header("X-Clacks-Overhead", CLACKS);
+    context.header("Cross-Origin-Opener-Policy", "same-origin");
     const headers = context.res.headers;
+    if (!headers.has("cross-origin-resource-policy")) {
+      context.header("Cross-Origin-Resource-Policy", "same-origin");
+    }
     const policy = headers.get("content-security-policy");
     if (!(headers.get("content-type") ?? "").includes("text/html")) return;
     if (policy === null) return;
-    context.header("Content-Security-Policy", withNonce(policy, freshNonce()));
+    context.header("Content-Security-Policy", tightened(policy, freshNonce()));
   };
 }

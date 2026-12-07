@@ -3,7 +3,7 @@ name: Validate
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: ["**"]
   workflow_dispatch:
 
 permissions:
@@ -12,7 +12,7 @@ permissions:
 
 concurrency:
   group: validate-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   changes:
@@ -35,7 +35,6 @@ jobs:
               - "pnpm-lock.yaml"
               - "pnpm-workspace.yaml"
               - "tsconfig.base.json"
-              - "turbo.json"
               - ".github/workflows/ci.yml"
 
   javascript:
@@ -53,15 +52,6 @@ jobs:
         with:
           node-version: 22
           cache: pnpm
-
-      - name: Cache Turbo
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: .turbo
-          key: turbo-${{ github.job }}-${{ github.ref_name }}-${{ github.sha }}
-          restore-keys: |
-            turbo-${{ github.job }}-${{ github.ref_name }}-
-            turbo-${{ github.job }}-
 
       - run: rustup target add wasm32-unknown-unknown
 
@@ -112,15 +102,6 @@ jobs:
         with:
           node-version: 22
           cache: pnpm
-
-      - name: Cache Turbo
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: .turbo
-          key: turbo-${{ github.job }}-${{ github.ref_name }}-${{ github.sha }}
-          restore-keys: |
-            turbo-${{ github.job }}-${{ github.ref_name }}-
-            turbo-${{ github.job }}-
 
       - run: rustup target add wasm32-unknown-unknown
 
@@ -207,7 +188,6 @@ jobs:
       cancel-in-progress: false
     env:
       ROOT_DOMAIN: ${{ vars.ROOT_DOMAIN }}
-      ESTATE_MANIFEST: ${{ vars.ESTATE_MANIFEST }}
     steps:
       - name: Check the production settings
         env:
@@ -236,8 +216,7 @@ jobs:
           {
             echo "ROOT_DOMAIN=$root"
             echo "VITE_ROOT_ORIGIN=https://$root"
-            echo "VITE_PASS_ORIGIN=https://paw.$root"
-            echo "PUBLIC_ROOT_ORIGIN=https://$root"
+            echo "VITE_PASS_ORIGIN=https://pawl.$root"
             echo "VITE_TURNSTILE_SITE_KEY=$TURNSTILE_SITE_KEY"
           } >> "$GITHUB_ENV"
 

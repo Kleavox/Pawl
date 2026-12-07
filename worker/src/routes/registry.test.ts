@@ -1,0 +1,262 @@
+import { Hono } from "hono";
+import { beforeEach, describe, expect, it } from "vitest";
+
+import type { Env } from "../env";
+import { SESSION_COOKIE } from "../lib/config";
+import { confirmSession, createSession } from "../lib/session";
+import { verifyClientSecret } from "../oidc/clients";
+import { migratedDb, seedUser, type TestDb } from "../oidc/db.testkit";
+import { registerRegistryRoutes } from "./registry";
+import type { AppEnv } from "./shared";
+
+const ORIGIN = "https://pawl.product.test";
+const BASE = `${ORIGIN}/api/registry/clients`;
+
+let db: TestDb;
+let env: Env;
+let app: Hono<AppEnv>;
+
+async function cookieFor(role: "ADMIN" | "USER"): Promise<string> {
+  const { token, session } = await createSession(
+    env,
+    { id: `${role}-1`, email: `${role}@product.test`, username: role, role },
+    1,
+  );
+  await confirmSession(env, session.sessionId, Date.now(), "code");
+  return `${SESSION_COOKIE}=${token}`;
+}
+
+const NEW_CLIENT = {
+  name: "Notes",
+  homepage: "https://notes.example.test",
+  redirectUris: ["https://notes.example.test/callback"],
+  postLogoutRedirectUris: ["https://notes.example.test/"],
+  backchannelLogoutUri: "https://notes.example.test/backchannel",
+  confidential: true,
+  trust: "outside",
+  allowedScopes: ["openid", "email", "profile"],
+};
+
+function call(
+  cookie: string | null,
+  method: string,
+  path = "",
+  body?: unknown,
+) {
+  return app.request(
+    `${BASE}${path}`,
+    {
+      method,
+      headers: {
+        ...(cookie ? { cookie } : {}),
+        "content-type": "application/json",
+      },
+      ...(body === undefined || method === "GET"
+        ? {}
+        : { body: JSON.stringify(body) }),
+    },
+    env,
+  );
+}
+
+async function register(body: unknown = NEW_CLIENT): Promise<{
+  client: { id: string };
+  secret: string | null;
+}> {
+  const response = await call(await cookieFor("ADMIN"), "POST", "", body);
+  expect(response.status).toBe(201);
+  return (await response.json()) as { client: { id: string }; secret: null };
+}
+
+beforeEach(() => {
+  db = migratedDb();
+  seedUser(db, { id: "ADMIN-1", email: "ADMIN@product.test", role: "ADMIN" });
+  seedUser(db, { id: "USER-1", email: "USER@product.test" });
+  env = {
+    ENVIRONMENT: "production",
+    IP_HASH_SECRET: "test-hash-secret",
+    PUBLIC_ORIGIN: ORIGIN,
+    ROOT_DOMAIN: "product.test",
+    DB: db.DB,
+  } as unknown as Env;
+  app = new Hono<AppEnv>();
+  registerRegistryRoutes(app);
+});
+
+describe("the client registry, for the owner", () => {
+  it("registers a client, shows its secret once and lists it without the secret", async () => {
+    const { client, secret } = await register();
+    expect(client).toMatchObject({ trust: "outside", name: "Notes" });
+    expect(client.id).toMatch(/^[a-z2-7]{12}$/u);
+    expect(secret).not.toBeNull();
+    expect(await verifyClientSecret(env, client.id, secret!)).toBe(true);
+
+    const listed = await call(await cookieFor("ADMIN"), "GET");
+    expect(listed.status).toBe(200);
+    expect(listed.headers.get("cache-control")).toBe("no-store");
+    const text = await listed.text();
+    expect(text).not.toContain(secret);
+    expect(JSON.parse(text)).toEqual({
+      clients: [expect.objectContaining({ id: client.id, name: "Notes" })],
+    });
+  });
+
+  it("lets the owner register a first-party client and a public one", async () => {
+    const own = await register({ ...NEW_CLIENT, trust: "first_party" });
+    expect(own.client).toMatchObject({ trust: "first_party" });
+    const spa = await register({ ...NEW_CLIENT, confidential: false });
+    expect(spa.secret).toBeNull();
+  });
+
+  it("defaults to an outside, confidential client", async () => {
+    const { client, secret } = await register({
+      name: "Bare",
+      redirectUris: ["https://bare.example.test/cb"],
+    });
+    expect(client).toMatchObject({
+      trust: "outside",
+      confidential: true,
+      homepage: null,
+      postLogoutRedirectUris: [],
+      backchannelLogoutUri: null,
+      allowedScopes: ["openid", "email", "profile"],
+    });
+    expect(secret).not.toBeNull();
+  });
+
+  it("writes the registration to the audit log without the secret", async () => {
+    const { secret } = await register();
+    const rows = db.sqlite
+      .prepare("SELECT event_type, metadata_json FROM auth_events")
+      .all() as { event_type: string; metadata_json: string }[];
+    expect(rows.map((row) => row.event_type)).toContain("client_registered");
+    expect(JSON.stringify(rows)).not.toContain(secret);
+  });
+
+  it("says what is wrong with a client it cannot store", async () => {
+    const cookie = await cookieFor("ADMIN");
+    const split = await call(cookie, "POST", "", {
+      ...NEW_CLIENT,
+      redirectUris: [
+        "https://notes.example.test/callback",
+        "https://other.example.test/callback",
+      ],
+    });
+    expect(split.status).toBe(400);
+    expect(((await split.json()) as { message: string }).message).toContain(
+      "host",
+    );
+    const insecure = await call(cookie, "POST", "", {
+      ...NEW_CLIENT,
+      redirectUris: ["http://example.com/cb"],
+    });
+    expect(insecure.status).toBe(400);
+    const dotted = await call(cookie, "POST", "", {
+      ...NEW_CLIENT,
+      redirectUris: ["https://notes.example.test./callback"],
+    });
+    expect(dotted.status).toBe(400);
+    const odd = await call(cookie, "POST", "", {
+      ...NEW_CLIENT,
+      trust: "root",
+    });
+    expect(odd.status).toBe(400);
+    expect((await call(cookie, "POST", "", { name: 1 })).status).toBe(400);
+    expect(
+      (await (await call(cookie, "GET")).json()) as { clients: unknown[] },
+    ).toEqual({ clients: [] });
+  });
+
+  it("changes a client and refuses to move it to another host", async () => {
+    const { client } = await register();
+    const cookie = await cookieFor("ADMIN");
+    const changed = await call(cookie, "PATCH", `/${client.id}`, {
+      name: "Notes 2",
+      redirectUris: ["https://notes.example.test/new"],
+    });
+    expect(changed.status).toBe(200);
+    expect(
+      ((await changed.json()) as { client: { name: string } }).client.name,
+    ).toBe("Notes 2");
+    const moved = await call(cookie, "PATCH", `/${client.id}`, {
+      redirectUris: ["https://elsewhere.example.test/new"],
+    });
+    expect(moved.status).toBe(400);
+    const trusted = await call(cookie, "PATCH", `/${client.id}`, {
+      trust: "first_party",
+    });
+    expect(trusted.status).toBe(400);
+    expect(
+      db.sqlite
+        .prepare("SELECT trust FROM oauth_clients WHERE id = ?")
+        .get(client.id),
+    ).toEqual({ trust: "outside" });
+    expect(
+      (await call(cookie, "PATCH", "/nothing", { name: "x" })).status,
+    ).toBe(404);
+    expect(
+      (await call(cookie, "PATCH", `/${client.id}`, { sector: "x" })).status,
+    ).toBe(400);
+  });
+
+  it("disables a client on DELETE", async () => {
+    const { client } = await register();
+    const cookie = await cookieFor("ADMIN");
+    expect((await call(cookie, "DELETE", `/${client.id}`)).status).toBe(204);
+    expect(
+      ((await (await call(cookie, "GET")).json()) as { clients: unknown[] })
+        .clients,
+    ).toEqual([]);
+    expect(
+      db.sqlite
+        .prepare("SELECT disabled_at FROM oauth_clients WHERE id = ?")
+        .get(client.id),
+    ).toEqual({ disabled_at: expect.any(String) as string });
+    expect((await call(cookie, "DELETE", `/${client.id}`)).status).toBe(404);
+  });
+
+  it("follows the account's role, not the one the session was made with", async () => {
+    const promoted = await cookieFor("USER");
+    db.sqlite
+      .prepare("UPDATE users SET role = 'ADMIN' WHERE id = 'USER-1'")
+      .run();
+    expect((await call(promoted, "POST", "", NEW_CLIENT)).status).toBe(201);
+    const demoted = await cookieFor("ADMIN");
+    db.sqlite
+      .prepare("UPDATE users SET role = 'USER' WHERE id = 'ADMIN-1'")
+      .run();
+    expect((await call(demoted, "POST", "", NEW_CLIENT)).status).toBe(403);
+  });
+});
+
+describe("the client registry, for everyone else", () => {
+  it("asks a signed-out person to sign in", async () => {
+    for (const [method, path] of [
+      ["GET", ""],
+      ["POST", ""],
+      ["PATCH", "/abc"],
+      ["DELETE", "/abc"],
+    ] as const) {
+      expect((await call(null, method, path, NEW_CLIENT)).status).toBe(401);
+    }
+  });
+
+  it("refuses a user session on every route and stores nothing", async () => {
+    const { client } = await register();
+    const user = await cookieFor("USER");
+    for (const [method, path] of [
+      ["GET", ""],
+      ["POST", ""],
+      ["PATCH", `/${client.id}`],
+      ["DELETE", `/${client.id}`],
+    ] as const) {
+      expect((await call(user, method, path, NEW_CLIENT)).status).toBe(403);
+    }
+    const rows = db.sqlite
+      .prepare(
+        "SELECT COUNT(*) AS n, MIN(name) AS name FROM oauth_clients WHERE disabled_at IS NULL",
+      )
+      .get();
+    expect(rows).toEqual({ n: 1, name: "Notes" });
+  });
+});

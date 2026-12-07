@@ -1,13 +1,11 @@
 use std::fs;
 use std::path::Path;
 
-use registry::Registry;
 use serde_json::{Value, json};
 
 pub const WORKER: &str = "pawl";
-pub const CLIENT_ID: &str = "gateway";
-pub const EMPTY_MANIFEST: &str = r#"{"site":{"name":"Pawl"}}"#;
-const PROVIDER_LABEL: &str = "paw";
+const PROVIDER_LABEL: &str = "pawl";
+const LOCAL_PORT: u16 = 8787;
 
 fn label(value: &str) -> bool {
     (1..=63).contains(&value.len())
@@ -58,26 +56,6 @@ pub fn compatibility_date(root: &Path) -> Result<String, String> {
         .ok_or_else(|| "worker/wrangler.jsonc has an unreadable compatibility_date".to_owned())
 }
 
-fn registry(manifest: &str) -> Result<Registry, String> {
-    let manifest = if manifest.trim().is_empty() {
-        EMPTY_MANIFEST
-    } else {
-        manifest
-    };
-    Registry::new(manifest)
-        .map_err(|problems| format!("The manifest is invalid:\n  {}", problems.join("\n  ")))
-}
-
-fn services(registry: &Registry, name: impl Fn(&str) -> String) -> Value {
-    Value::Array(
-        registry
-            .bindings()
-            .into_iter()
-            .map(|binding| json!({ "binding": binding.binding, "service": name(&binding.service) }))
-            .collect(),
-    )
-}
-
 fn rate_limits(local: bool) -> Value {
     let limit = |production: u32| if local { 1000 } else { production };
     Value::Array(
@@ -99,23 +77,12 @@ fn rate_limits(local: bool) -> Value {
 pub struct Production<'a> {
     pub account_id: &'a str,
     pub root_domain: &'a str,
-    pub manifest: &'a str,
     pub d1_id: &'a str,
-    pub kv_id: &'a str,
     pub compatibility_date: &'a str,
 }
 
 pub fn production(input: &Production) -> Result<Value, String> {
     let root = domain(input.root_domain)?;
-    let registry = registry(input.manifest)?;
-    let routes: Vec<Value> = [
-        root.clone(),
-        format!("www.{root}"),
-        format!("{PROVIDER_LABEL}.{root}"),
-    ]
-    .into_iter()
-    .map(|pattern| json!({ "pattern": pattern, "custom_domain": true }))
-    .collect();
     Ok(json!({
         "name": WORKER,
         "account_id": input.account_id,
@@ -125,70 +92,60 @@ pub fn production(input: &Production) -> Result<Value, String> {
         "preview_urls": false,
         "observability": { "enabled": true },
         "assets": {
-            "directory": "../../worker/assets",
+            "directory": "../../apps/key/dist",
             "binding": "ASSETS",
             "not_found_handling": "none",
             "run_worker_first": true,
         },
         "vars": {
             "ENVIRONMENT": "production",
-            "PUBLIC_ORIGIN": format!("https://{root}"),
-            "OIDC_ISSUER": issuer(&root),
-            "OIDC_CLIENT_ID": CLIENT_ID,
+            "PUBLIC_ORIGIN": issuer(&root),
             "ROOT_DOMAIN": root,
             "FROM_EMAIL": sender(&root),
-            "ESTATE_MANIFEST": registry.normalized(),
         },
-        "kv_namespaces": [{ "binding": "SESSIONS", "id": input.kv_id }],
         "d1_databases": [{
             "binding": "DB",
             "database_name": WORKER,
             "database_id": input.d1_id,
             "migrations_dir": "../../worker/migrations",
         }],
-        "services": services(&registry, str::to_owned),
         "ratelimits": rate_limits(false),
-        "routes": routes,
+        "routes": [{ "pattern": format!("{PROVIDER_LABEL}.{root}"), "custom_domain": true }],
     }))
 }
 
-pub fn local(root: &Path, manifest: &str, signing_key: &str) -> Result<Value, String> {
-    let registry = registry(manifest)?;
+pub fn local(root: &Path, key_a: &str, key_b: &str) -> Result<Value, String> {
     let path = |relative: &str| root.join(relative).to_string_lossy().into_owned();
     Ok(json!({
         "name": format!("local-{WORKER}"),
         "main": path("worker/src/index.ts"),
         "compatibility_date": compatibility_date(root)?,
+        "dev": { "port": LOCAL_PORT },
         "workers_dev": true,
         "preview_urls": false,
         "observability": { "enabled": true },
         "rules": [{ "type": "CompiledWasm", "globs": ["**/*.wasm"], "fallthrough": true }],
         "assets": {
-            "directory": path("worker/assets"),
+            "directory": path("apps/key/dist"),
             "binding": "ASSETS",
             "not_found_handling": "none",
             "run_worker_first": true,
         },
         "vars": {
             "ENVIRONMENT": "development",
-            "PUBLIC_ORIGIN": "https://example.test",
-            "OIDC_ISSUER": "http://127.0.0.1:8787",
-            "OIDC_CLIENT_ID": CLIENT_ID,
-            "OIDC_CLIENT_SECRET": "local-gateway-secret",
+            "PUBLIC_ORIGIN": format!("http://localhost:{LOCAL_PORT}"),
             "ROOT_DOMAIN": "example.test",
             "FROM_EMAIL": sender("example.test"),
-            "ESTATE_MANIFEST": registry.normalized(),
-            "OIDC_SIGNING_KEY": signing_key,
+            "OIDC_KEY_A": key_a,
+            "OIDC_KEY_B": key_b,
             "OIDC_SUB_SECRET": "local-pairwise-secret",
         },
-        "kv_namespaces": [{ "binding": "SESSIONS", "id": "00000000000000000000000000000000" }],
         "d1_databases": [{
             "binding": "DB",
             "database_name": format!("local-{WORKER}"),
             "database_id": "00000000-0000-0000-0000-000000000000",
             "migrations_dir": path("worker/migrations"),
         }],
-        "services": services(&registry, |service| format!("local-{service}")),
         "ratelimits": rate_limits(true),
     }))
 }
@@ -197,15 +154,11 @@ pub fn local(root: &Path, manifest: &str, signing_key: &str) -> Result<Value, St
 mod tests {
     use super::*;
 
-    const FIXTURE: &str = include_str!("../../../tooling/e2e/fixture/estate.json");
-
-    fn input(manifest: &str) -> Production<'_> {
+    fn input() -> Production<'static> {
         Production {
             account_id: "account",
             root_domain: "Product.Test.",
-            manifest,
             d1_id: "d1-id",
-            kv_id: "kv-id",
             compatibility_date: "2026-06-05",
         }
     }
@@ -232,88 +185,68 @@ mod tests {
     }
 
     #[test]
-    fn is_one_worker_with_one_database_and_one_namespace_named_pawl() {
-        let config = production(&input("")).unwrap();
+    fn is_one_worker_with_one_database_and_no_namespace_named_pawl() {
+        let config = production(&input()).unwrap();
         assert_eq!(config["name"], "pawl");
         assert_eq!(config["d1_databases"][0]["database_name"], "pawl");
         assert_eq!(config["d1_databases"][0]["database_id"], "d1-id");
-        assert_eq!(config["kv_namespaces"][0]["id"], "kv-id");
+        assert!(config.get("kv_namespaces").is_none());
     }
 
     #[test]
     fn answers_only_on_its_own_domains_in_production() {
-        assert_eq!(production(&input("")).unwrap()["workers_dev"], false);
-        let local = local(&root(), "", "key").unwrap();
+        assert_eq!(production(&input()).unwrap()["workers_dev"], false);
+        let local = local(&root(), "key", "key").unwrap();
         assert_eq!(local["workers_dev"], true);
     }
 
     #[test]
-    fn attaches_the_root_its_www_and_the_provider() {
-        let config = production(&input("")).unwrap();
-        let patterns: Vec<&str> = config["routes"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|route| route["pattern"].as_str().unwrap())
-            .collect();
-        assert_eq!(
-            patterns,
-            ["product.test", "www.product.test", "paw.product.test"]
-        );
-    }
-
-    #[test]
     fn derives_every_origin_and_the_sender_from_the_root_domain() {
-        let vars = &production(&input("")).unwrap()["vars"];
-        assert_eq!(vars["PUBLIC_ORIGIN"], "https://product.test");
-        assert_eq!(vars["OIDC_ISSUER"], "https://paw.product.test");
-        assert_eq!(vars["OIDC_CLIENT_ID"], "gateway");
+        let vars = &production(&input()).unwrap()["vars"];
+        assert_eq!(vars["PUBLIC_ORIGIN"], "https://pawl.product.test");
+        assert!(vars.get("OIDC_ISSUER").is_none());
         assert_eq!(vars["ROOT_DOMAIN"], "product.test");
         assert_eq!(vars["FROM_EMAIL"], "Pawl <no-reply@product.test>");
         assert_eq!(vars["ENVIRONMENT"], "production");
     }
 
     #[test]
-    fn renders_pawl_alone_from_an_empty_manifest() {
-        let config = production(&input("")).unwrap();
-        assert_eq!(config["services"], json!([]));
-        assert_eq!(
-            config["vars"]["ESTATE_MANIFEST"]
-                .as_str()
-                .unwrap()
-                .contains("Pawl"),
-            true
-        );
+    fn attaches_only_the_provider_host_and_names_its_issuer() {
+        let config = production(&Production {
+            account_id: "account",
+            root_domain: "example.test",
+            d1_id: "d1-id",
+            compatibility_date: "2026-06-05",
+        })
+        .unwrap();
+        assert_eq!(config["routes"].as_array().unwrap().len(), 1);
+        assert_eq!(config["routes"][0]["pattern"], "pawl.example.test");
+        assert_eq!(config["routes"][0]["custom_domain"], true);
+        assert_eq!(config["vars"]["PUBLIC_ORIGIN"], "https://pawl.example.test");
+        assert_eq!(issuer("example.test"), "https://pawl.example.test");
     }
 
     #[test]
-    fn binds_each_routed_app_to_the_worker_it_names() {
-        let config = production(&input(FIXTURE)).unwrap();
-        assert_eq!(
-            config["services"],
-            json!([
-                { "binding": "APP_NOTES", "service": "notes" },
-                { "binding": "APP_DOCS", "service": "docs" },
-            ])
-        );
-    }
-
-    #[test]
-    fn refuses_an_invalid_manifest_before_rendering_anything() {
-        let error = production(&input(r#"{"site":{"name":""}}"#)).unwrap_err();
-        assert!(error.contains("site name"), "{error}");
+    fn serves_the_one_app_and_binds_no_other_worker() {
+        let config = production(&input()).unwrap();
+        assert_eq!(config["assets"]["directory"], "../../apps/key/dist");
+        assert!(config.get("services").is_none());
+        assert!(config["vars"].get("ESTATE_MANIFEST").is_none());
+        let local = local(&root(), "key", "key").unwrap();
+        assert!(local.get("services").is_none());
+        assert!(local["vars"].get("ESTATE_MANIFEST").is_none());
     }
 
     #[test]
     fn keeps_production_limits_tight_and_lets_a_local_suite_through() {
         let limit = |config: &Value| config["ratelimits"][0]["simple"]["limit"].clone();
-        assert_eq!(limit(&production(&input("")).unwrap()), 30);
-        assert_eq!(limit(&local(&root(), FIXTURE, "key").unwrap()), 1000);
+        assert_eq!(limit(&production(&input()).unwrap()), 30);
+        assert_eq!(limit(&local(&root(), "key", "key").unwrap()), 1000);
     }
 
     #[test]
     fn counts_sign_ins_at_the_edge() {
-        let config = production(&input("")).unwrap();
+        let config = production(&input()).unwrap();
         let named = |name: &str| {
             config["ratelimits"]
                 .as_array()
@@ -328,24 +261,24 @@ mod tests {
     }
 
     #[test]
-    fn renders_a_local_worker_bound_to_local_apps_with_a_throwaway_key() {
-        let config = local(&root(), FIXTURE, "local-key").unwrap();
+    fn renders_a_local_worker_with_two_throwaway_keys() {
+        let config = local(&root(), "local-key-a", "local-key-b").unwrap();
         assert_eq!(config["name"], "local-pawl");
         assert_eq!(config["d1_databases"][0]["database_name"], "local-pawl");
-        assert_eq!(config["vars"]["OIDC_SIGNING_KEY"], "local-key");
-        assert_eq!(config["vars"]["OIDC_ISSUER"], "http://127.0.0.1:8787");
-        assert_eq!(config["vars"]["OIDC_CLIENT_SECRET"], "local-gateway-secret");
-        assert_eq!(
-            config["services"][0],
-            json!({ "binding": "APP_NOTES", "service": "local-notes" })
-        );
+        assert_eq!(config["vars"]["OIDC_KEY_A"], "local-key-a");
+        assert_eq!(config["vars"]["OIDC_KEY_B"], "local-key-b");
+        assert!(config["vars"].get("OIDC_KEY_C").is_none());
+        assert!(config["vars"].get("OIDC_SIGNING_KEY").is_none());
+        assert!(config["vars"].get("OIDC_ISSUER").is_none());
+        assert_eq!(config["vars"]["PUBLIC_ORIGIN"], "http://localhost:8787");
+        assert_eq!(config["dev"]["port"], 8787);
     }
 
     #[test]
     fn renders_on_the_compatibility_date_of_the_workers_own_config() {
         let date = compatibility_date(&root()).unwrap();
         assert_eq!(
-            local(&root(), "", "key").unwrap()["compatibility_date"],
+            local(&root(), "key", "key").unwrap()["compatibility_date"],
             date.as_str()
         );
     }
