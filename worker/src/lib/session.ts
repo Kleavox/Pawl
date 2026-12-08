@@ -65,13 +65,15 @@ export async function createSession(
     ).bind(identity.id, forgotten, forgotten),
     env.DB.prepare(
       `INSERT INTO sessions
-         (id, user_id, auth_version, created_at, last_seen_at, expires_at,
-          ends_at, device, place, confirmed_at, confirmed_by)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         (id, user_id, auth_version, created_at, authenticated_at,
+          last_seen_at, expires_at, ends_at, device, place, confirmed_at,
+          confirmed_by)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).bind(
       sessionId,
       identity.id,
       authVersion,
+      stamp,
       stamp,
       stamp,
       expiresAt,
@@ -102,24 +104,10 @@ export async function getSession(
   return sessionById(env, await hashToken(token));
 }
 
-export async function sessionById(
-  env: Env,
-  sessionId: string,
-): Promise<SessionIdentity | null> {
-  const now = Date.now();
-  const stamp = new Date(now).toISOString();
-  const row = await env.DB.prepare(
-    `SELECT s.id, s.user_id, s.expires_at, s.ends_at, s.confirmed_at,
-            s.confirmed_by, u.email, u.username, u.role
-     FROM sessions s
-     JOIN users u ON u.id = s.user_id
-     WHERE s.id = ? AND ${alive("s.")}
-       AND s.auth_version = u.auth_version AND u.disabled_at IS NULL`,
-  )
-    .bind(sessionId, stamp, stamp)
-    .first<SessionRow>();
-  if (!row) return null;
+const SESSION_COLUMNS = `s.id, s.user_id, s.expires_at, s.ends_at, s.confirmed_at,
+            s.confirmed_by, u.email, u.username, u.role`;
 
+function identityOf(row: SessionRow, expiresAt: string): SessionIdentity {
   return {
     identity: {
       id: row.user_id,
@@ -128,10 +116,46 @@ export async function sessionById(
       role: row.role,
     },
     sessionId: row.id,
-    expiresAt: await slide(env, row, now),
+    expiresAt,
     confirmedAt: row.confirmed_at,
     confirmedBy: row.confirmed_by,
   };
+}
+
+export async function sessionById(
+  env: Env,
+  sessionId: string,
+): Promise<SessionIdentity | null> {
+  const now = Date.now();
+  const stamp = new Date(now).toISOString();
+  const row = await env.DB.prepare(
+    `SELECT ${SESSION_COLUMNS}
+     FROM sessions s
+     JOIN users u ON u.id = s.user_id
+     WHERE s.id = ? AND ${alive("s.")}
+       AND s.auth_version = u.auth_version AND u.disabled_at IS NULL`,
+  )
+    .bind(sessionId, stamp, stamp)
+    .first<SessionRow>();
+  if (!row) return null;
+  return identityOf(row, await slide(env, row, now));
+}
+
+export async function sessionHeld(
+  env: Env,
+  sessionId: string,
+  now: number = Date.now(),
+): Promise<SessionIdentity | null> {
+  const row = await env.DB.prepare(
+    `SELECT ${SESSION_COLUMNS}
+     FROM sessions s
+     JOIN users u ON u.id = s.user_id
+     WHERE s.id = ? AND ${open("s.")}
+       AND s.auth_version = u.auth_version AND u.disabled_at IS NULL`,
+  )
+    .bind(sessionId, new Date(now).toISOString())
+    .first<SessionRow>();
+  return row ? identityOf(row, row.expires_at) : null;
 }
 
 export async function sessionOpen(
@@ -139,16 +163,7 @@ export async function sessionOpen(
   sessionId: string,
   now: number = Date.now(),
 ): Promise<boolean> {
-  const row = await env.DB.prepare(
-    `SELECT 1 AS open
-     FROM sessions s
-     JOIN users u ON u.id = s.user_id
-     WHERE s.id = ? AND ${open("s.")}
-       AND s.auth_version = u.auth_version AND u.disabled_at IS NULL`,
-  )
-    .bind(sessionId, new Date(now).toISOString())
-    .first<{ open: number }>();
-  return row !== null;
+  return (await sessionHeld(env, sessionId, now)) !== null;
 }
 
 export async function sessionStartedAt(
@@ -156,11 +171,11 @@ export async function sessionStartedAt(
   sessionId: string,
 ): Promise<number | null> {
   const row = await env.DB.prepare(
-    `SELECT created_at FROM sessions WHERE id = ?`,
+    `SELECT authenticated_at FROM sessions WHERE id = ?`,
   )
     .bind(sessionId)
-    .first<{ created_at: string }>();
-  return row === null ? null : Date.parse(row.created_at);
+    .first<{ authenticated_at: string }>();
+  return row === null ? null : Date.parse(row.authenticated_at);
 }
 
 async function slide(env: Env, row: SessionRow, now: number): Promise<string> {
@@ -241,10 +256,20 @@ export async function purgeUserSessions(
   return (await revoke(env, "user_id = ?", userId)).map((row) => row.id);
 }
 
+export async function purgeOtherSessions(
+  env: Env,
+  userId: string,
+  keepSessionId: string,
+): Promise<string[]> {
+  return (
+    await revoke(env, "user_id = ? AND id <> ?", userId, keepSessionId)
+  ).map((row) => row.id);
+}
+
 async function revoke(
   env: Env,
   match: string,
-  value: string,
+  ...values: string[]
 ): Promise<Array<{ id: string; user_id: string }>> {
   const stamp = new Date().toISOString();
   const { results } = await env.DB.prepare(
@@ -252,7 +277,7 @@ async function revoke(
      WHERE ${match} AND ${open()}
      RETURNING id, user_id`,
   )
-    .bind(stamp, value, stamp)
+    .bind(stamp, ...values, stamp)
     .all<{ id: string; user_id: string }>();
   return results;
 }
@@ -269,6 +294,26 @@ export async function confirmSession(
   )
     .bind(new Date(nowMs).toISOString(), method, sessionId)
     .run();
+}
+
+export async function reauthenticate(
+  env: Env,
+  sessionId: string,
+  method: ConfirmMethod,
+): Promise<void> {
+  const stamp = new Date().toISOString();
+  await (
+    method === "passkey" || method === "code"
+      ? env.DB.prepare(
+          `UPDATE sessions
+         SET authenticated_at = ?, confirmed_at = ?, confirmed_by = ?
+         WHERE id = ? AND revoked_at IS NULL`,
+        ).bind(stamp, stamp, method, sessionId)
+      : env.DB.prepare(
+          `UPDATE sessions SET authenticated_at = ?
+         WHERE id = ? AND revoked_at IS NULL`,
+        ).bind(stamp, sessionId)
+  ).run();
 }
 
 export function isConfirmed(session: SessionIdentity, nowMs: number): boolean {

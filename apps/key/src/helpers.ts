@@ -31,10 +31,13 @@ export async function api<T = { ok: boolean }>(
   });
 }
 
-export function startOAuth(provider: "google" | "github") {
+export function oauthUrl(
+  provider: "google" | "github",
+  back: string | null = returnTo,
+): string {
   const url = new URL(`/api/oauth/${provider}`, window.location.origin);
-  if (returnTo) url.searchParams.set("returnTo", returnTo);
-  window.location.assign(url);
+  if (back) url.searchParams.set("returnTo", back);
+  return url.href;
 }
 
 export function oauthErrorMessage(
@@ -58,9 +61,23 @@ export function oauthErrorMessage(
   return { text: messages[code] ?? "OAuth sign in failed.", kind: "error" };
 }
 
-export function redirectToFreshChallenge() {
-  const url = new URL("/challenge", window.location.origin);
+export function freshChallengeUrl(
+  origin: string,
+  back: string | null,
+  path: string,
+): string {
+  const url = new URL("/challenge", origin);
   url.searchParams.set("scope", "fresh");
-  url.searchParams.set("returnTo", window.location.href);
-  window.location.assign(url);
+  url.searchParams.set("returnTo", back ?? new URL(path, origin).href);
+  return url.href;
+}
+
+export function redirectToFreshChallenge() {
+  window.location.assign(
+    freshChallengeUrl(
+      window.location.origin,
+      returnTo,
+      window.location.pathname,
+    ),
+  );
 }

@@ -10,20 +10,27 @@ export interface VerifiedOtp {
 
 export class OtpVerifyError extends ApiError {
   readonly attemptsLeft?: number;
+  readonly attemptsAllowed?: number;
+  readonly restSeconds?: number;
 
   constructor(source: ApiError, attemptsLeft: number | undefined) {
     super(source.message, source.status, source.code, source.details);
     this.attemptsLeft = attemptsLeft;
+    this.attemptsAllowed = readCount(source.details?.attemptsAllowed);
+    this.restSeconds = readCount(source.details?.restSeconds);
   }
+}
+
+function readCount(value: unknown): number | undefined {
+  if (typeof value !== "number") return undefined;
+  if (!Number.isInteger(value) || value < 0) return undefined;
+  return value;
 }
 
 function readAttemptsLeft(
   details: Record<string, unknown> | undefined,
 ): number | undefined {
-  const value = details?.attemptsLeft;
-  if (typeof value !== "number") return undefined;
-  if (!Number.isInteger(value) || value < 0) return undefined;
-  return value;
+  return readCount(details?.attemptsLeft);
 }
 
 export async function startOtp(email: string): Promise<void> {

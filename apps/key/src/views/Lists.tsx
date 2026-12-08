@@ -1,29 +1,49 @@
-import { formatAge, Kbd, Loader, Note, PW_LINK, Title } from "@pawl/ui";
-import { useEffect, useRef, type ReactNode } from "react";
+import { Banner, Button, ListRow, Stamp } from "@pawl/ui";
+import { BAR } from "@pawl/ui/motion";
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type MouseEvent,
+  type ReactNode,
+} from "react";
+import { flushSync } from "react-dom";
 
 import { apiFetch } from "../api";
 import { pageOf, type PassView } from "../flow";
+import { api } from "../helpers";
+import { stampIn, strikeFold, strikeFoldAll, type Folding } from "../motion";
 import type { ConnectedApp, DeviceSession } from "../types";
-import { begin, failed, Frame, signedOut, usePass, type Pass } from "./context";
-
-const ROWS = "grid gap-6 w-full m-0 p-0 list-none";
-
-export const ROW =
-  "grid grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-12 min-h-50 px-12 py-4 border-[length:--spacing(1)] border-solid border-pw-screen-edge rounded-[--spacing(8)] bg-pw-screen-hi max-desk:gap-8 max-desk:min-h-46";
-
-export const ROW_TITLE =
-  "min-w-0 overflow-hidden text-pw-ink text-15 font-semibold text-ellipsis whitespace-nowrap";
-
-export const ROW_DETAIL =
-  "block overflow-hidden text-pw-ink-dim text-14 font-normal text-ellipsis whitespace-nowrap";
-
-export const ROW_AGE = "text-pw-ink-dim font-pw-mono text-14";
-
-export const ROW_TOOL =
-  "h-34 px-12 border-[length:--spacing(1)] border-solid border-pw-screen-edge rounded-[--spacing(6)] bg-transparent text-pw-ice font-pw-ui text-14 font-bold cursor-pointer hover:border-pw-cobalt-hi disabled:opacity-55 data-current:border-pw-warn data-current:text-pw-warn";
+import { agoOf, dayOf } from "../when";
+import type { Listed } from "./Account";
+import {
+  begin,
+  done,
+  failed,
+  Frame,
+  usePass,
+  withConfirmation,
+} from "./context";
+import {
+  LINK,
+  Loader,
+  Note,
+  PlainButton,
+  ROW_TOOL,
+  ROWS,
+  Title,
+} from "./panel";
 
 const PAGER =
-  "flex items-center justify-between gap-12 w-full text-pw-ink-dim font-pw-mono text-14";
+  "type-data flex w-full min-w-0 items-center justify-center gap-[20px] text-ink-muted";
+
+const PAGE_STEP =
+  "type-body-m m-0 cursor-pointer border-0 bg-transparent px-[12px] py-0 text-ink-strong aria-disabled:text-ink-muted";
+
+const ROW = '[data-part="row"]';
+
+const PAWL = '[data-part="pawl"]';
 
 function Pager(props: {
   page: number;
@@ -33,39 +53,49 @@ function Pager(props: {
 }): ReactNode {
   const step = useRef(props.onStep);
   step.current = props.onStep;
+  const last = props.pages - 1;
+  const at = useRef(props.page);
+  at.current = props.page;
   useEffect(() => {
-    if (!props.active) return;
+    if (!props.active || props.pages < 2) return;
     const key = (event: KeyboardEvent): void => {
       if (event.target instanceof HTMLInputElement) return;
       if (event.defaultPrevented) return;
       if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) {
         return;
       }
-      if (event.key === "ArrowLeft") step.current(-1);
-      if (event.key === "ArrowRight") step.current(1);
+      if (event.key === "ArrowLeft" && at.current > 0) {
+        event.preventDefault();
+        step.current(-1);
+      }
+      if (event.key === "ArrowRight" && at.current < last) {
+        event.preventDefault();
+        step.current(1);
+      }
     };
     document.addEventListener("keydown", key);
     return () => document.removeEventListener("keydown", key);
-  }, [props.active]);
+  }, [props.active, props.pages]);
+  if (props.pages < 2) return null;
   return (
-    <div className={PAGER}>
-      <button
-        className={PW_LINK}
-        type="button"
-        disabled={props.page === 0}
+    <div className={PAGER} data-part="pager">
+      <PlainButton
+        className={PAGE_STEP}
+        aria-label="Previous page"
+        inactive={props.page === 0}
         onClick={() => props.onStep(-1)}
       >
-        ‹ Previous
-      </button>
-      <span>{`Page ${props.page + 1} of ${props.pages}`}</span>
-      <button
-        className={PW_LINK}
-        type="button"
-        disabled={props.page >= props.pages - 1}
+        ‹
+      </PlainButton>
+      <span>{`${props.page + 1} / ${props.pages}`}</span>
+      <PlainButton
+        className={PAGE_STEP}
+        aria-label="Next page"
+        inactive={props.page >= last}
         onClick={() => props.onStep(1)}
       >
-        Next ›
-      </button>
+        ›
+      </PlainButton>
     </div>
   );
 }
@@ -98,26 +128,27 @@ function SectionFrame(props: {
   children: ReactNode;
 }): ReactNode {
   return (
-    <Frame
-      name={props.name}
-      labelledBy={`${props.name}-title`}
-      tells
-      foot={
-        <>
-          <Kbd>←</Kbd>
-          <Kbd>→</Kbd> page · <Kbd>CLR</Kbd> back
-        </>
-      }
-    >
+    <Frame name={props.name} labelledBy={`${props.name}-title`} tells>
       <Title id={`${props.name}-title`}>{props.title}</Title>
       {props.children}
     </Frame>
   );
 }
 
-function done(pass: Pass, text: string): void {
-  pass.dispatch({ type: "busy", busy: false });
-  pass.dispatch({ type: "say", say: { kind: "success", text } });
+export function foldAway(
+  row: HTMLElement | null,
+  remove: () => void,
+  more: Folding = {},
+): void {
+  if (row === null) {
+    remove();
+    return;
+  }
+  strikeFold(row, { ...more, onFolded: () => flushSync(remove) });
+}
+
+export function rowOf(event: MouseEvent<HTMLElement>): HTMLElement | null {
+  return event.currentTarget.closest<HTMLElement>(ROW);
 }
 
 export function Unread(props: {
@@ -127,100 +158,137 @@ export function Unread(props: {
   return (
     <Note tone="tries">
       <span>{props.text}</span>{" "}
-      <button className={PW_LINK} type="button" onClick={props.onRetry}>
+      <button className={LINK} type="button" onClick={props.onRetry}>
         Try again
       </button>
     </Note>
   );
 }
 
-export function DevicesStep(props: {
-  devices: DeviceSession[] | undefined;
-  failed: string | null;
-  onRetry: () => void;
-  onDevices: (devices: DeviceSession[]) => void;
-}): ReactNode {
+export function DevicesStep(props: { list: Listed<DeviceSession> }): ReactNode {
   const pass = usePass();
-  const { devices } = props;
+  const { items: devices } = props.list;
 
-  async function revoke(device: DeviceSession): Promise<void> {
+  async function revoke(device: DeviceSession, row: HTMLElement | null) {
     begin(pass);
     try {
       await apiFetch(`/api/sessions/${encodeURIComponent(device.id)}`, {
         method: "DELETE",
       });
-      if (device.current) {
-        signedOut(pass);
-        return;
-      }
-      props.onDevices(
+    } catch (cause) {
+      failed(pass, cause);
+      return;
+    }
+    foldAway(row, () => {
+      props.list.setItems(
         (devices ?? []).filter((entry) => entry.id !== device.id),
       );
       done(pass, "Device signed out.");
+    });
+  }
+
+  async function revokeAll(event: MouseEvent<HTMLElement>) {
+    const panel = event.currentTarget.closest<HTMLElement>("[data-view-panel]");
+    const rows = [
+      ...(panel?.querySelectorAll<HTMLElement>("[data-sign-out]") ?? []),
+    ].flatMap((button) => button.closest<HTMLElement>(ROW) ?? []);
+    const pawl = panel?.closest("[data-camera]")?.querySelector(PAWL) ?? null;
+    begin(pass);
+    try {
+      await withConfirmation(
+        pass,
+        () => api("/api/sessions/revoke-all", { keepCurrent: true }),
+        "sign out everywhere else",
+      );
     } catch (cause) {
       failed(pass, cause);
+      return;
     }
+    const kept = (): void => {
+      props.list.setItems((devices ?? []).filter((entry) => entry.current));
+      done(pass, "Signed out everywhere else.");
+    };
+    const folded = strikeFoldAll(rows, {
+      pawl,
+      onFolded: () => flushSync(kept),
+    });
+    if (folded.length === 0) kept();
   }
 
   return (
-    <SectionFrame name="devices" title="Devices">
+    <SectionFrame name="devices" title="Devices.">
       {devices === undefined ? (
-        props.failed === null ? (
+        props.list.failed === null ? (
           <Loader />
         ) : (
-          <Unread text={props.failed} onRetry={props.onRetry} />
+          <Unread text={props.list.failed} onRetry={props.list.reload} />
         )
       ) : devices.length === 0 ? (
-        <Note tone="line">No device holds your pass.</Note>
+        <Note tone="line">No device is signed in.</Note>
       ) : (
         <Paged
           view="devices"
           items={devices}
-          row={(device, index) => {
-            const when = new Date(device.createdAt).toLocaleString();
+          row={(device) => {
             const label = device.device ?? "Unknown device";
+            const when = new Date(device.createdAt).toLocaleString();
             return (
-              <li key={device.id} className={ROW} data-device-row>
-                <span className={ROW_TITLE}>
-                  {label}
-                  <small className={ROW_DETAIL}>
-                    {device.current ? "This device · " : ""}
-                    Signed in {when}
-                    {device.place ? ` · ${device.place}` : ""}
-                  </small>
-                </span>
-                <span className={ROW_AGE}>{formatAge(device.createdAt)}</span>
-                <button
-                  className={ROW_TOOL}
-                  type="button"
-                  data-current={device.current ? "" : undefined}
-                  aria-label={
-                    device.current
-                      ? "Sign out of this device"
-                      : `Revoke session ${index + 1}: ${label}, signed in ${when}`
-                  }
-                  disabled={pass.state.busy}
-                  onClick={() => void revoke(device)}
-                >
-                  {device.current ? "Sign out" : "Revoke"}
-                </button>
-              </li>
+              <ListRow
+                key={device.id}
+                title={label}
+                meta={`${device.place ?? "--"} · ${device.current ? "now · THIS DEVICE" : agoOf(device.lastSeenAt)}`}
+                action={
+                  device.current ? undefined : (
+                    <PlainButton
+                      className={ROW_TOOL}
+                      data-sign-out=""
+                      aria-label={`Sign out ${label}, signed in ${when}`}
+                      inactive={pass.state.busy}
+                      onClick={(event) => void revoke(device, rowOf(event))}
+                    >
+                      Sign out
+                    </PlainButton>
+                  )
+                }
+              />
             );
           }}
         />
       )}
+      <Button
+        kind="secondary"
+        inactive={pass.state.busy}
+        onClick={(event) => void revokeAll(event)}
+      >
+        Sign out everywhere else
+      </Button>
     </SectionFrame>
   );
 }
 
-export function AppsStep(props: {
-  apps: ConnectedApp[] | undefined;
-  failed: string | null;
-  onRetry: () => void;
-  onApps: (apps: ConnectedApp[]) => void;
-}): ReactNode {
+export function AppsStep(props: { list: Listed<ConnectedApp> }): ReactNode {
   const pass = usePass();
-  const { apps } = props;
+  const { items: apps } = props.list;
+  const [denied, setDenied] = useState<ConnectedApp | null>(null);
+  const holder = useRef<HTMLDivElement>(null);
+
+  useLayoutEffect(() => {
+    if (denied === null) return;
+    const stamp = holder.current?.querySelector('[data-part="stamp"]');
+    const row = holder.current?.closest<HTMLElement>(ROW) ?? null;
+    if (stamp) stampIn(stamp, 0, BAR.rows.deny);
+    foldAway(
+      row,
+      () => {
+        props.list.setItems(
+          (apps ?? []).filter((entry) => entry.clientId !== denied.clientId),
+        );
+        setDenied(null);
+        done(pass, `${denied.name} disconnected.`);
+      },
+      { after: BAR.rows.deny },
+    );
+  }, [denied]);
 
   async function disconnect(app: ConnectedApp): Promise<void> {
     begin(pass);
@@ -229,51 +297,67 @@ export function AppsStep(props: {
         `/api/account/grants/${encodeURIComponent(app.clientId)}`,
         { method: "DELETE" },
       );
-      props.onApps(
-        (apps ?? []).filter((entry) => entry.clientId !== app.clientId),
-      );
-      done(pass, `${app.name} disconnected.`);
     } catch (cause) {
       failed(pass, cause);
+      return;
     }
+    setDenied(app);
   }
 
   return (
-    <SectionFrame name="apps" title="Apps">
+    <SectionFrame name="apps" title="Apps.">
       {apps === undefined ? (
-        props.failed === null ? (
+        props.list.failed === null ? (
           <Loader />
         ) : (
-          <Unread text={props.failed} onRetry={props.onRetry} />
+          <Unread text={props.list.failed} onRetry={props.list.reload} />
         )
       ) : apps.length === 0 ? (
-        <Note tone="line">No outside app holds your pass yet.</Note>
+        <Note tone="line">No outside app is connected yet.</Note>
       ) : (
         <Paged
           view="apps"
           items={apps}
           row={(app) => (
-            <li key={app.clientId} className={ROW} data-app-row>
-              <span className={ROW_TITLE}>
-                {app.name}
-                <small className={ROW_DETAIL}>
-                  {app.sector} · reads {app.scopes.join(", ")}
-                </small>
-              </span>
-              <span className={ROW_AGE}>{formatAge(app.createdAt)}</span>
-              <button
-                className={ROW_TOOL}
-                type="button"
-                aria-label={`Disconnect ${app.name}`}
-                disabled={pass.state.busy}
-                onClick={() => void disconnect(app)}
-              >
-                Disconnect
-              </button>
-            </li>
+            <ListRow
+              key={app.clientId}
+              title={app.name}
+              meta={`${app.sector} · ${app.scopes.join(", ")} · since ${dayOf(app.createdAt)}`}
+              action={
+                denied?.clientId === app.clientId ? (
+                  <div ref={holder}>
+                    <Stamp kind="denied" lines={["DENIED", "THIS APP"]} />
+                  </div>
+                ) : (
+                  <PlainButton
+                    className={ROW_TOOL}
+                    aria-label={`Disconnect ${app.name}`}
+                    inactive={pass.state.busy}
+                    onClick={() => void disconnect(app)}
+                  >
+                    Disconnect
+                  </PlainButton>
+                )
+              }
+            />
           )}
         />
       )}
+      <Banner
+        kind="info"
+        word={
+          <button
+            className={LINK}
+            type="button"
+            onClick={() => pass.dispatch({ type: "note", number: 2 })}
+          >
+            NOTE 2
+          </button>
+        }
+      >
+        Each app holds its own ID for you. Disconnect and it must ask again;
+        first-party apps just sign you in again.
+      </Banner>
     </SectionFrame>
   );
 }

@@ -8,6 +8,7 @@
   "preview_urls": false,
   "vars": {
     "ENVIRONMENT": "development",
+    "BUILD": "dev",
     "PUBLIC_ORIGIN": "http://localhost:8787",
     "ROOT_DOMAIN": "example.test",
     "FROM_EMAIL": "Pawl <no-reply@example.test>",

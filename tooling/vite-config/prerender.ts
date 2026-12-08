@@ -1,16 +1,36 @@
-import { readFileSync, rmSync, writeFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import type { Plugin } from "vite";
 
 const SLOT = "<!--app-->";
+const HEAD = "<!--head-->";
 const SSR_DIR = "dist-ssr";
 
-export function injectApp(template: string, html: string): string {
-  if (!template.includes(SLOT)) {
-    throw new Error(`The page template has no ${SLOT} slot.`);
+export interface RenderedPage {
+  app: string;
+  head?: string;
+  attributes?: string;
+}
+
+function fill(template: string, slot: string, html: string): string {
+  if (!template.includes(slot)) {
+    throw new Error(`The page template has no ${slot} slot.`);
   }
-  return template.replace(SLOT, () => html);
+  return template.replace(slot, () => html);
+}
+
+export function injectApp(template: string, html: string): string {
+  return fill(template, SLOT, html);
+}
+
+export function injectPage(template: string, page: RenderedPage): string {
+  let html = injectApp(template, page.app);
+  if (page.head !== undefined) html = fill(html, HEAD, page.head);
+  if (page.attributes !== undefined) {
+    html = html.replace("<html", () => `<html ${page.attributes}`);
+  }
+  return html;
 }
 
 export function prerenderPages(options: {
@@ -43,13 +63,15 @@ export function prerenderPages(options: {
             const root = builder.config.root;
             const module = (await import(
               pathToFileURL(resolve(root, SSR_DIR, "prerender.js")).href
-            )) as { render: (page: string) => string };
+            )) as { render: (page: string) => RenderedPage };
+            const template = readFileSync(
+              resolve(root, "dist", "index.html"),
+              "utf8",
+            );
             for (const [file, page] of Object.entries(options.pages)) {
               const path = resolve(root, "dist", file);
-              writeFileSync(
-                path,
-                injectApp(readFileSync(path, "utf8"), module.render(page)),
-              );
+              mkdirSync(dirname(path), { recursive: true });
+              writeFileSync(path, injectPage(template, module.render(page)));
             }
             rmSync(resolve(root, SSR_DIR), { recursive: true, force: true });
           },

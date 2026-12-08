@@ -1,80 +1,196 @@
-import {
-  ACTIONS,
-  BUTTON,
-  BUTTON_PRIMARY,
-  EYEBROW,
-  HEADING,
-  renderMachinePage,
-  TEXT,
-} from "./MachinePage";
+import type { CSSProperties, ReactNode } from "react";
 
-export type ConsentPageOptions = {
-  clientName: string;
-  sector: string;
+import { Button } from "../parts/Button";
+import { FocusMarks } from "../parts/FocusMarks";
+import { Rack } from "../parts/Rack";
+import { Stamp } from "../parts/Stamp";
+import { Detail } from "../world/Detail";
+import { CONSENT_SCRIPT } from "./scripts";
+import { engagedWords, renderWorldPage } from "./WorldPage";
+
+interface ConsentPageOptions {
+  issuer: string;
+  build?: string;
+  client: string;
+  host: string;
   holder: string;
+  email: string;
   scopes: readonly string[];
   query: string;
-  rootOrigin: string;
-  siteName: string;
-};
+  days?: number;
+}
 
-const SCOPES = "scopes grid gap-8 m-0 p-0 list-none";
+const ASK = "in-data-[decision]:hidden";
+const ALLOWED = "hidden in-data-[decision=allow]:block";
+const DENIED = "hidden in-data-[decision=deny]:block";
 
-const SCOPE =
-  "flex gap-10 items-start py-10 px-12 border-[length:--spacing(1)] border-solid border-pw-screen-line rounded-[--spacing(6)] bg-pw-screen-hi text-pw-ink before:content-['✓'] before:grid before:place-items-center before:flex-none before:size-20 before:rounded-[--spacing(4)] before:bg-pw-cobalt before:text-pw-white before:[font:700_--spacing(14)/1_var(--pw-ui)]";
+const OTHERS = "Other apps get a different one, so they cannot match you";
+
+function rows(
+  options: ConsentPageOptions,
+): { label: string; value: string | null; note: string | null }[] {
+  const found = [];
+  if (options.scopes.includes("profile")) {
+    found.push({
+      label: "Your username",
+      value: options.holder,
+      note: null,
+    });
+  }
+  if (options.scopes.includes("email")) {
+    found.push({ label: "Your email", value: options.email, note: null });
+  }
+  found.push({
+    label: `A private ID, only for ${options.client}`,
+    value: null,
+    note: OTHERS,
+  });
+  return found;
+}
+
+function Row(props: {
+  at: number;
+  label: string;
+  value: string | null;
+  note: string | null;
+}): ReactNode {
+  return (
+    <li
+      data-enter="row"
+      style={{ "--i": props.at } as CSSProperties}
+      className="m-0 grid min-w-0 grid-cols-[minmax(0,1fr)_auto_auto] items-baseline gap-x-[24px] border-t border-rule-faint py-[10px] first:border-t-0"
+    >
+      <div className="min-w-0">
+        <p className="type-body-strong m-0 min-w-0 text-ink-strong [overflow-wrap:anywhere]">
+          {props.label}
+        </p>
+        {props.note === null ? null : (
+          <p className="type-body-s m-0 min-w-0 text-ink-body [overflow-wrap:anywhere]">
+            {props.note}
+          </p>
+        )}
+      </div>
+      <p className="type-data m-0 min-w-0 text-ink-strong [overflow-wrap:anywhere]">
+        {props.value}
+      </p>
+      <p
+        data-sent=""
+        style={{ "--i": props.at } as CSSProperties}
+        className="type-label m-0 text-state-ok"
+      >
+        ✓ SENT
+      </p>
+    </li>
+  );
+}
 
 export function renderConsentPage(options: ConsentPageOptions): string {
-  const name = options.clientName;
-  return renderMachinePage({
-    title: `Sign in to ${name} with Pawl`,
-    status: "CONSENT",
-    sub: "NOTHING SHARED YET",
-    rootOrigin: options.rootOrigin,
-    siteName: options.siteName,
-    caption: "CLR deny · GO allow",
-    keys: {
-      clr: { kind: "submit", form: "consent", name: "decision", value: "deny" },
-      go: { kind: "submit", form: "consent", name: "decision", value: "allow" },
+  const { client, host } = options;
+  const shown = rows(options);
+  return renderWorldPage({
+    title: `${client} wants to know you · Pawl`,
+    page: "consent",
+    framing: "C",
+    issuer: options.issuer,
+    build: options.build,
+    wheel: 45,
+    titleBlock: {
+      client,
+      holder: options.holder,
+      session: engagedWords(options.days),
     },
-    children: (
-      <>
-        <p className={EYEBROW}>Consent</p>
-        <h1 className={HEADING}>{`Sign in to ${name} with Pawl`}</h1>
-        <p className={TEXT}>
-          {name} is registered to <strong>{options.sector}</strong>. You are
-          signed in as <strong>{options.holder}</strong>.
-        </p>
-        <p className={TEXT}>If you allow it, {name} receives:</p>
-        <ul className={SCOPES}>
-          {options.scopes.map((scope) => (
-            <li key={scope} className={SCOPE}>
-              {scope}
-            </li>
-          ))}
-        </ul>
-        <p className={TEXT}>
-          It is asked once. You can disconnect it any time under Account → Apps.
-        </p>
-        <form
-          id="consent"
-          className={ACTIONS}
-          method="post"
-          action="/oauth/consent"
-        >
-          <input type="hidden" name="request" value={options.query} />
-          <button className={BUTTON} type="submit" name="decision" value="deny">
-            Deny
-          </button>
-          <button
-            className={BUTTON_PRIMARY}
-            type="submit"
-            name="decision"
-            value="allow"
+    scripts: [CONSENT_SCRIPT],
+    details: (
+      <Detail at="C">
+        <div className="box-border flex h-full min-w-0 flex-col items-start gap-[16px] px-[42px] pt-[56px] pb-[52px] max-[700px]:h-auto max-[700px]:p-0">
+          <div className={ASK}>
+            <Rack teeth={[]} tag={`OUTSIDE APP · ASKS ONCE · ${host}`} />
+          </div>
+          <div className={ALLOWED}>
+            <Rack teeth={[]} tag="OUTSIDE APP · ALLOWED" />
+          </div>
+          <div className={DENIED}>
+            <Rack teeth={[]} tag="OUTSIDE APP · DENIED" />
+          </div>
+          <h1 className="type-heading-m m-0 min-w-0 text-ink-strong [overflow-wrap:anywhere]">
+            <span className={ASK}>{`${client} wants to know you.`}</span>
+            <span className={ALLOWED}>{`Handing it to ${client}.`}</span>
+            <span className={DENIED}>{`${client} gets nothing.`}</span>
+          </h1>
+          <p className="type-body-s m-0 min-w-0 text-ink-body [overflow-wrap:anywhere]">
+            <span className={ASK}>
+              Below the cut is everything that crosses over. Nothing else does.
+            </span>
+            <span className={ALLOWED}>
+              You can take it back any time: Your key → 03 Apps.
+            </span>
+            <span className={DENIED}>
+              {`Back to ${client}, empty-handed. You stay signed in to Pawl.`}
+            </span>
+          </p>
+          <ul className="m-0 flex w-full min-w-0 list-none flex-col p-0">
+            {shown.map((row, at) => (
+              <Row key={row.label} at={at} {...row} />
+            ))}
+          </ul>
+          <form
+            id="consent"
+            method="post"
+            action="/oauth/consent"
+            data-enter="buttons"
+            className="m-0 flex min-w-0 flex-wrap items-center gap-[12px] in-data-[decision]:hidden max-[700px]:w-full max-[700px]:flex-col max-[700px]:items-stretch"
           >
-            Allow
-          </button>
-        </form>
-      </>
+            <input type="hidden" name="request" value={options.query} />
+            <FocusMarks>
+              <Button
+                kind="primary"
+                type="submit"
+                name="decision"
+                value="allow"
+                autoFocus
+              >
+                Allow
+              </Button>
+            </FocusMarks>
+            <Button kind="secondary" type="submit" name="decision" value="deny">
+              Deny
+            </Button>
+            <Button
+              kind="ghost"
+              type="submit"
+              name="decision"
+              value="switch"
+              arrow
+              className="max-[700px]:self-start"
+            >
+              {`Not ${options.holder}? Switch`}
+            </Button>
+          </form>
+        </div>
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute top-[24px] right-[48px] rotate-[-5deg] max-[700px]:hidden"
+        >
+          <Stamp
+            kind="for"
+            lines={[`FOR ${client.toUpperCase()}`, `BACK TO ${host}`]}
+          />
+        </div>
+        <div
+          data-stamp="approved"
+          aria-hidden="true"
+          className="pointer-events-none absolute top-[406px] left-[738px] rotate-[-9deg] max-[700px]:static max-[700px]:m-[8px] max-[700px]:hidden max-[700px]:self-start max-[700px]:in-data-[decision=allow]:block"
+        >
+          <Stamp kind="approved" lines={["APPROVED", "CHECKED BY YOU"]} />
+        </div>
+        <div
+          data-stamp="denied"
+          aria-hidden="true"
+          className="pointer-events-none absolute top-[406px] left-[753px] rotate-[-7deg] max-[700px]:static max-[700px]:m-[8px] max-[700px]:hidden max-[700px]:self-start max-[700px]:in-data-[decision=deny]:block"
+        >
+          <Stamp kind="denied" lines={["DENIED", "NOTHING WAS SENT"]} />
+        </div>
+      </Detail>
     ),
   });
 }

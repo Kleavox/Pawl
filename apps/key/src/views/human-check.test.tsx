@@ -87,9 +87,9 @@ describe("a sign-in Pawl wants a human for", () => {
         user: USER,
         needsSetup: false,
       });
-    renderPass({ view: "code", email: "a@b.test", digits: "123456" });
-    await userEvent.click(screen.getByRole("button", { name: /^GO/ }));
-    await waitFor(() => expect(panel("account")).toBeVisible());
+    renderPass({ view: "code", email: "a@b.test" });
+    await userEvent.keyboard("123456");
+    await waitFor(() => expect(panel("profile")).toBeVisible());
     expect(verifyOtpCode).toHaveBeenCalledTimes(2);
   });
 
@@ -114,8 +114,8 @@ describe("a sign-in Pawl wants a human for", () => {
     const step = within(panel("password"));
     await userEvent.type(step.getByLabelText("Email"), "a@b.test");
     await userEvent.type(step.getByLabelText("Password"), "a long passphrase");
-    await userEvent.click(screen.getByRole("button", { name: /^GO/ }));
-    await waitFor(() => expect(panel("account")).toBeVisible());
+    await userEvent.click(screen.getByRole("button", { name: /^Sign in/ }));
+    await waitFor(() => expect(panel("profile")).toBeVisible());
     expect(api).toHaveBeenCalledWith("/api/login", {
       email: "a@b.test",
       authVerifier: "verifier",

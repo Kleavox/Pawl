@@ -1,16 +1,6 @@
 import type { Identity } from "@pawl/protocol";
-import {
-  Back,
-  Bar,
-  BarLink,
-  Body,
-  Foot,
-  Note,
-  Say,
-  shouldAnimateClick,
-  Step,
-  View,
-} from "@pawl/ui";
+import { Button } from "@pawl/ui";
+import { NAV_HOLD, NAV_HOLD_LEAVE, NAV_HOLD_PASSKEY } from "@pawl/ui/motion";
 import {
   createContext,
   useCallback,
@@ -20,23 +10,22 @@ import {
 } from "react";
 
 import { ApiError, errorMessage } from "../api";
+import { rememberAway } from "../away";
 import { departTo } from "../depart";
 import {
   backLabel,
-  SCREEN_NAME,
-  stepOf,
+  sectionOf,
   type PassEvent,
   type PassState,
   type PassView,
+  type Provider,
+  type Via,
 } from "../flow";
-import {
-  api,
-  displayHandle,
-  redirectToFreshChallenge,
-  returnTo,
-} from "../helpers";
+import { api, oauthUrl, redirectToFreshChallenge, returnTo } from "../helpers";
+import { offerDue } from "../offer";
 import { passkeyCancelled } from "../passkeys";
-import type { OAuthProviders } from "../types";
+import type { OAuthProviders, SignIn } from "../types";
+import { Back, Note, Say, View } from "./panel";
 
 export const SCREEN_FORM = "screen-form";
 
@@ -46,14 +35,18 @@ export type Pass = {
   state: PassState;
   dispatch: (event: PassEvent) => void;
   siteName: string;
-  rootOrigin: string;
   providers: OAuthProviders;
   user: Identity | null;
   setUser: (user: Identity | null) => void;
   draft: Draft;
   setDraft: (draft: Draft) => void;
-  askConfirmation: () => Promise<void>;
+  askConfirmation: (what: string) => Promise<void>;
   endConfirmation: () => void;
+  signIns: SignIn[] | undefined;
+  setSignIns: (signIns: SignIn[] | undefined) => void;
+  reauth: boolean;
+  client: string | null;
+  came: Provider | null;
 };
 
 export const PassContext = createContext<Pass | null>(null);
@@ -65,31 +58,47 @@ export function usePass(): Pass {
   return pass;
 }
 
-export type Who = "guest" | "owner" | "visitor";
-
-export function whoOf(user: Identity | null): Who {
-  if (user === null || !user.username) return "guest";
-  return user.role === "ADMIN" ? "owner" : "visitor";
+export function leaveToApp(via: Via = "other"): void {
+  if (returnTo) {
+    departTo(returnTo, via === "passkey" ? NAV_HOLD_PASSKEY : NAV_HOLD);
+  }
 }
 
-function handleOf(user: Identity | null): string {
-  return user === null
-    ? ""
-    : displayHandle(user.username, user.email).toUpperCase();
+export function showHandOff(pass: Pass, via: Via = "other"): void {
+  pass.dispatch(
+    returnTo
+      ? { type: "engaged", via }
+      : { type: "signed-in", needsUsername: false },
+  );
 }
 
-export function finish(pass: Pass, user: Identity): void {
+export function handOff(pass: Pass, via: Via = "other"): void {
+  showHandOff(pass, via);
+  leaveToApp(via);
+}
+
+export function finish(
+  pass: Pass,
+  user: Identity,
+  via: Via = "other",
+  offer = false,
+): void {
+  pass.setUser(user);
   if (!user.username) {
-    pass.setUser(user);
     pass.dispatch({ type: "signed-in", needsUsername: true });
     return;
   }
-  if (returnTo) {
-    departTo(returnTo);
+  if (offer && via !== "passkey" && !pass.reauth && offerDue()) {
+    pass.dispatch({ type: "offer" });
     return;
   }
-  pass.setUser(user);
-  pass.dispatch({ type: "signed-in", needsUsername: false });
+  handOff(pass, via);
+}
+
+export function leaveFor(pass: Pass, provider: Provider): void {
+  rememberAway(provider);
+  pass.dispatch({ type: "away", provider });
+  departTo(oauthUrl(provider, returnTo), NAV_HOLD_LEAVE);
 }
 
 function said(pass: Pass, name: PassView): string {
@@ -120,13 +129,22 @@ export function refusedKey(
   return true;
 }
 
+export function done(pass: Pass, text: string): void {
+  pass.dispatch({ type: "busy", busy: false });
+  pass.dispatch({ type: "say", say: { kind: "success", text } });
+}
+
 export function begin(pass: Pass): void {
   pass.dispatch({ type: "say", say: null });
   pass.dispatch({ type: "busy", busy: true });
 }
 
-export const PASS_ENDED = "Your pass ended. Sign in to go on.";
+export const PASS_ENDED = "Your session ended. Sign in to go on.";
 const SIGN_IN_AGAIN = "Sign in again to change registered apps.";
+
+function keyEnded(pass: Pass): boolean {
+  return sectionOf(pass.state.confirming ?? pass.state.view) !== null;
+}
 
 function followedEnd(pass: Pass, cause: unknown): boolean {
   if (!(cause instanceof ApiError)) return false;
@@ -135,6 +153,10 @@ function followedEnd(pass: Pass, cause: unknown): boolean {
     (cause.code === "unauthorized" || cause.code === "login_required");
   if (!ended && cause.code !== "reauth_required") return false;
   const lead = (): void => {
+    if (ended && keyEnded(pass)) {
+      pass.dispatch({ type: "slipped" });
+      return;
+    }
     pass.setUser(null);
     pass.dispatch({
       type: "expired",
@@ -158,6 +180,7 @@ export class Declined extends Error {}
 export async function withConfirmation<T>(
   pass: Pass,
   action: () => Promise<T>,
+  what = "",
 ): Promise<T> {
   try {
     return await action();
@@ -169,7 +192,7 @@ export async function withConfirmation<T>(
       throw cause;
     }
   }
-  await pass.askConfirmation();
+  await pass.askConfirmation(what);
   return action();
 }
 
@@ -191,15 +214,12 @@ export function passkeyFailed(
     redirectToFreshChallenge();
     return;
   }
+  if (fromAutofill) return;
   if (passkeyCancelled(cause)) {
-    if (fromAutofill) return;
-    pass.dispatch({ type: "busy", busy: false });
-    pass.dispatch({
-      type: "say",
-      say: { kind: "error", text: "The passkey was not used." },
-    });
+    pass.dispatch({ type: "open", view: "passkey-off" });
     return;
   }
+  pass.dispatch({ type: "open", view: "methods" });
   failed(pass, cause);
 }
 
@@ -208,11 +228,24 @@ export function signedOut(pass: Pass): void {
   pass.dispatch({ type: "signed-out" });
 }
 
-export async function signOutVia(pass: Pass, path: string): Promise<void> {
+function releasedOut(pass: Pass): void {
+  pass.dispatch({ type: "released" });
+}
+
+export function goneOut(pass: Pass): void {
+  pass.setUser(null);
+  pass.dispatch({ type: "gone" });
+}
+
+export async function signOutVia(
+  pass: Pass,
+  path: string,
+  what: string,
+): Promise<void> {
   begin(pass);
   try {
-    await withConfirmation(pass, () => api(path, {}));
-    signedOut(pass);
+    await withConfirmation(pass, () => api(path, {}), what);
+    releasedOut(pass);
   } catch (cause) {
     failed(pass, cause);
   }
@@ -223,18 +256,17 @@ export function Frame(props: {
   labelledBy?: string;
   label?: string;
   autofocus?: boolean;
-  foot: ReactNode;
-  alone?: boolean;
+  go?: string;
+  going?: string;
+  why?: string;
+  ready?: boolean;
   stay?: boolean;
   tells?: boolean;
-  children: ReactNode;
+  children?: ReactNode;
 }): ReactNode {
   const pass = usePass();
-  const who = whoOf(pass.user);
-  const machine = `${pass.rootOrigin}/`;
+  const shown = pass.state.view === props.name;
   const confirming = props.name === "code" && pass.state.confirming !== null;
-  const step =
-    props.alone || confirming ? null : stepOf(props.name, who === "owner");
   const back = props.stay
     ? null
     : confirming
@@ -243,45 +275,61 @@ export function Frame(props: {
   return (
     <View
       name={props.name}
-      hidden={pass.state.view !== props.name}
+      hidden={!shown}
       tabIndex={-1}
       aria-labelledby={props.labelledBy}
       aria-label={props.label}
       data-autofocus={props.autofocus ? "" : undefined}
     >
-      <Bar
-        where={
-          who === "guest"
-            ? SCREEN_NAME[props.name]
-            : `HI, ${handleOf(pass.user)} · ${who.toUpperCase()}`
-        }
-      >
-        {step === null ? null : <Step>{step}</Step>}
-        <BarLink
-          href={machine}
-          data-to-machine
-          onClick={(event) => {
-            if (!shouldAnimateClick(event.nativeEvent)) return;
-            event.preventDefault();
-            departTo(event.currentTarget.href);
-          }}
+      {props.children}
+      <Say>{said(pass, props.name)}</Say>
+      {props.tells ? (
+        <Note tone="line" role="status">
+          {told(pass, props.name)}
+        </Note>
+      ) : null}
+      {shown && props.go !== undefined ? (
+        <Button
+          kind="primary"
+          type="submit"
+          form={SCREEN_FORM}
+          aria-busy={
+            pass.state.busy && props.going !== undefined ? true : undefined
+          }
+          why={props.why}
+          inactive={pass.state.busy || props.ready === false}
         >
-          ‹ MACHINE
-        </BarLink>
-      </Bar>
-      <Body>
-        {props.children}
-        <Say>{said(pass, props.name)}</Say>
-        {props.tells ? (
-          <Note tone="line" role="status">
-            {told(pass, props.name)}
-          </Note>
-        ) : null}
-        {back === null ? null : (
-          <Back label={back} onClick={() => pass.dispatch({ type: "back" })} />
-        )}
-      </Body>
-      <Foot hint={props.foot} />
+          {props.going === undefined ? (
+            props.go
+          ) : (
+            <span className="inline-grid">
+              <span
+                aria-hidden={pass.state.busy ? true : undefined}
+                className={
+                  pass.state.busy
+                    ? "invisible col-start-1 row-start-1"
+                    : "col-start-1 row-start-1"
+                }
+              >
+                {props.go}
+              </span>
+              <span
+                aria-hidden={pass.state.busy ? undefined : true}
+                className={
+                  pass.state.busy
+                    ? "col-start-1 row-start-1"
+                    : "invisible col-start-1 row-start-1"
+                }
+              >
+                {props.going}
+              </span>
+            </span>
+          )}
+        </Button>
+      ) : null}
+      {back === null ? null : (
+        <Back label={back} onClick={() => pass.dispatch({ type: "back" })} />
+      )}
     </View>
   );
 }

@@ -1407,3 +1407,76 @@ describe("confirming with a passkey", () => {
     }
   });
 });
+
+describe("signing in with a passkey while holding a session", () => {
+  function proofOf(sessionId: string) {
+    return db.sqlite
+      .prepare(
+        `SELECT authenticated_at, confirmed_at, confirmed_by
+         FROM sessions WHERE id = ?`,
+      )
+      .get(sessionId) as {
+      authenticated_at: string;
+      confirmed_at: string | null;
+      confirmed_by: string | null;
+    };
+  }
+
+  function sessionCount(): number {
+    return (
+      db.sqlite.prepare("SELECT COUNT(*) AS n FROM sessions").get() as {
+        n: number;
+      }
+    ).n;
+  }
+
+  async function assertWith(enrolled: Enrolled, cookie: string | null) {
+    const options = await requestOptions();
+    return send("POST", "/api/passkeys/authenticate/verify", cookie, {
+      response: enrolled.authenticator.assert(options, {
+        ...ceremony(),
+        userHandle: enrolled.userHandle,
+      }),
+    });
+  }
+
+  it("keeps that session, proves it again, confirms it and sets no cookie", async () => {
+    const enrolled = await enroll((await signedIn()).cookie);
+    const held = await signedIn(OWNER, "google");
+    at(5 * MINUTE);
+
+    const response = await assertWith(enrolled, held.cookie);
+
+    expect(response.status).toBe(200);
+    expect(hasCookie(response)).toBe(false);
+    expect(sessionCount()).toBe(2);
+    const stamp = new Date(START + 5 * MINUTE).toISOString();
+    expect(proofOf(held.sessionId)).toEqual({
+      authenticated_at: stamp,
+      confirmed_at: stamp,
+      confirmed_by: "passkey",
+    });
+  });
+
+  it("makes a session of its own for a browser holding another person's", async () => {
+    const enrolled = await enroll((await signedIn()).cookie);
+    const theirs = await signedIn(OTHER, "google");
+    at(5 * MINUTE);
+
+    const response = await assertWith(enrolled, theirs.cookie);
+
+    expect(response.status).toBe(200);
+    expect(hasCookie(response)).toBe(true);
+    expect(sessionCount()).toBe(3);
+    expect(proofOf(theirs.sessionId).authenticated_at).toBe(
+      new Date(START).toISOString(),
+    );
+  });
+
+  it("makes a session for a browser with none", async () => {
+    const enrolled = await enroll((await signedIn()).cookie);
+    const response = await assertWith(enrolled, null);
+    expect(hasCookie(response)).toBe(true);
+    expect(sessionCount()).toBe(2);
+  });
+});

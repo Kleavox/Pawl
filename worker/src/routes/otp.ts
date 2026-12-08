@@ -1,11 +1,9 @@
 import { claimUnverified } from "../account/lifecycle";
 import { sendEmail } from "../lib/http";
 
-import { makeSessionCookie } from "../lib/cookies";
 import { otpEmail } from "../lib/mail";
-import { issueOtp, verifyOtp } from "../lib/otp";
+import { issueOtp, secondsResting, verifyOtp } from "../lib/otp";
 import { rateLimit } from "../lib/rate-limit";
-import { createSession } from "../lib/session";
 import {
   apiError,
   findUserByEmail,
@@ -15,9 +13,9 @@ import {
   otpStartSchema,
   otpVerifySchema,
   rateLimitError,
+  restedRefusal,
   safeAudit,
-  sessionClient,
-  toIdentity,
+  startSession,
   trackDevice,
   type PassApp,
 } from "./shared";
@@ -32,6 +30,8 @@ export function registerOtpRoutes(app: PassApp): void {
 
     const held = await guardSignIn(context, "otp-start", body.data.email);
     if (held) return held;
+    const resting = await secondsResting(context.env, body.data.email);
+    if (resting !== null) return restedRefusal(context, resting);
     const mailbox = await rateLimit(
       context.env,
       "otp-email",
@@ -111,7 +111,16 @@ export function registerOtpRoutes(app: PassApp): void {
         password_hash: null,
       };
     } else if (!user.email_verified_at) {
-      notifyEnded(context, await claimUnverified(context.env, user.id));
+      const ended = await claimUnverified(context.env, user.id, user.email);
+      if (ended === null) {
+        return apiError(
+          context,
+          409,
+          "account_changed",
+          "This account changed while you were signing in. Try again.",
+        );
+      }
+      notifyEnded(context, ended);
       user = {
         ...user,
         email_verified_at: new Date().toISOString(),
@@ -122,14 +131,7 @@ export function registerOtpRoutes(app: PassApp): void {
       };
     }
 
-    const identity = toIdentity(user);
-    const created = await createSession(
-      context.env,
-      identity,
-      user.auth_version,
-      sessionClient(context.req.raw),
-      "code",
-    );
+    const identity = await startSession(context, user, "code");
     await context.env.DB.prepare(
       `UPDATE users
        SET last_login_at = datetime('now'), updated_at = datetime('now')
@@ -142,7 +144,6 @@ export function registerOtpRoutes(app: PassApp): void {
       type: "otp_login_succeeded",
       request: context.req.raw,
     });
-    context.header("Set-Cookie", makeSessionCookie(created.token));
     await rememberDevice(context, body.data.email);
     await trackDevice(context, user.id, "code");
 

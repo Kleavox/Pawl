@@ -11,7 +11,6 @@ const RELYING_PARTY = "http://localhost:8790";
 
 const env = {
   ...process.env,
-  VITE_ROOT_ORIGIN: "http://localhost:8787",
   VITE_PASS_ORIGIN: "http://localhost:8787",
 };
 

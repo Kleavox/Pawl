@@ -1,22 +1,22 @@
 import { createPasswordCredential } from "@pawl/crypto";
+import { Banner } from "@pawl/ui";
+import { useState, type FormEvent, type ReactNode } from "react";
+
+import { errorMessage } from "../api";
+import { tellVerified } from "../channel";
+import { api } from "../helpers";
+import { useChallenge } from "../useChallenge";
+import { Frame, refusedKey, SCREEN_FORM, usePass } from "./context";
 import {
   Actions,
-  Eyebrow,
   Field,
   Form,
-  Kbd,
   Loader,
   Note,
   Title,
   ViewButton,
   ViewLink,
-} from "@pawl/ui";
-import { useState, type FormEvent, type ReactNode } from "react";
-
-import { errorMessage } from "../api";
-import { api } from "../helpers";
-import { useChallenge } from "../useChallenge";
-import { Frame, refusedKey, SCREEN_FORM, usePass } from "./context";
+} from "./panel";
 
 type Outcome =
   | { status: "loading" }
@@ -58,21 +58,26 @@ function Outcome(props: {
   outcome: Outcome;
   title: { loading: string; done: string; failed: string };
   next: { href: string; label: string };
+  closing?: string;
 }): ReactNode {
   const { outcome } = props;
   return (
     <>
-      <Eyebrow ok={outcome.status === "done"}>
-        {outcome.status === "failed" ? "Fault" : "Pawl"}
-      </Eyebrow>
       <Title>{props.title[outcome.status]}</Title>
       {outcome.status === "loading" ? (
         <Loader />
-      ) : (
-        <Note tone={outcome.status === "failed" ? "tries" : "plain"}>
+      ) : outcome.status === "failed" ? (
+        <Banner kind="error" word="FAULT">
           {outcome.text}
-        </Note>
+        </Banner>
+      ) : (
+        <Note>{outcome.text}</Note>
       )}
+      {outcome.status === "done" && props.closing !== undefined ? (
+        <Banner kind="success" word="VERIFIED">
+          {props.closing}
+        </Banner>
+      ) : null}
       {outcome.status === "loading" ? null : (
         <Actions>
           <ViewLink tone="go" href={props.next.href}>
@@ -90,15 +95,15 @@ export function VerifyStep(): ReactNode {
       "/api/verify-email",
       { token: token() },
     );
+    tellVerified();
     return result.keptPassword
       ? "Email verified. You can now sign in."
       : "Email verified. This link was not opened in the browser you signed up in, so the password was dropped. Sign in with an email code and set it again.";
   }, "Verification token is missing.");
   return (
-    <Frame name="verify" label="Verify email" foot="press verify">
+    <Frame name="verify" label="Verify email">
       {outcome.status === "ready" ? (
         <>
-          <Eyebrow>Pawl</Eyebrow>
           <Title>Verify your email</Title>
           <Note>Press Verify to confirm this address.</Note>
           <ViewButton tone="go" onClick={() => void press()}>
@@ -114,6 +119,7 @@ export function VerifyStep(): ReactNode {
             failed: "Verification failed",
           }}
           next={{ href: "/", label: "Continue to sign in" }}
+          closing="You can close this tab."
         />
       )}
     </Frame>
@@ -129,10 +135,9 @@ export function LinkStep(): ReactNode {
     return `${result.provider === "google" ? "Google" : "GitHub"} linked. You can now use it to sign in to this account.`;
   }, "The linking token is missing.");
   return (
-    <Frame name="link" label="Link sign-in provider" foot="press link">
+    <Frame name="link" label="Link sign-in provider">
       {outcome.status === "ready" ? (
         <>
-          <Eyebrow>Pawl</Eyebrow>
           <Title>Link a sign-in provider</Title>
           <Note>
             Press Link to let that account sign in to this one. If you did not
@@ -197,11 +202,7 @@ export function ResetStep(): ReactNode {
     <Frame
       name="reset"
       labelledBy="reset-title"
-      foot={
-        <>
-          <Kbd go>GO</Kbd> update
-        </>
-      }
+      go={done === "" ? "Update" : undefined}
     >
       <Title id="reset-title">Choose a new password</Title>
       <Note aside>
@@ -255,11 +256,11 @@ export function ChallengeStep(): ReactNode {
     active: shown,
   });
   return (
-    <Frame name="challenge" label="Security check" foot="one moment">
-      <Eyebrow>Human check</Eyebrow>
-      <Title>Just a moment</Title>
+    <Frame name="challenge" label="Security check">
+      <Title>One quick check.</Title>
       <Note>
-        Cloudflare Turnstile is checking that a person stands at the machine.
+        Many tries came from this network just now. Show you are a person and
+        the wheel turns again.
       </Note>
       {challenge.failed ? null : <Loader />}
       {shown ? challenge.widget : null}

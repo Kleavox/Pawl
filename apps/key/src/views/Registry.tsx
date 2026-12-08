@@ -1,15 +1,4 @@
-import {
-  Actions,
-  Field,
-  Form,
-  formatAge,
-  Kbd,
-  Loader,
-  Note,
-  PW_LINK,
-  Title,
-  ViewButton,
-} from "@pawl/ui";
+import { Button, Field, ListRow } from "@pawl/ui";
 import {
   useCallback,
   useEffect,
@@ -17,6 +6,7 @@ import {
   type FormEvent,
   type ReactNode,
 } from "react";
+import { flushSync } from "react-dom";
 
 import { apiFetch, errorMessage } from "../api";
 import { api } from "../helpers";
@@ -30,63 +20,45 @@ import {
   withConfirmation,
   type Pass,
 } from "./context";
+import { Paged, Unread } from "./Lists";
 import {
-  Paged,
-  ROW,
-  ROW_AGE,
-  ROW_DETAIL,
-  ROW_TITLE,
+  Actions,
+  Form,
+  Loader,
+  Note,
+  PlainButton,
   ROW_TOOL,
-  Unread,
-} from "./Lists";
+  Title,
+  ViewButton,
+} from "./panel";
+import {
+  leadOf,
+  type Draft,
+  type Made,
+  type RegisteredClient,
+} from "./registered";
+import { SecretStep } from "./Secret";
+import { TrustStep } from "./Trust";
 
-type RegisteredClient = {
-  id: string;
-  name: string;
-  homepage: string | null;
-  redirectUris: string[];
-  createdAt: string;
-};
-
-type Draft = {
-  title: string;
-  address: string;
-  returnTo: string;
-};
-
-const EMPTY: Draft = {
-  title: "",
-  address: "",
-  returnTo: "",
-};
-
-const HEAD = "flex items-center justify-between gap-12 w-full m-0";
-
-const SECRET_LABEL =
-  "view__label text-pw-ice font-pw-mono text-14 font-bold tracking-[0.14em] uppercase";
-
-const SECRETS = "grid gap-8 w-full m-0 max-desk:gap-5";
-
-const SECRET = "grid gap-4 min-w-0";
-
-const SECRET_VALUE =
-  "grid grid-cols-[minmax(0,1fr)_auto] items-center gap-10 m-0 max-desk:gap-6";
-
-const SECRET_TEXT =
-  "min-w-0 text-pw-ink font-pw-mono text-14 leading-[1.3] break-all select-all";
-
-const COPIED_MS = 1500;
+const EMPTY: Draft = { title: "", address: "", returnTo: "", trust: "outside" };
 
 function originFrom(address: string): string {
   return address.trim().replace(/\/+$/u, "");
 }
 
-function hostOf(client: RegisteredClient): string {
-  try {
-    return new URL(client.redirectUris[0] ?? "").host;
-  } catch {
-    return "--";
-  }
+function metaOf(app: RegisteredClient): string {
+  const where = (app.redirectUris[0] ?? "").replace(/^https?:\/\//u, "");
+  return [
+    where === "" ? "--" : where,
+    app.trust === "first_party" ? "first-party" : "outside",
+    app.trust === "outside"
+      ? app.confidential
+        ? "confidential"
+        : "public + PKCE"
+      : null,
+  ]
+    .filter((part): part is string => part !== null)
+    .join(" · ");
 }
 
 function said(pass: Pass, text: string): void {
@@ -94,66 +66,18 @@ function said(pass: Pass, text: string): void {
   pass.dispatch({ type: "say", say: { kind: "success", text } });
 }
 
-function Copyable(props: {
-  label: string;
-  value: string;
-  copied: string | null;
-  onCopy: (label: string, value: string) => void;
-}): ReactNode {
-  return (
-    <div className={SECRET}>
-      <dt className={SECRET_LABEL}>{props.label}</dt>
-      <dd className={SECRET_VALUE}>
-        <span className={SECRET_TEXT}>{props.value}</span>
-        <button
-          className={ROW_TOOL}
-          type="button"
-          aria-label={
-            props.copied === props.label
-              ? `Copied ${props.label}`
-              : `Copy ${props.label}`
-          }
-          onClick={() => props.onCopy(props.label, props.value)}
-        >
-          {props.copied === props.label ? "Copied" : "Copy"}
-        </button>
-      </dd>
-    </div>
-  );
-}
-
 function ListStep(props: {
   apps: RegisteredClient[] | undefined;
   failed: string | null;
   onRetry: () => void;
+  onEdit: (app: RegisteredClient) => void;
   onRemove: (app: RegisteredClient) => void;
   onNew: () => void;
 }): ReactNode {
   const pass = usePass();
   return (
-    <Frame
-      name="registry"
-      labelledBy="registry-title"
-      tells
-      foot={
-        <>
-          <Kbd go>GO</Kbd> new app · <Kbd>CLR</Kbd> back
-        </>
-      }
-    >
-      <form
-        id={pass.state.view === "registry" ? SCREEN_FORM : undefined}
-        className={HEAD}
-        onSubmit={(event) => {
-          event.preventDefault();
-          props.onNew();
-        }}
-      >
-        <Title id="registry-title">Registered apps</Title>
-        <button className={PW_LINK} type="submit" disabled={pass.state.busy}>
-          New app
-        </button>
-      </form>
+    <Frame name="registry" labelledBy="registry-title" tells>
+      <Title id="registry-title">Registry.</Title>
       {props.apps === undefined ? (
         props.failed === null ? (
           <Loader />
@@ -161,93 +85,109 @@ function ListStep(props: {
           <Unread text={props.failed} onRetry={props.onRetry} />
         )
       ) : props.apps.length === 0 ? (
-        <Note tone="line">No client is registered yet.</Note>
+        <Note tone="line">No app is registered yet.</Note>
       ) : (
         <Paged
           view="registry"
           items={props.apps}
           row={(app) => (
-            <li key={app.id} className={ROW} data-registry-row>
-              <span className={ROW_TITLE}>
-                {app.name}
-                <small className={ROW_DETAIL}>{hostOf(app)}</small>
-              </span>
-              <span className={ROW_AGE}>{formatAge(app.createdAt)}</span>
-              <button
-                className={ROW_TOOL}
-                type="button"
-                aria-label={`Remove ${app.name}`}
-                disabled={pass.state.busy}
-                onClick={() => props.onRemove(app)}
-              >
-                Remove
-              </button>
-            </li>
+            <ListRow
+              key={app.id}
+              title={app.name}
+              meta={metaOf(app)}
+              action={
+                <div className="flex min-w-0 items-center gap-[8px]">
+                  <PlainButton
+                    className={ROW_TOOL}
+                    aria-label={`Edit ${app.name}`}
+                    inactive={pass.state.busy}
+                    onClick={() => props.onEdit(app)}
+                  >
+                    Edit
+                  </PlainButton>
+                  <PlainButton
+                    className={ROW_TOOL}
+                    aria-label={`Remove ${app.name}`}
+                    inactive={pass.state.busy}
+                    onClick={() => props.onRemove(app)}
+                  >
+                    Remove
+                  </PlainButton>
+                </div>
+              }
+            />
           )}
         />
       )}
+      <Button
+        kind="primary"
+        inactive={pass.state.busy}
+        onClick={() => props.onNew()}
+      >
+        Register an app
+      </Button>
     </Frame>
   );
 }
 
 function NameStep(props: {
   draft: Draft;
+  editing: boolean;
   onDraft: (draft: Draft) => void;
 }): ReactNode {
   const pass = usePass();
   const shown = pass.state.view === "registry-name";
-  const { draft } = props;
+  const { draft, editing } = props;
 
   function next(event: FormEvent): void {
     event.preventDefault();
-    if (draft.title.trim() === "" || draft.address.trim() === "") {
+    if (
+      draft.title.trim() === "" ||
+      (!editing && draft.address.trim() === "")
+    ) {
       pass.dispatch({
         type: "say",
-        say: { kind: "error", text: "Give the app a name and its address." },
+        say: {
+          kind: "error",
+          text: editing
+            ? "Give the app a name."
+            : "Give the app a name and its address.",
+        },
       });
       return;
     }
-    props.onDraft({
-      ...draft,
-      returnTo:
-        draft.returnTo === ""
-          ? `${originFrom(draft.address)}/auth/callback`
-          : draft.returnTo,
-    });
-    pass.dispatch({ type: "open", view: "registry-return" });
+    if (draft.returnTo === "" && draft.address.trim() !== "") {
+      props.onDraft({
+        ...draft,
+        returnTo: `${originFrom(draft.address)}/auth/callback`,
+      });
+    }
+    pass.dispatch({ type: "open", view: "registry-trust" });
   }
 
   return (
-    <Frame
-      name="registry-name"
-      labelledBy="registry-name-title"
-      foot={
-        <>
-          <Kbd go>GO</Kbd> next · <Kbd>CLR</Kbd> back
-        </>
-      }
-    >
-      <Title id="registry-name-title">Name and address</Title>
+    <Frame name="registry-name" labelledBy="registry-name-title" go="Next">
+      <Title id="registry-name-title">{`${leadOf(editing)} — name.`}</Title>
       <Form id={shown ? SCREEN_FORM : undefined} onSubmit={next}>
         <Field
           label="Name"
-          id="registry-app-title"
           name="title"
           autoComplete="off"
-          maxLength={32}
+          maxLength={64}
+          hint="Shown on the page where people allow it."
           value={draft.title}
           onChange={(event) =>
             props.onDraft({ ...draft, title: event.target.value })
           }
-          data-autofocus
+          data-autofocus=""
         />
         <Field
           label="Address"
-          id="registry-app-address"
           name="address"
           type="url"
           autoComplete="off"
           placeholder="https://app.example"
+          hint="The app’s own address. Its return address is suggested from it."
           value={draft.address}
           onChange={(event) =>
             props.onDraft({ ...draft, address: event.target.value })
@@ -260,33 +200,64 @@ function NameStep(props: {
 
 function ReturnStep(props: {
   draft: Draft;
+  editing: RegisteredClient | null;
   onDraft: (draft: Draft) => void;
-  onCreated: (client: RegisteredClient, secret: string) => void;
+  onMade: (made: Made) => void;
 }): ReactNode {
   const pass = usePass();
   const shown = pass.state.view === "registry-return";
-  const { draft } = props;
+  const { draft, editing } = props;
 
-  async function create(event: FormEvent): Promise<void> {
+  function register(): Promise<Made> {
+    return withConfirmation(
+      pass,
+      () =>
+        apiFetch<{ client: RegisteredClient; secret: string }>(
+          "/api/registry/clients",
+          {
+            method: "POST",
+            body: JSON.stringify({
+              name: draft.title.trim(),
+              homepage: originFrom(draft.address),
+              redirectUris: [draft.returnTo.trim()],
+              trust: draft.trust,
+            }),
+          },
+        ),
+      "register an app",
+    );
+  }
+
+  async function change(app: RegisteredClient): Promise<Made> {
+    const { client } = await withConfirmation(
+      pass,
+      () =>
+        apiFetch<{ client: RegisteredClient }>(
+          `/api/registry/clients/${encodeURIComponent(app.id)}`,
+          {
+            method: "PATCH",
+            body: JSON.stringify({
+              name: draft.title.trim(),
+              homepage:
+                draft.address.trim() === "" ? null : originFrom(draft.address),
+              redirectUris: [
+                draft.returnTo.trim(),
+                ...app.redirectUris.slice(1),
+              ],
+            }),
+          },
+        ),
+      "change an app",
+    );
+    return { client, secret: null };
+  }
+
+  async function save(event: FormEvent): Promise<void> {
     event.preventDefault();
     if (pass.state.busy) return;
     begin(pass);
     try {
-      const created = await withConfirmation(pass, () =>
-        apiFetch<{
-          client: RegisteredClient;
-          secret: string;
-        }>("/api/registry/clients", {
-          method: "POST",
-          body: JSON.stringify({
-            name: draft.title.trim(),
-            homepage: originFrom(draft.address),
-            redirectUris: [draft.returnTo.trim()],
-          }),
-        }),
-      );
-      pass.dispatch({ type: "busy", busy: false });
-      props.onCreated(created.client, created.secret);
+      props.onMade(await (editing === null ? register() : change(editing)));
     } catch (cause) {
       failed(pass, cause);
     }
@@ -296,94 +267,29 @@ function ReturnStep(props: {
     <Frame
       name="registry-return"
       labelledBy="registry-return-title"
-      foot={
-        <>
-          <Kbd go>GO</Kbd> register · <Kbd>CLR</Kbd> back
-        </>
-      }
+      go={editing === null ? "Register" : "Save"}
     >
-      <Title id="registry-return-title">Sign-in</Title>
+      <Title id="registry-return-title">{`${leadOf(editing !== null)} — return.`}</Title>
       <Form
         id={shown ? SCREEN_FORM : undefined}
-        onSubmit={(event) => void create(event)}
+        onSubmit={(event) => void save(event)}
       >
         <Field
           label="Return address"
-          id="registry-app-return"
           name="returnTo"
           type="url"
           autoComplete="off"
+          hint="Exact match. https only, except localhost."
           value={draft.returnTo}
           onChange={(event) =>
             props.onDraft({ ...draft, returnTo: event.target.value })
           }
-          data-autofocus
+          data-autofocus=""
         />
       </Form>
       <Note aside>
         Change the return address only for an app behind Cloudflare Access.
       </Note>
-    </Frame>
-  );
-}
-
-function SecretStep(props: {
-  created: { client: RegisteredClient; secret: string } | null;
-}): ReactNode {
-  const pass = usePass();
-  const [copied, setCopied] = useState<string | null>(null);
-
-  function copy(label: string, value: string): void {
-    const clipboard = globalThis.navigator?.clipboard;
-    const refused = (): void =>
-      pass.dispatch({
-        type: "say",
-        say: {
-          kind: "error",
-          text: "Copy did not work here. Select the text and copy it yourself.",
-        },
-      });
-    if (clipboard === undefined) {
-      refused();
-      return;
-    }
-    clipboard.writeText(value).then(() => {
-      setCopied(label);
-      setTimeout(
-        () => setCopied((now) => (now === label ? null : now)),
-        COPIED_MS,
-      );
-    }, refused);
-  }
-
-  return (
-    <Frame
-      name="registry-secret"
-      labelledBy="registry-secret-title"
-      foot={
-        <>
-          <Kbd>CLR</Kbd> registered apps
-        </>
-      }
-    >
-      <Title id="registry-secret-title">Copy the secret now</Title>
-      <Note aside>It is not shown again. Put both in the app's settings.</Note>
-      {props.created !== null && (
-        <dl className={SECRETS}>
-          <Copyable
-            label="Client ID"
-            value={props.created.client.id}
-            copied={copied}
-            onCopy={copy}
-          />
-          <Copyable
-            label="Secret"
-            value={props.created.secret}
-            copied={copied}
-            onCopy={copy}
-          />
-        </dl>
-      )}
     </Frame>
   );
 }
@@ -402,10 +308,13 @@ function RemoveStep(props: {
     begin(pass);
     try {
       const { id } = props.app;
-      await withConfirmation(pass, () =>
-        apiFetch(`/api/registry/clients/${encodeURIComponent(id)}`, {
-          method: "DELETE",
-        }),
+      await withConfirmation(
+        pass,
+        () =>
+          apiFetch(`/api/registry/clients/${encodeURIComponent(id)}`, {
+            method: "DELETE",
+          }),
+        "remove an app",
       );
       props.onRemoved(props.app);
     } catch (cause) {
@@ -414,15 +323,7 @@ function RemoveStep(props: {
   }
 
   return (
-    <Frame
-      name="registry-remove"
-      labelledBy="registry-remove-title"
-      foot={
-        <>
-          <Kbd go>GO</Kbd> remove · <Kbd>CLR</Kbd> back
-        </>
-      }
-    >
+    <Frame name="registry-remove" labelledBy="registry-remove-title">
       <Title id="registry-remove-title">{`Remove ${title}?`}</Title>
       <Note>Everyone connected to it is disconnected.</Note>
       <Form
@@ -430,7 +331,7 @@ function RemoveStep(props: {
         onSubmit={(event) => void remove(event)}
       >
         <Actions>
-          <ViewButton tone="danger" type="submit" disabled={pass.state.busy}>
+          <ViewButton tone="danger" type="submit" inactive={pass.state.busy}>
             Remove
           </ViewButton>
         </Actions>
@@ -444,11 +345,10 @@ export function RegistrySteps(): ReactNode {
   const [apps, setApps] = useState<RegisteredClient[]>();
   const [loadFailed, setLoadFailed] = useState<string | null>(null);
   const [draft, setDraft] = useState<Draft>(EMPTY);
-  const [created, setCreated] = useState<{
-    client: RegisteredClient;
-    secret: string;
-  } | null>(null);
+  const [editing, setEditing] = useState<RegisteredClient | null>(null);
+  const [made, setMade] = useState<Made | null>(null);
   const [removing, setRemoving] = useState<RegisteredClient | null>(null);
+  const secretShown = pass.state.view === "registry-secret";
 
   const follow = useFollowEnd();
   const reload = useCallback((): void => {
@@ -461,32 +361,68 @@ export function RegistrySteps(): ReactNode {
   }, [follow]);
   useEffect(reload, [reload]);
 
+  useEffect(() => {
+    if (!secretShown) setMade(null);
+  }, [secretShown]);
+
+  useEffect(() => {
+    const wipe = (): void => flushSync(() => setMade(null));
+    window.addEventListener("pagehide", wipe);
+    return () => window.removeEventListener("pagehide", wipe);
+  }, []);
+
   return (
     <>
       <ListStep
         apps={apps}
         failed={loadFailed}
         onRetry={reload}
+        onEdit={(app) => {
+          setEditing(app);
+          setDraft({
+            title: app.name,
+            address: app.homepage ?? "",
+            returnTo: app.redirectUris[0] ?? "",
+            trust: app.trust,
+          });
+          pass.dispatch({ type: "open", view: "registry-name" });
+        }}
         onRemove={(app) => {
           setRemoving(app);
           pass.dispatch({ type: "open", view: "registry-remove" });
         }}
         onNew={() => {
+          setEditing(null);
           setDraft(EMPTY);
           pass.dispatch({ type: "open", view: "registry-name" });
         }}
       />
-      <NameStep draft={draft} onDraft={setDraft} />
+      <NameStep draft={draft} editing={editing !== null} onDraft={setDraft} />
+      <TrustStep draft={draft} editing={editing !== null} onDraft={setDraft} />
       <ReturnStep
         draft={draft}
+        editing={editing}
         onDraft={setDraft}
-        onCreated={(client, secret) => {
-          setCreated({ client, secret });
-          setApps((current) => [...(current ?? []), client]);
+        onMade={(next) => {
+          setMade(next);
+          setApps((current) =>
+            current?.some((app) => app.id === next.client.id)
+              ? current.map((app) =>
+                  app.id === next.client.id ? next.client : app,
+                )
+              : [...(current ?? []), next.client],
+          );
           pass.dispatch({ type: "open", view: "registry-secret" });
         }}
       />
-      <SecretStep created={created} />
+      <SecretStep
+        made={made}
+        editing={editing !== null}
+        onDone={() => {
+          flushSync(() => setMade(null));
+          pass.dispatch({ type: "open", view: "registry" });
+        }}
+      />
       <RemoveStep
         app={removing}
         onRemoved={(app) => {

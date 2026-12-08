@@ -1,6 +1,7 @@
 import {
   accountCredentialRequestSchema,
   accountDeleteRequestSchema,
+  sessionsRevokeRequestSchema,
   accountSetupRequestSchema,
   accountUpdateRequestSchema,
   challengeRequestSchema,
@@ -19,6 +20,7 @@ import { z, type ZodError } from "zod";
 
 import type { Env } from "../env";
 import { writeAuditEvent } from "../lib/audit";
+import { makeSessionCookie } from "../lib/cookies";
 import { hashToken, randomToken } from "../lib/crypto";
 import { deviceLabel, placeLabel } from "../lib/device-label";
 import { noteDevice } from "../lib/devices";
@@ -27,8 +29,11 @@ import type { OtpVerification } from "../lib/otp";
 import type { OAuthProfile, OAuthProvider } from "../lib/oauth";
 import { sendBackchannelLogout, type EndedSession } from "../oidc/logout";
 import {
+  createSession,
+  deleteSession,
   getSession,
   readSessionToken,
+  reauthenticate,
   type SessionClient,
 } from "../lib/session";
 
@@ -88,6 +93,7 @@ export const accountSetupSchema = accountSetupRequestSchema;
 export const oauthLinkSchema = oauthLinkRequestSchema;
 export const accountPasswordSchema = accountCredentialRequestSchema;
 export const accountDeleteSchema = accountDeleteRequestSchema;
+export const sessionsRevokeSchema = sessionsRevokeRequestSchema;
 
 export function apiError(
   context: AppContext,
@@ -99,6 +105,18 @@ export function apiError(
   return context.json({ code, message, ...extra }, status);
 }
 
+export function restedRefusal(context: AppContext, retryAfter: number) {
+  const minutes = Math.ceil(retryAfter / 60);
+  context.header("Retry-After", retryAfter.toString());
+  return apiError(
+    context,
+    429,
+    "code_rested",
+    `Too many wrong codes. Codes for this address work again in ${minutes} ${minutes === 1 ? "minute" : "minutes"}.`,
+    { retryAfter },
+  );
+}
+
 export function otpRefusal(
   context: AppContext,
   result: OtpVerification,
@@ -106,7 +124,12 @@ export function otpRefusal(
   if (result.status === "wrong") {
     return apiError(context, 401, "invalid_code", "That code is incorrect.", {
       attemptsLeft: result.attemptsLeft,
+      attemptsAllowed: result.attemptsAllowed,
+      restSeconds: result.restSeconds,
     });
+  }
+  if (result.status === "rested") {
+    return restedRefusal(context, result.retryAfter ?? 1);
   }
   if (result.status === "expired") {
     return apiError(
@@ -114,14 +137,6 @@ export function otpRefusal(
       401,
       "code_expired",
       "That code has expired. Request a new one.",
-    );
-  }
-  if (result.status === "exhausted") {
-    return apiError(
-      context,
-      401,
-      "too_many_attempts",
-      "Too many incorrect attempts. Request a new code.",
     );
   }
   return null;
@@ -176,9 +191,49 @@ export function notifyEnded(context: AppContext, ended: EndedSession[]): void {
   }
 }
 
+export async function endSessionOf(
+  context: AppContext,
+  token: string | null,
+): Promise<void> {
+  const ended = token ? await deleteSession(context.env, token) : [];
+  for (const { userId } of ended) {
+    await safeAudit(context.env, {
+      userId,
+      type: "logout",
+      request: context.req.raw,
+    });
+  }
+  notifyEnded(context, ended);
+}
+
 export async function currentSession(context: AppContext) {
   const token = readSessionToken(context.req.raw);
   return token ? await getSession(context.env, token) : null;
+}
+
+export async function startSession(
+  context: AppContext,
+  user: UserRow,
+  how: ConfirmMethod,
+): Promise<Identity> {
+  const identity = toIdentity(user);
+  const held = await currentSession(context);
+  if (held?.identity.id === user.id) {
+    await reauthenticate(context.env, held.sessionId, how);
+    return identity;
+  }
+  if (held) await endSessionOf(context, readSessionToken(context.req.raw));
+  const created = await createSession(
+    context.env,
+    identity,
+    user.auth_version,
+    sessionClient(context.req.raw),
+    how,
+  );
+  context.header("Set-Cookie", makeSessionCookie(created.token), {
+    append: true,
+  });
+  return identity;
 }
 
 export async function checkVerification(
@@ -197,7 +252,7 @@ export async function checkVerification(
   return record.scope === "fresh" || record.scope === scope;
 }
 
-export function toIdentity(user: UserRow): Identity {
+function toIdentity(user: UserRow): Identity {
   return {
     id: user.id,
     email: user.email,
@@ -343,6 +398,9 @@ export async function safeAudit(
   try {
     await writeAuditEvent(env, event);
   } catch (cause) {
-    console.error("[pass audit]", cause);
+    console.error(
+      "[pass audit]",
+      cause instanceof Error ? cause.name : "unknown",
+    );
   }
 }

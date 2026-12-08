@@ -5,6 +5,7 @@ import {
   confirmByCode,
   freshAccount,
   goKey,
+  openSection,
   PROVIDER,
   RELYING_PARTY,
   signIn,
@@ -27,13 +28,14 @@ test("an owner registers an app, and the secret shown once signs that app's peop
   const owner = await freshAccount(page, "probeowner", "ADMIN");
   await signIn(page, owner);
 
-  await view(page, "account")
-    .getByRole("button", { name: "Registered apps" })
+  await openSection(page, "Registry");
+  await view(page, "registry")
+    .getByRole("button", { name: "Register an app" })
     .click();
-  await expect(view(page, "registry")).toBeVisible();
-  await view(page, "registry").getByRole("button", { name: "New app" }).click();
   await view(page, "registry-name").getByLabel("Name").fill("Registered");
   await view(page, "registry-name").getByLabel("Address").fill(ADDRESS);
+  await goKey(page).click();
+  await expect(view(page, "registry-trust")).toBeVisible();
   await goKey(page).click();
   const back = view(page, "registry-return").getByLabel("Return address");
   await expect(back).toHaveValue(`${ADDRESS}/auth/callback`);
@@ -62,7 +64,7 @@ test("an owner registers an app, and the secret shown once signs that app's peop
   }
   await page.goto(authorize.toString());
   await expect(
-    page.getByRole("heading", { name: "Sign in to Registered with Pawl" }),
+    page.getByRole("heading", { name: "Registered wants to know you." }),
   ).toBeVisible();
   await page.getByRole("button", { name: "Allow" }).click();
   await expect(page).toHaveURL(new RegExp(`^${RETURN}\\?`, "u"));

@@ -25,9 +25,8 @@ import {
   type StoredPasskey,
 } from "../account/passkeys";
 import type { Env } from "../env";
-import { makeSessionCookie } from "../lib/cookies";
 import { requireConfirmed, unconfirmed } from "../lib/guard-confirmed";
-import { confirmSession, createSession } from "../lib/session";
+import { confirmSession } from "../lib/session";
 import { guardSignIn, noteFailedSignIn, rememberDevice } from "./guard";
 import {
   apiError,
@@ -35,8 +34,7 @@ import {
   findUserById,
   firstIssue,
   safeAudit,
-  sessionClient,
-  toIdentity,
+  startSession,
   trackDevice,
   type AppContext,
   type PassApp,
@@ -275,14 +273,7 @@ export function registerPasskeyRoutes(app: PassApp): void {
     const counted = await recordUse(context, checked, null);
     if (counted) return counted;
 
-    const identity = toIdentity(user);
-    const created = await createSession(
-      context.env,
-      identity,
-      user.auth_version,
-      sessionClient(context.req.raw),
-      "passkey",
-    );
+    const identity = await startSession(context, user, "passkey");
     await context.env.DB.prepare(
       `UPDATE users
        SET last_login_at = datetime('now'), updated_at = datetime('now')
@@ -295,7 +286,6 @@ export function registerPasskeyRoutes(app: PassApp): void {
       type: "passkey_sign_in",
       request: context.req.raw,
     });
-    context.header("Set-Cookie", makeSessionCookie(created.token));
     await rememberDevice(context, user.email);
     await trackDevice(context, user.id, "passkey");
 

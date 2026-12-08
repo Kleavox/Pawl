@@ -22,3 +22,17 @@ export interface ConnectedApp {
   scopes: string[];
   createdAt: string;
 }
+
+export interface Passkey {
+  id: string;
+  name: string;
+  createdAt: string;
+  lastUsedAt: string | null;
+}
+
+export interface SignIn {
+  rev: string;
+  place: string | null;
+  method: "password" | "code" | "google" | "github" | "passkey";
+  at: string;
+}

@@ -1,12 +1,18 @@
+import { renderFaultPage, renderNotFoundPage } from "@pawl/ui/pages";
 import { Hono } from "hono";
 
 import { ownHeaders } from "./headers";
+import { writeAuditEvent } from "./lib/audit";
+import { STATIC_PAGE_POLICY } from "./lib/page-policy";
+import { siteOf } from "./lib/site";
 import { registerAccountRoutes } from "./routes/account";
 import { registerAuthRoutes } from "./routes/auth";
+import { registerClientRoutes } from "./routes/clients";
 import { registerConfirmRoutes } from "./routes/confirm";
 import { registerGrantRoutes } from "./routes/grants";
 import { registerOAuthRoutes } from "./routes/oauth";
 import { registerOtpRoutes } from "./routes/otp";
+import { registerNotesRoutes } from "./routes/notes";
 import { registerOidcRoutes } from "./routes/oidc";
 import { registerPasskeyRoutes } from "./routes/passkeys";
 import { registerRegistryRoutes } from "./routes/registry";
@@ -25,6 +31,7 @@ const MIGRATED_TABLES = [
   "known_devices",
   "settings",
   "otp_codes",
+  "otp_failures",
   "ephemeral",
   "rate_hits",
   "oauth_clients",
@@ -36,21 +43,68 @@ const MIGRATED_TABLES = [
 
 const app = new Hono<AppEnv>();
 
-app.onError((cause, context) => {
-  console.error("[pass]", cause);
+function newReference(): string {
+  const hex = Array.from(crypto.getRandomValues(new Uint8Array(3)), (byte) =>
+    byte.toString(16).padStart(2, "0"),
+  )
+    .join("")
+    .toUpperCase();
+  return `${hex.slice(0, 4)}-${hex.slice(4)}`;
+}
+
+app.onError(async (cause, context) => {
+  const { name } = cause;
   if (/no such table/i.test(String(cause))) {
+    console.error("[pass] migrations missing", name);
     return context.json(
       {
         code: "service_not_ready",
-        message: "Pass database migrations have not been applied.",
+        message: "Pawl database migrations have not been applied.",
       },
       503,
+    );
+  }
+
+  const reference = newReference();
+  console.error("[pass]", reference, name);
+  try {
+    await writeAuditEvent(context.env, {
+      type: "error",
+      request: context.req.raw,
+      metadata: { reference, name },
+    });
+  } catch (failure) {
+    console.error(
+      "[pass audit]",
+      reference,
+      failure instanceof Error ? failure.name : typeof failure,
+    );
+  }
+
+  const page =
+    !new URL(context.req.url).pathname.startsWith("/api/") &&
+    (context.req.header("accept") ?? "").includes("text/html");
+  if (page) {
+    const asked = new URL(context.req.url);
+    const retry =
+      context.req.method === "GET"
+        ? asked.toString()
+        : new URL("/", context.env.PUBLIC_ORIGIN).toString();
+    return context.html(
+      renderFaultPage({
+        ...siteOf(context.env),
+        reference,
+        retry,
+      }),
+      500,
+      { "Content-Security-Policy": STATIC_PAGE_POLICY },
     );
   }
   return context.json(
     {
       code: "internal_error",
-      message: "Pass could not complete the request.",
+      message: "Pawl could not complete the request.",
+      reference,
     },
     500,
   );
@@ -123,12 +177,14 @@ app.get("/ready", async (context) => {
 registerOAuthRoutes(app);
 registerGrantRoutes(app);
 registerAccountRoutes(app);
+registerClientRoutes(app);
 registerRegistryRoutes(app);
 registerAuthRoutes(app);
 registerConfirmRoutes(app);
 registerPasskeyRoutes(app);
 registerOtpRoutes(app);
 registerWellKnownRoutes(app);
+registerNotesRoutes(app);
 registerOidcRoutes(app);
 
 app.all("*", async (context) => {
@@ -138,8 +194,15 @@ app.all("*", async (context) => {
     ["GET", "HEAD"].includes(request.method) &&
     (request.headers.get("accept") ?? "").includes("text/html");
   if (asset.status !== 404 || !page) return asset;
-  return context.env.ASSETS.fetch(
-    new Request(new URL("/", request.url), request),
+  const asked = new URL(request.url);
+  return context.html(
+    renderNotFoundPage({
+      ...siteOf(context.env),
+      host: asked.host,
+      path: asked.pathname,
+    }),
+    404,
+    { "Content-Security-Policy": STATIC_PAGE_POLICY },
   );
 });
 

@@ -48,17 +48,6 @@ const ctx = {
   passThroughOnException: () => undefined,
 } as unknown as ExecutionContext;
 
-function limiter(allowed: number) {
-  const counts = new Map<string, number>();
-  return {
-    limit: async ({ key }: { key: string }) => {
-      const count = (counts.get(key) ?? 0) + 1;
-      counts.set(key, count);
-      return { success: count <= allowed };
-    },
-  };
-}
-
 function send(
   method: string,
   path: string,
@@ -168,7 +157,7 @@ describe("the safety catch refuses a session that has not confirmed", () => {
       "delete the account",
       "DELETE",
       "/api/account",
-      { confirmEmail: OWNER.email },
+      { confirmEmail: OWNER.email, confirmUsername: OWNER.username },
     ],
     [
       "set a password",
@@ -177,6 +166,12 @@ describe("the safety catch refuses a session that has not confirmed", () => {
       { credential: CREDENTIAL },
     ],
     ["sign out everywhere", "POST", "/api/sessions/revoke-all"],
+    [
+      "sign out everywhere else",
+      "POST",
+      "/api/sessions/revoke-all",
+      { keepCurrent: true },
+    ],
     ["register an app", "POST", "/api/registry/clients", CLIENT],
     ["change an app", "PATCH", "/api/registry/clients/abc", { name: "New" }],
     ["remove an app", "DELETE", "/api/registry/clients/abc"],
@@ -317,7 +312,8 @@ describe("confirming with an email code", () => {
     expect(response.status).toBe(401);
     expect(await response.json()).toMatchObject({
       code: "invalid_code",
-      attemptsLeft: 4,
+      attemptsLeft: 2,
+      attemptsAllowed: 3,
     });
     expect(confirmedAt(sessionId)).toBeNull();
   });
@@ -331,23 +327,53 @@ describe("confirming with an email code", () => {
     expect(await response.json()).toMatchObject({ code: "code_expired" });
   });
 
-  it("rests the address after wrong codes, as sign-in does", async () => {
-    env.SIGNIN_RATE_LIMIT = limiter(3) as unknown as RateLimit;
+  it("rests the address after three wrong codes, as sign-in does, and refuses a new code meanwhile", async () => {
     const { cookie, sessionId } = await signedIn();
     await send("POST", "/api/confirm/otp/start", cookie);
     const right = lastCode();
     const wrong = right === "000000" ? "000001" : "000000";
+    const answers: number[] = [];
     for (let attempt = 0; attempt < 3; attempt += 1) {
       const response = await send("POST", "/api/confirm/otp/verify", cookie, {
         code: wrong,
       });
-      expect(response.status).toBe(401);
+      answers.push(response.status);
+      if (attempt === 2) {
+        expect(await response.json()).toMatchObject({
+          code: "code_rested",
+          retryAfter: expect.any(Number),
+        });
+      }
     }
+    expect(answers).toEqual([401, 401, 429]);
     const rested = await send("POST", "/api/confirm/otp/verify", cookie, {
       code: right,
     });
     expect(rested.status).toBe(429);
     expect(confirmedAt(sessionId)).toBeNull();
+
+    const mailed = mail.length;
+    const again = await send("POST", "/api/confirm/otp/start", cookie);
+    expect(again.status).toBe(429);
+    expect(await again.json()).toMatchObject({ code: "code_rested" });
+    expect(mail).toHaveLength(mailed);
+    expect(confirmedAt(sessionId)).toBeNull();
+  });
+
+  it("works again fifteen minutes after the first wrong code", async () => {
+    const { cookie, sessionId } = await signedIn();
+    await send("POST", "/api/confirm/otp/start", cookie);
+    const wrong = lastCode() === "000000" ? "000001" : "000000";
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      await send("POST", "/api/confirm/otp/verify", cookie, { code: wrong });
+    }
+    vi.setSystemTime(START + 15 * MINUTE);
+    await send("POST", "/api/confirm/otp/start", cookie);
+    const verified = await send("POST", "/api/confirm/otp/verify", cookie, {
+      code: lastCode(),
+    });
+    expect(verified.status).toBe(200);
+    expect(confirmedAt(sessionId)).not.toBeNull();
   });
 
   it("shares sign-in's budget for codes mailed to one address", async () => {

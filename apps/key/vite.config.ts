@@ -1,16 +1,35 @@
+import { execFileSync } from "node:child_process";
+
 import { reactApp } from "@pawl/vite-config";
 import { prerenderPages } from "@pawl/vite-config/prerender";
 
-const rootOrigin = process.env.VITE_ROOT_ORIGIN ?? "https://example.com";
+import { PAGES } from "./src/pages";
+
+function buildOf(): string {
+  const named = process.env.GITHUB_SHA;
+  if (named) return named.slice(0, 7);
+  try {
+    return execFileSync(
+      "git",
+      ["-c", "safe.directory=*", "rev-parse", "--short=7", "HEAD"],
+      { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] },
+    ).trim();
+  } catch {
+    return "dev";
+  }
+}
 
 export default reactApp({
   plugins: [
     prerenderPages({
       entry: "src/prerender.tsx",
-      pages: { "index.html": "pass" },
+      pages: PAGES,
     }),
   ],
   define: {
-    __PASS__: JSON.stringify({ siteName: "Pawl", rootOrigin }),
+    __PASS__: JSON.stringify({
+      siteName: "Pawl",
+      build: buildOf(),
+    }),
   },
 });

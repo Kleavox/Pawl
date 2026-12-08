@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { hashToken } from "./crypto";
 import { fakeOtpDb } from "./otp-db.testkit";
-import { issueOtp, verifyOtp } from "./otp";
+import { issueOtp, REST_MS, secondsResting, verifyOtp } from "./otp";
 
 import type { Env } from "../env";
 
@@ -11,6 +11,13 @@ function fakeEnv(): ReturnType<typeof fakeOtpDb> & { env: Env } {
 }
 
 const MINUTE = 60_000;
+
+function codes(sqlite: ReturnType<typeof fakeOtpDb>["sqlite"]) {
+  return sqlite.prepare("SELECT * FROM otp_codes").all() as Array<{
+    key: string;
+    code_hash: string;
+  }>;
+}
 
 afterEach(() => {
   vi.useRealTimers();
@@ -31,10 +38,10 @@ describe("otp", () => {
   });
 
   it("keeps a confirmation code apart from a sign-in code for the same address", async () => {
-    const { env, rows } = fakeEnv();
+    const { env, sqlite } = fakeEnv();
     const signIn = await issueOtp(env, "a@example.com");
     const confirm = await issueOtp(env, "a@example.com", "confirm");
-    expect(rows.size).toBe(2);
+    expect(codes(sqlite)).toHaveLength(2);
     expect(await verifyOtp(env, "a@example.com", confirm, "confirm")).toEqual({
       status: "ok",
     });
@@ -54,26 +61,209 @@ describe("otp", () => {
     });
   });
 
-  it("rejects a wrong code, consumes an attempt, and reports the four left", async () => {
+  it("rejects a wrong code and reports the two tries left of three", async () => {
     const { env } = fakeEnv();
     await issueOtp(env, "a@example.com");
     expect(await verifyOtp(env, "a@example.com", "000000")).toEqual({
       status: "wrong",
-      attemptsLeft: 4,
+      attemptsLeft: 2,
+      attemptsAllowed: 3,
+      restSeconds: REST_MS / 1000,
     });
   });
 
-  it("stops after five wrong attempts, counting the real number down each time", async () => {
+  it("keeps a real wrong guess when a later guess finds no live code and gives its claim back", async () => {
+    vi.useFakeTimers();
+    const first = new Date("2026-09-03T00:00:00Z").getTime();
+    vi.setSystemTime(first);
     const { env } = fakeEnv();
     await issueOtp(env, "a@example.com");
-    for (const attemptsLeft of [4, 3, 2, 1]) {
+    expect(await verifyOtp(env, "a@example.com", "000000")).toMatchObject({
+      status: "wrong",
+      attemptsLeft: 2,
+    });
+    vi.setSystemTime(first + 11 * MINUTE);
+    expect(await verifyOtp(env, "a@example.com", "000000")).toEqual({
+      status: "expired",
+    });
+    await issueOtp(env, "a@example.com");
+    expect(
+      await verifyOtp(env, "a@example.com", "000000"),
+      "the first wrong guess still counts: this is the second, not the first",
+    ).toMatchObject({ status: "wrong", attemptsLeft: 1 });
+    expect(await verifyOtp(env, "a@example.com", "000000")).toMatchObject({
+      status: "rested",
+    });
+  });
+
+  it("gives back only the claim of a guess that found no code, at any count", async () => {
+    vi.useFakeTimers();
+    const first = new Date("2026-09-03T00:00:00Z").getTime();
+    vi.setSystemTime(first);
+    const { env, sqlite } = fakeEnv();
+    const failures = (): { failures: number } | undefined =>
+      sqlite.prepare("SELECT failures FROM otp_failures").get() as
+        { failures: number } | undefined;
+    expect(await verifyOtp(env, "a@example.com", "000000")).toEqual({
+      status: "expired",
+    });
+    expect(failures()).toBeUndefined();
+    await issueOtp(env, "a@example.com");
+    await verifyOtp(env, "a@example.com", "000000");
+    await verifyOtp(env, "a@example.com", "000000");
+    expect(failures()).toEqual({ failures: 2 });
+    vi.setSystemTime(first + 11 * MINUTE);
+    await verifyOtp(env, "a@example.com", "000000");
+    expect(failures()).toEqual({ failures: 2 });
+  });
+
+  it("rests the address on the third wrong code, answering how long, and checks no code while it rests", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-09-03T00:00:00Z"));
+    const { env } = fakeEnv();
+    const code = await issueOtp(env, "a@example.com");
+    expect(await verifyOtp(env, "a@example.com", "000000")).toMatchObject({
+      status: "wrong",
+      attemptsLeft: 2,
+    });
+    vi.setSystemTime(new Date("2026-09-03T00:01:00Z"));
+    expect(await verifyOtp(env, "a@example.com", "000000")).toMatchObject({
+      status: "wrong",
+      attemptsLeft: 1,
+    });
+    vi.setSystemTime(new Date("2026-09-03T00:02:00Z"));
+    expect(await verifyOtp(env, "a@example.com", "000000")).toEqual({
+      status: "rested",
+      retryAfter: 13 * 60,
+    });
+    vi.setSystemTime(new Date("2026-09-03T00:05:00Z"));
+    expect(
+      await verifyOtp(env, "a@example.com", code),
+      "the right code is not even looked at while the address rests",
+    ).toEqual({ status: "rested", retryAfter: 10 * 60 });
+    expect(await secondsResting(env, "a@example.com")).toBe(10 * 60);
+  });
+
+  it("does not move the end of the rest when more codes are tried during it", async () => {
+    vi.useFakeTimers();
+    const first = new Date("2026-09-03T00:00:00Z").getTime();
+    vi.setSystemTime(first);
+    const { env } = fakeEnv();
+    await issueOtp(env, "a@example.com");
+    for (let wrong = 0; wrong < 3; wrong += 1) {
+      await verifyOtp(env, "a@example.com", "000000");
+    }
+    vi.setSystemTime(first + 10 * MINUTE);
+    await verifyOtp(env, "a@example.com", "000000");
+    expect(await secondsResting(env, "a@example.com")).toBe(5 * 60);
+  });
+
+  it("rests until fifteen minutes after the first wrong code, whatever came after", async () => {
+    vi.useFakeTimers();
+    const first = new Date("2026-09-03T00:00:00Z").getTime();
+    vi.setSystemTime(first);
+    const { env } = fakeEnv();
+    await issueOtp(env, "a@example.com");
+    await verifyOtp(env, "a@example.com", "000000");
+    vi.setSystemTime(first + 10 * MINUTE);
+    await issueOtp(env, "a@example.com");
+    await verifyOtp(env, "a@example.com", "000000");
+    await verifyOtp(env, "a@example.com", "000000");
+    expect(await secondsResting(env, "a@example.com")).toBe(5 * 60);
+  });
+
+  it("does not give the tries back when a new code is sent", async () => {
+    const { env } = fakeEnv();
+    await issueOtp(env, "a@example.com");
+    await verifyOtp(env, "a@example.com", "000000");
+    await verifyOtp(env, "a@example.com", "000000");
+    await issueOtp(env, "a@example.com");
+    expect(await verifyOtp(env, "a@example.com", "000000")).toMatchObject({
+      status: "rested",
+    });
+    expect(await secondsResting(env, "a@example.com")).not.toBeNull();
+  });
+
+  it("clears the count when the right code comes before the third wrong one", async () => {
+    const { env } = fakeEnv();
+    const code = await issueOtp(env, "a@example.com");
+    await verifyOtp(env, "a@example.com", "000000");
+    await verifyOtp(env, "a@example.com", "000000");
+    expect(await verifyOtp(env, "a@example.com", code)).toEqual({
+      status: "ok",
+    });
+    await issueOtp(env, "a@example.com");
+    expect(await verifyOtp(env, "a@example.com", "000000")).toMatchObject({
+      status: "wrong",
+      attemptsLeft: 2,
+    });
+  });
+
+  it("works again fifteen minutes after the first wrong code, with a fresh count of three", async () => {
+    vi.useFakeTimers();
+    const first = new Date("2026-09-03T00:00:00Z").getTime();
+    vi.setSystemTime(first);
+    const { env } = fakeEnv();
+    for (let wrong = 0; wrong < 3; wrong += 1) {
+      await issueOtp(env, "a@example.com");
+      await verifyOtp(env, "a@example.com", "000000");
+    }
+    expect(await secondsResting(env, "a@example.com")).toBe(REST_MS / 1000);
+    vi.setSystemTime(first + REST_MS - 1000);
+    expect(await secondsResting(env, "a@example.com")).toBe(1);
+    vi.setSystemTime(first + REST_MS);
+    expect(await secondsResting(env, "a@example.com")).toBeNull();
+    const code = await issueOtp(env, "a@example.com");
+    expect(await verifyOtp(env, "a@example.com", "000000")).toMatchObject({
+      status: "wrong",
+      attemptsLeft: 2,
+    });
+    expect(await verifyOtp(env, "a@example.com", code)).toEqual({
+      status: "ok",
+    });
+  });
+
+  it("rests each address and each purpose on its own", async () => {
+    const { env } = fakeEnv();
+    await issueOtp(env, "a@example.com");
+    await issueOtp(env, "b@example.com");
+    await issueOtp(env, "a@example.com", "confirm");
+    for (let wrong = 0; wrong < 3; wrong += 1) {
+      await verifyOtp(env, "a@example.com", "000000");
+    }
+    expect(await secondsResting(env, "a@example.com")).not.toBeNull();
+    expect(await secondsResting(env, "b@example.com")).toBeNull();
+    expect(await secondsResting(env, "a@example.com", "confirm")).toBeNull();
+    expect(
+      await verifyOtp(env, "a@example.com", "000000", "confirm"),
+    ).toMatchObject({ status: "wrong", attemptsLeft: 2 });
+  });
+
+  it("does not count a code tried when none is waiting, or one that has lapsed", async () => {
+    vi.useFakeTimers();
+    const issued = new Date("2026-09-03T00:00:00Z").getTime();
+    vi.setSystemTime(issued);
+    const { env } = fakeEnv();
+    for (let tried = 0; tried < 5; tried += 1) {
       expect(await verifyOtp(env, "a@example.com", "000000")).toEqual({
-        status: "wrong",
-        attemptsLeft,
+        status: "expired",
       });
     }
-    expect(await verifyOtp(env, "a@example.com", "000000")).toEqual({
-      status: "exhausted",
+    await issueOtp(env, "a@example.com");
+    vi.setSystemTime(issued + 11 * MINUTE);
+    for (let tried = 0; tried < 5; tried += 1) {
+      expect(await verifyOtp(env, "a@example.com", "000000")).toEqual({
+        status: "expired",
+      });
+    }
+    expect(await secondsResting(env, "a@example.com")).toBeNull();
+    const code = await issueOtp(env, "a@example.com");
+    expect(await verifyOtp(env, "a@example.com", "000000")).toMatchObject({
+      status: "wrong",
+      attemptsLeft: 2,
+    });
+    expect(await verifyOtp(env, "a@example.com", code)).toEqual({
+      status: "ok",
     });
   });
 
@@ -84,49 +274,56 @@ describe("otp", () => {
     });
   });
 
-  it("never invents an attempt count for an expired or exhausted result", async () => {
+  it("never invents an attempt count for an expired or rested result", async () => {
     const { env } = fakeEnv();
     const expired = await verifyOtp(env, "a@example.com", "123456");
     expect(expired).not.toHaveProperty("attemptsLeft");
 
     await issueOtp(env, "b@example.com");
-    for (let attempt = 0; attempt < 5; attempt += 1) {
+    for (let attempt = 0; attempt < 3; attempt += 1) {
       await verifyOtp(env, "b@example.com", "000000");
     }
-    const exhausted = await verifyOtp(env, "b@example.com", "000000");
-    expect(exhausted).toEqual({ status: "exhausted" });
+    const rested = await verifyOtp(env, "b@example.com", "000000");
+    expect(rested).not.toHaveProperty("attemptsLeft");
+    expect(rested.status).toBe("rested");
   });
 
   it("does not store the code in readable form", async () => {
-    const { env, rows } = fakeEnv();
+    const { env, sqlite } = fakeEnv();
     const code = await issueOtp(env, "a@example.com");
-    expect(JSON.stringify([...rows.values()])).not.toContain(code);
+    expect(JSON.stringify(codes(sqlite))).not.toContain(code);
   });
 
   it("does not store the email in readable form", async () => {
-    const { env, rows } = fakeEnv();
+    const { env, sqlite } = fakeEnv();
     await issueOtp(env, "a@example.com");
-    expect(JSON.stringify([...rows.keys()])).not.toContain("a@example.com");
+    await verifyOtp(env, "a@example.com", "000000");
+    expect(
+      JSON.stringify([
+        ...codes(sqlite),
+        ...sqlite.prepare("SELECT * FROM otp_failures").all(),
+      ]),
+    ).not.toContain("a@example.com");
   });
 
   it("does not store a hash of the bare code, so one table cannot cover every account", async () => {
-    const { env, rows } = fakeEnv();
+    const { env, sqlite } = fakeEnv();
     const code = await issueOtp(env, "a@example.com");
-    const stored = [...rows.values()][0]!;
+    const stored = codes(sqlite)[0]!;
 
     expect(stored.code_hash).not.toBe(await hashToken(code));
     expect(stored.code_hash).toBe(await hashToken(`a@example.com:${code}`));
   });
 
   it("refuses a record lifted from one email's key onto another's, even with the right code", async () => {
-    const { env, rows } = fakeEnv();
+    const { env, sqlite } = fakeEnv();
     const code = await issueOtp(env, "a@example.com");
-    const lifted = [...rows.values()][0]!.code_hash;
+    const lifted = codes(sqlite)[0]!.code_hash;
     await issueOtp(env, "b@example.com");
-    const bKey = [...rows.keys()].find(
-      (key) => rows.get(key)!.code_hash !== lifted,
-    )!;
-    rows.get(bKey)!.code_hash = lifted;
+    const bKey = codes(sqlite).find((row) => row.code_hash !== lifted)!.key;
+    sqlite
+      .prepare("UPDATE otp_codes SET code_hash = ? WHERE key = ?")
+      .run(lifted, bKey);
 
     expect(await verifyOtp(env, "b@example.com", code)).toMatchObject({
       status: "wrong",
@@ -165,7 +362,9 @@ describe("otp", () => {
     vi.setSystemTime(issued + 9 * MINUTE);
     expect(await verifyOtp(env, "a@example.com", "000000")).toEqual({
       status: "wrong",
-      attemptsLeft: 4,
+      attemptsLeft: 2,
+      attemptsAllowed: 3,
+      restSeconds: REST_MS / 1000,
     });
 
     vi.setSystemTime(issued + 11 * MINUTE);
@@ -190,7 +389,7 @@ describe("otp", () => {
     });
   });
 
-  it("counts exactly five wrong guesses even when they arrive together", async () => {
+  it("counts exactly three wrong guesses even when they arrive together, and looks at no code beyond them", async () => {
     const { env } = fakeEnv();
     const code = await issueOtp(env, "a@example.com");
     const together = await Promise.all(
@@ -207,9 +406,10 @@ describe("otp", () => {
     expect(
       counted,
       "a shared read would report the same remaining count to every caller",
-    ).toEqual([1, 2, 3, 4]);
-    expect(await verifyOtp(env, "a@example.com", code)).toEqual({
-      status: "exhausted",
+    ).toEqual([1, 2]);
+    expect(together.filter((one) => one.status === "rested")).toHaveLength(7);
+    expect(await verifyOtp(env, "a@example.com", code)).toMatchObject({
+      status: "rested",
     });
   });
 

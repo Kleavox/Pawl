@@ -1,84 +1,30 @@
 import type { Identity } from "@pawl/protocol";
-import { Choice, Choices, Kbd, Title } from "@pawl/ui";
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 
 import { errorMessage } from "../api";
-import type { PassView } from "../flow";
-import { api, displayHandle } from "../helpers";
-import type { ConnectedApp, DeviceSession } from "../types";
-import { failed, Frame, useFollowEnd, usePass } from "./context";
+import { TABS } from "../flow";
+import { api } from "../helpers";
+import type { ConnectedApp, DeviceSession, Passkey, SignIn } from "../types";
+import { failed, useFollowEnd, usePass } from "./context";
 import { AppsStep, DevicesStep } from "./Lists";
 import { ProfileKeyStep, ProfileNameStep, ProfileStep } from "./Profile";
 import { RegistrySteps } from "./Registry";
 import { DeleteStep, SecurityStep } from "./Security";
 
-export const SECTIONS: readonly {
-  key: string;
-  view: PassView;
-  mark: string;
-  label: string;
-}[] = [
-  { key: "1", view: "profile", mark: "ID", label: "Profile" },
-  { key: "2", view: "devices", mark: "DV", label: "Devices" },
-  { key: "3", view: "apps", mark: "AP", label: "Apps" },
-  { key: "4", view: "security", mark: "!!", label: "Security" },
-];
+const REGISTRY_AT = TABS.length - 1;
 
-const REGISTRY_SECTION = {
-  key: "5",
-  view: "registry" as const,
-  mark: "RG",
-  label: "Registered apps",
-};
-
-export function sectionsFor(user: Identity | null): typeof SECTIONS {
-  return user?.role === "ADMIN" ? [...SECTIONS, REGISTRY_SECTION] : SECTIONS;
+export function sectionsFor(user: Identity | null): typeof TABS {
+  return user?.role === "ADMIN" ? TABS : TABS.slice(0, REGISTRY_AT);
 }
 
-function AccountMenu(props: { user: Identity }): ReactNode {
-  const pass = usePass();
-  const { user } = props;
-  const sections = sectionsFor(user);
-  return (
-    <Frame
-      name="account"
-      labelledBy="account-holder"
-      tells
-      foot={
-        <>
-          <Kbd>1</Kbd>–<Kbd>{String(sections.length)}</Kbd> pick
-        </>
-      }
-    >
-      <Title id="account-holder">
-        {displayHandle(user.username, user.email)}
-      </Title>
-      <Choices dense={sections.length > SECTIONS.length}>
-        {sections.map((section, index) => (
-          <Choice
-            key={section.view}
-            keyLabel={section.key}
-            mark={section.mark}
-            label={section.label}
-            data-section={section.view}
-            data-autofocus={index === 0 ? "" : undefined}
-            onClick={() => pass.dispatch({ type: "open", view: section.view })}
-          />
-        ))}
-      </Choices>
-    </Frame>
-  );
-}
-
-function useListed<T>(
-  path: string,
-  field: string,
-): {
+export interface Listed<T> {
   items: T[] | undefined;
   failed: string | null;
   reload: () => void;
   setItems: (items: T[]) => void;
-} {
+}
+
+function useListed<T>(path: string, field: string): Listed<T> {
   const [items, setItems] = useState<T[]>();
   const [failed, setFailed] = useState<string | null>(null);
   const follow = useFollowEnd();
@@ -96,9 +42,12 @@ function useListed<T>(
 
 export function SignedIn(props: { user: Identity }): ReactNode {
   const pass = usePass();
+  const { setSignIns } = pass;
   const [providers, setProviders] = useState<string[]>();
   const devices = useListed<DeviceSession>("/api/sessions", "sessions");
   const apps = useListed<ConnectedApp>("/api/account/grants", "grants");
+  const passkeys = useListed<Passkey>("/api/passkeys", "passkeys");
+  const signIns = useListed<SignIn>("/api/account/sign-ins?page=1", "signIns");
 
   useEffect(() => {
     void api<{ user: Identity; providers: string[] }>("/api/account")
@@ -109,9 +58,14 @@ export function SignedIn(props: { user: Identity }): ReactNode {
       .catch((cause) => failed(pass, cause));
   }, []);
 
+  useEffect(() => {
+    setSignIns(signIns.items);
+  }, [signIns.items]);
+
+  useEffect(() => () => setSignIns(undefined), []);
+
   return (
     <>
-      <AccountMenu user={props.user} />
       <ProfileStep user={props.user} providers={providers} />
       <ProfileNameStep user={props.user} />
       <ProfileKeyStep
@@ -123,20 +77,16 @@ export function SignedIn(props: { user: Identity }): ReactNode {
           )
         }
       />
-      <DevicesStep
-        devices={devices.items}
-        failed={devices.failed}
-        onRetry={devices.reload}
-        onDevices={devices.setItems}
+      <DevicesStep list={devices} />
+      <AppsStep list={apps} />
+      <SecurityStep
+        passkeys={passkeys}
+        signIns={signIns}
+        password={
+          providers === undefined ? undefined : providers.includes("password")
+        }
       />
-      <AppsStep
-        apps={apps.items}
-        failed={apps.failed}
-        onRetry={apps.reload}
-        onApps={apps.setItems}
-      />
-      <SecurityStep />
-      <DeleteStep />
+      <DeleteStep user={props.user} />
       {props.user.role === "ADMIN" && <RegistrySteps />}
     </>
   );

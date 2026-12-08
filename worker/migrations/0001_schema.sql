@@ -49,7 +49,7 @@ CREATE INDEX idx_verification_tokens_expires_at ON verification_tokens(expires_a
 
 CREATE TABLE auth_events (
   id TEXT PRIMARY KEY,
-  user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+  user_id TEXT REFERENCES users(id) ON DELETE CASCADE,
   event_type TEXT NOT NULL,
   ip_hash TEXT,
   user_agent TEXT,
@@ -61,16 +61,25 @@ CREATE INDEX idx_auth_events_user_id_created_at
   ON auth_events(user_id, created_at);
 CREATE INDEX idx_auth_events_event_type_created_at
   ON auth_events(event_type, created_at);
+CREATE INDEX idx_auth_events_created_at
+  ON auth_events(created_at);
 
 CREATE TABLE otp_codes (
   key TEXT PRIMARY KEY,
   code_hash TEXT NOT NULL,
-  attempts INTEGER NOT NULL DEFAULT 0,
   expires_at INTEGER NOT NULL,
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
 CREATE INDEX otp_codes_expires_at ON otp_codes (expires_at);
+
+CREATE TABLE otp_failures (
+  key TEXT PRIMARY KEY,
+  failures INTEGER NOT NULL,
+  first_at INTEGER NOT NULL
+);
+
+CREATE INDEX otp_failures_first_at ON otp_failures (first_at);
 
 CREATE TABLE passwords (
   user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
@@ -84,6 +93,7 @@ CREATE TABLE sessions (
   user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   auth_version INTEGER NOT NULL,
   created_at TEXT NOT NULL,
+  authenticated_at TEXT NOT NULL,
   last_seen_at TEXT NOT NULL,
   expires_at TEXT NOT NULL,
   ends_at TEXT NOT NULL,

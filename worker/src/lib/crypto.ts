@@ -23,7 +23,7 @@ export async function verifyAuthVerifier(
   return timingSafeEqual(encoder.encode(candidate), encoder.encode(storedHash));
 }
 
-async function hmac(secret: string, value: string): Promise<Uint8Array> {
+export async function hmac(secret: string, value: string): Promise<Uint8Array> {
   const key = await crypto.subtle.importKey(
     "raw",
     encoder.encode(secret),
@@ -38,7 +38,7 @@ async function hmac(secret: string, value: string): Promise<Uint8Array> {
 
 type HashEnv = Pick<Env, "IP_HASH_SECRET" | "ENVIRONMENT">;
 
-function hashSecret(env: HashEnv): string {
+export function hashSecret(env: HashEnv): string {
   if (env.IP_HASH_SECRET) return env.IP_HASH_SECRET;
   if (env.ENVIRONMENT === "production") {
     throw new Error("IP_HASH_SECRET is required in production");
@@ -47,7 +47,7 @@ function hashSecret(env: HashEnv): string {
 }
 
 export async function keyedHash(env: HashEnv, value: string): Promise<string> {
-  return encodeBase64Url(await hmac(hashSecret(env), value));
+  return encodeBase64Url(await hmac(hashSecret(env), `keyed ${value}`));
 }
 
 export async function decoySalt(env: HashEnv, email: string): Promise<string> {

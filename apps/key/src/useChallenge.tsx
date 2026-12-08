@@ -1,10 +1,12 @@
 import { Turnstile } from "@marsidev/react-turnstile";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 
-import { PW_LINK } from "@pawl/ui";
-
 import { ApiError } from "./api";
 import { api, turnstileSiteKey } from "./helpers";
+import { usePass } from "./views/context";
+import { LINK } from "./views/panel";
+
+const CHECK_TIMEOUT_MS = 20_000;
 
 interface ChallengeController {
   ready: boolean;
@@ -122,7 +124,7 @@ export function useChallenge(
             new Error("The security check is taking too long. Try again."),
           );
         }
-      }, 20_000);
+      }, CHECK_TIMEOUT_MS);
     });
     if (statusRef.current === "error") setAttempt((value) => value + 1);
     return wait;
@@ -136,11 +138,11 @@ export function useChallenge(
   const widget =
     status === "ready" ? null : (
       <div
-        className="challenge-inline text-pw-ink-dim text-14"
+        className="challenge-inline type-body-s text-ink-muted"
         aria-live="polite"
       >
         {status === "error" ? (
-          <button className={PW_LINK} type="button" onClick={retry}>
+          <button className={LINK} type="button" onClick={retry}>
             Security check failed, retry
           </button>
         ) : (
@@ -175,6 +177,7 @@ export function useHumanCheck(shown: boolean): {
   checked: <T>(run: () => Promise<T>) => Promise<T>;
   widget: ReactNode;
 } {
+  const pass = usePass();
   const [asked, setAsked] = useState(false);
   const challenge = useChallenge({
     active: shown && asked,
@@ -191,7 +194,12 @@ export function useHumanCheck(shown: boolean): {
       }
       if (asked) challenge.retry();
       setAsked(true);
-      await challenge.ensure();
+      pass.dispatch({ type: "held", held: true });
+      try {
+        await challenge.ensure();
+      } finally {
+        pass.dispatch({ type: "held", held: false });
+      }
       return run();
     }
   }

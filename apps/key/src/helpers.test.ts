@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { displayHandle, oauthErrorMessage } from "./helpers";
+import { displayHandle, freshChallengeUrl, oauthErrorMessage } from "./helpers";
 
 describe("displayHandle", () => {
   it("returns the username when present", () => {
@@ -24,5 +24,37 @@ describe("oauthErrorMessage", () => {
       text: "Verify your email first: sign in with an email code.",
       kind: "error",
     });
+  });
+});
+
+describe("freshChallengeUrl", () => {
+  const origin = "https://pawl.test";
+
+  const returnToOf = (back: string | null, path: string): string | null =>
+    new URL(freshChallengeUrl(origin, back, path)).searchParams.get("returnTo");
+
+  it("asks for a fresh check on the challenge page", () => {
+    const url = new URL(freshChallengeUrl(origin, null, "/"));
+    expect(url.origin + url.pathname).toBe("https://pawl.test/challenge");
+    expect(url.searchParams.get("scope")).toBe("fresh");
+  });
+
+  it("comes back to the page the person was on when nothing else is waiting", () => {
+    expect(returnToOf(null, "/")).toBe("https://pawl.test/");
+    expect(returnToOf(null, "/key/profile")).toBe(
+      "https://pawl.test/key/profile",
+    );
+    expect(returnToOf(null, "/key/security")).toBe(
+      "https://pawl.test/key/security",
+    );
+  });
+
+  it("keeps the authorization a person was in the middle of", () => {
+    const waiting = "https://pawl.test/oauth/authorize?client_id=notes";
+    expect(
+      new URL(
+        freshChallengeUrl(origin, waiting, "/key/profile"),
+      ).searchParams.get("returnTo"),
+    ).toBe(waiting);
   });
 });

@@ -1,5 +1,6 @@
 use std::fs;
 use std::path::Path;
+use std::process::Command;
 
 use serde_json::{Value, json};
 
@@ -56,6 +57,28 @@ pub fn compatibility_date(root: &Path) -> Result<String, String> {
         .ok_or_else(|| "worker/wrangler.jsonc has an unreadable compatibility_date".to_owned())
 }
 
+fn short(sha: &str) -> Option<String> {
+    let sha = sha.trim();
+    (sha.len() >= 7 && sha.bytes().all(|byte| byte.is_ascii_hexdigit()))
+        .then(|| sha[..7].to_owned())
+}
+
+pub fn build(root: &Path) -> String {
+    std::env::var("GITHUB_SHA")
+        .ok()
+        .as_deref()
+        .and_then(short)
+        .or_else(|| {
+            let output = Command::new("git")
+                .args(["-c", "safe.directory=*", "rev-parse", "--short=7", "HEAD"])
+                .current_dir(root)
+                .output()
+                .ok()?;
+            short(&String::from_utf8(output.stdout).ok()?).filter(|_| output.status.success())
+        })
+        .unwrap_or_else(|| "dev".to_owned())
+}
+
 fn rate_limits(local: bool) -> Value {
     let limit = |production: u32| if local { 1000 } else { production };
     Value::Array(
@@ -79,6 +102,7 @@ pub struct Production<'a> {
     pub root_domain: &'a str,
     pub d1_id: &'a str,
     pub compatibility_date: &'a str,
+    pub build: &'a str,
 }
 
 pub fn production(input: &Production) -> Result<Value, String> {
@@ -99,6 +123,7 @@ pub fn production(input: &Production) -> Result<Value, String> {
         },
         "vars": {
             "ENVIRONMENT": "production",
+            "BUILD": input.build,
             "PUBLIC_ORIGIN": issuer(&root),
             "ROOT_DOMAIN": root,
             "FROM_EMAIL": sender(&root),
@@ -133,6 +158,7 @@ pub fn local(root: &Path, key_a: &str, key_b: &str) -> Result<Value, String> {
         },
         "vars": {
             "ENVIRONMENT": "development",
+            "BUILD": build(root),
             "PUBLIC_ORIGIN": format!("http://localhost:{LOCAL_PORT}"),
             "ROOT_DOMAIN": "example.test",
             "FROM_EMAIL": sender("example.test"),
@@ -160,6 +186,7 @@ mod tests {
             root_domain: "Product.Test.",
             d1_id: "d1-id",
             compatibility_date: "2026-06-05",
+            build: "3ff810f",
         }
     }
 
@@ -217,6 +244,7 @@ mod tests {
             root_domain: "example.test",
             d1_id: "d1-id",
             compatibility_date: "2026-06-05",
+            build: "3ff810f",
         })
         .unwrap();
         assert_eq!(config["routes"].as_array().unwrap().len(), 1);
@@ -272,6 +300,33 @@ mod tests {
         assert!(config["vars"].get("OIDC_ISSUER").is_none());
         assert_eq!(config["vars"]["PUBLIC_ORIGIN"], "http://localhost:8787");
         assert_eq!(config["dev"]["port"], 8787);
+    }
+
+    #[test]
+    fn carries_the_build_the_title_block_reads() {
+        assert_eq!(production(&input()).unwrap()["vars"]["BUILD"], "3ff810f");
+        let built = local(&root(), "key", "key").unwrap();
+        let build = built["vars"]["BUILD"].as_str().unwrap();
+        assert!(build == "dev" || short(build).as_deref() == Some(build));
+    }
+
+    #[test]
+    fn shortens_a_commit_to_seven_hex_digits_and_refuses_anything_else() {
+        assert_eq!(
+            short("3ff810f5a1b2c3d4e5f60718293a4b5c6d7e8f90").as_deref(),
+            Some("3ff810f")
+        );
+        assert_eq!(
+            short(
+                " 3ff810f
+"
+            )
+            .as_deref(),
+            Some("3ff810f")
+        );
+        for bad in ["", "3ff81", "not-a-commit", "3ff810g"] {
+            assert_eq!(short(bad), None, "{bad}");
+        }
     }
 
     #[test]

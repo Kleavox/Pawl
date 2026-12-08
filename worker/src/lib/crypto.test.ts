@@ -1,8 +1,11 @@
 import { describe, expect, it } from "vitest";
+import { encodeBase64Url } from "@pawl/crypto";
 import {
   decoySalt,
   hashAuthVerifier,
+  hashSecret,
   hashToken,
+  hmac,
   keyedHash,
   randomToken,
   verifyAuthVerifier,
@@ -51,6 +54,18 @@ describe("the secret that keys hashes of addresses", () => {
     );
     await expect(decoySalt(two, "a@b.test")).resolves.not.toBe(
       await decoySalt(one, "a@b.test"),
+    );
+  });
+
+  it("keeps every purpose's tag apart, so no value hashed for one use is a tag of another", async () => {
+    const env = { ENVIRONMENT: "production", IP_HASH_SECRET: "one" } as const;
+    const raw = async (value: string) =>
+      encodeBase64Url(await hmac(hashSecret(env), value));
+
+    expect(await keyedHash(env, "x")).not.toBe(await raw("x"));
+    expect(await keyedHash(env, "x")).toBe(await raw("keyed x"));
+    expect(await keyedHash(env, "reauth 1 y")).not.toBe(
+      await raw("reauth 1 y"),
     );
   });
 

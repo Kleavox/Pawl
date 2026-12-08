@@ -1,5 +1,8 @@
+import { usernameSchema } from "@pawl/protocol";
+
 import { claimUnverified, createAccountLifecycle } from "../account/lifecycle";
 import { findPassword, preparePasswordUpsert } from "../account/passwords";
+import type { Env } from "../env";
 import { REGISTER_COOKIE, VERIFICATION_COOKIE } from "../lib/config";
 import { readCookie } from "../lib/cookie-read";
 import {
@@ -7,8 +10,9 @@ import {
   clearSessionCookie,
   makeRegisterCookie,
 } from "../lib/cookies";
+import { SIGN_IN_METHODS } from "../lib/audit";
 import { hashToken, randomToken } from "../lib/crypto";
-import { putEphemeral, takeEphemeral } from "../lib/ephemeral";
+import { getEphemeral, putEphemeral, takeEphemeral } from "../lib/ephemeral";
 import { requireConfirmed, unconfirmed } from "../lib/guard-confirmed";
 import { purgeUserSessions } from "../lib/session";
 import {
@@ -41,9 +45,26 @@ import {
   safeAudit,
   tokenActionSchema,
   usernameTakenBy,
+  type AppContext,
   type PassApp,
   type TokenRow,
 } from "./shared";
+
+const SIGN_INS_PER_PAGE = 10;
+
+function revision(count: number): string {
+  let letters = "";
+  for (let rest = count; rest > 0; rest = Math.floor((rest - 1) / 26)) {
+    letters = String.fromCharCode(65 + ((rest - 1) % 26)) + letters;
+  }
+  return letters;
+}
+
+function placeOf(metadata: string | null): string | null {
+  if (metadata === null) return null;
+  const { place } = JSON.parse(metadata) as { place?: unknown };
+  return typeof place === "string" ? place : null;
+}
 
 interface Registration {
   hash: string;
@@ -61,6 +82,65 @@ async function registeredHere(
   } catch {
     return false;
   }
+}
+
+async function ownsRegistration(
+  env: Env,
+  request: Request,
+  userId: string,
+): Promise<boolean> {
+  return registeredHere(
+    request,
+    await getEphemeral<Registration>(env, `register:${userId}`),
+  );
+}
+
+interface NamedRow {
+  id: string;
+  email_verified_at: string | null;
+  identity_id: string | null;
+}
+
+async function stillUnproved(env: Env, userId: string): Promise<boolean> {
+  const row = await env.DB.prepare(
+    `SELECT 1 AS open FROM users WHERE id = ? AND email_verified_at IS NULL`,
+  )
+    .bind(userId)
+    .first();
+  return row !== null;
+}
+
+function registrationChanged(context: AppContext) {
+  return apiError(
+    context,
+    409,
+    "registration_changed",
+    "This registration changed while you were on it. Start the new key again.",
+  );
+}
+
+function namedRow(env: Env, username: string): Promise<NamedRow | null> {
+  return env.DB.prepare(
+    `SELECT u.id, u.email_verified_at, i.id AS identity_id
+     FROM users u
+     LEFT JOIN identities i
+       ON i.user_id = u.id AND i.provider = 'password'
+     WHERE u.username = ?
+     LIMIT 1`,
+  )
+    .bind(username)
+    .first<NamedRow>();
+}
+
+async function nameIsOurs(
+  env: Env,
+  request: Request,
+  named: NamedRow,
+): Promise<boolean> {
+  return (
+    named.email_verified_at === null &&
+    (await ownsRegistration(env, request, named.id))
+  );
 }
 
 export function registerAccountRoutes(app: PassApp): void {
@@ -111,14 +191,10 @@ export function registerAccountRoutes(app: PassApp): void {
       );
     }
 
-    const usernameTaken = existing
+    const named = existing
       ? null
-      : await context.env.DB.prepare(
-          `SELECT id FROM users WHERE username = ? LIMIT 1`,
-        )
-          .bind(body.data.username)
-          .first<{ id: string }>();
-    if (usernameTaken) {
+      : await namedRow(context.env, body.data.username);
+    if (named && !(await nameIsOurs(context.env, context.req.raw, named))) {
       return apiError(
         context,
         409,
@@ -156,6 +232,33 @@ export function registerAccountRoutes(app: PassApp): void {
           ).bind(identityId, userId, body.data.email, passwordHash),
         );
       }
+    } else if (named) {
+      statements.push(
+        context.env.DB.prepare(
+          `DELETE FROM users WHERE id = ? AND email_verified_at IS NULL`,
+        ).bind(named.id),
+        context.env.DB.prepare(
+          `DELETE FROM webauthn_challenges
+           WHERE user_id = ?
+             AND NOT EXISTS (SELECT 1 FROM users WHERE id = ?)`,
+        ).bind(named.id, named.id),
+        context.env.DB.prepare(
+          `DELETE FROM ephemeral
+           WHERE key = ?
+              OR (key LIKE 'oauthlink:%'
+                  AND json_extract(value, '$.userId') = ?)`,
+        ).bind(`register:${named.id}`, named.id),
+        context.env.DB.prepare(
+          `INSERT INTO users (id, email, username)
+           SELECT ?, ?, ?
+           WHERE NOT EXISTS (SELECT 1 FROM users WHERE id = ?)`,
+        ).bind(userId, body.data.email, body.data.username, named.id),
+        context.env.DB.prepare(
+          `INSERT INTO identities (
+             id, user_id, provider, provider_subject, password_hash
+           ) VALUES (?, ?, 'password', ?, ?)`,
+        ).bind(identityId, userId, body.data.email, passwordHash),
+      );
     } else {
       statements.push(
         context.env.DB.prepare(
@@ -193,7 +296,18 @@ export function registerAccountRoutes(app: PassApp): void {
       ),
     );
 
-    await context.env.DB.batch(statements);
+    let written: D1Result[];
+    try {
+      written = await context.env.DB.batch(statements);
+    } catch (cause) {
+      if (named && !(await stillUnproved(context.env, named.id))) {
+        return registrationChanged(context);
+      }
+      throw cause;
+    }
+    if (named && (written[0]?.meta.changes ?? 0) < 1) {
+      return registrationChanged(context);
+    }
     const registration = randomToken();
     await putEphemeral(
       context.env,
@@ -222,7 +336,11 @@ export function registerAccountRoutes(app: PassApp): void {
     }
     await safeAudit(context.env, {
       userId,
-      type: existing ? "registration_restarted" : "registration_created",
+      type: existing
+        ? "registration_restarted"
+        : named
+          ? "registration_address_changed"
+          : "registration_created",
       request: context.req.raw,
     });
     context.header(
@@ -350,14 +468,21 @@ export function registerAccountRoutes(app: PassApp): void {
       `register:${token.user_id}`,
     );
     const keptPassword = await registeredHere(context.req.raw, registration);
+    const lapsed = () =>
+      apiError(
+        context,
+        400,
+        "invalid_token",
+        "Verification link is invalid or expired.",
+      );
     if (keptPassword) {
-      await context.env.DB.batch([
+      const written = await context.env.DB.batch([
         context.env.DB.prepare(
           `UPDATE users
        SET email_verified_at = datetime('now'), updated_at = datetime('now'),
            username = CASE WHEN ? THEN NULL ELSE username END
-       WHERE id = ?`,
-        ).bind(registration?.restarted ? 1 : 0, token.user_id),
+       WHERE id = ? AND lower(email) = lower(?)`,
+        ).bind(registration?.restarted ? 1 : 0, token.user_id, token.email),
         context.env.DB.prepare(
           `UPDATE verification_tokens
        SET consumed_at = datetime('now')
@@ -368,8 +493,15 @@ export function registerAccountRoutes(app: PassApp): void {
        WHERE user_id = ? AND purpose = 'EMAIL' AND id != ?`,
         ).bind(token.user_id, token.id),
       ]);
+      if ((written[0]?.meta.changes ?? 0) < 1) return lapsed();
     } else {
-      notifyEnded(context, await claimUnverified(context.env, token.user_id));
+      const ended = await claimUnverified(
+        context.env,
+        token.user_id,
+        token.email,
+      );
+      if (ended === null) return lapsed();
+      notifyEnded(context, ended);
     }
     await safeAudit(context.env, {
       userId: token.user_id,
@@ -379,6 +511,77 @@ export function registerAccountRoutes(app: PassApp): void {
 
     context.header("Set-Cookie", clearRegisterCookie());
     return context.json({ ok: true, keptPassword });
+  });
+
+  app.get("/api/username", async (context) => {
+    const limit = await rateLimit(
+      context.env,
+      "username",
+      clientIp(context.req.raw),
+      30,
+      60,
+    );
+    if (!limit.allowed) return rateLimitError(context, limit.retryAfter);
+
+    const name = usernameSchema.safeParse(context.req.query("name") ?? "");
+    if (!name.success) {
+      return apiError(context, 400, "invalid_input", firstIssue(name.error));
+    }
+    const named = await namedRow(context.env, name.data);
+    const available =
+      named === null || (await nameIsOurs(context.env, context.req.raw, named));
+    return context.json({ available });
+  });
+
+  app.get("/api/account/sign-ins", async (context) => {
+    const session = await currentSession(context);
+    if (!session) {
+      return apiError(context, 401, "unauthorized", "Sign in first.");
+    }
+    const asked = context.req.query("page") ?? "1";
+    if (!/^[1-9]\d{0,3}$/u.test(asked)) {
+      return apiError(
+        context,
+        400,
+        "invalid_input",
+        "The page must be a whole number from 1 to 9999.",
+      );
+    }
+
+    const types = Object.keys(SIGN_IN_METHODS);
+    const { results } = await context.env.DB.prepare(
+      `SELECT n, event_type, created_at, metadata_json FROM (
+         SELECT event_type, created_at, metadata_json,
+                ROW_NUMBER() OVER (ORDER BY created_at, rowid) AS n
+         FROM auth_events
+         WHERE user_id = ?
+           AND event_type IN (${types.map(() => "?").join(", ")})
+           AND created_at >= datetime('now', '-90 days')
+       )
+       ORDER BY n DESC
+       LIMIT ? OFFSET ?`,
+    )
+      .bind(
+        session.identity.id,
+        ...types,
+        SIGN_INS_PER_PAGE + 1,
+        (Number(asked) - 1) * SIGN_INS_PER_PAGE,
+      )
+      .all<{
+        n: number;
+        event_type: string;
+        created_at: string;
+        metadata_json: string | null;
+      }>();
+    return context.json({
+      signIns: results.slice(0, SIGN_INS_PER_PAGE).map((row) => ({
+        rev: revision(row.n),
+        place: placeOf(row.metadata_json),
+        method: SIGN_IN_METHODS[row.event_type],
+        at: new Date(`${row.created_at.replace(" ", "T")}Z`).toISOString(),
+      })),
+      more: results.length > SIGN_INS_PER_PAGE,
+    });
   });
 
   app.get("/api/account", async (context) => {
@@ -521,6 +724,14 @@ export function registerAccountRoutes(app: PassApp): void {
         "Type your account email to confirm deletion.",
       );
     }
+    if (body.data.confirmUsername !== session.identity.username) {
+      return apiError(
+        context,
+        400,
+        "confirmation_mismatch",
+        "Type your username to confirm deletion.",
+      );
+    }
 
     const userId = session.identity.id;
     const ended = endedSessions(
@@ -531,10 +742,7 @@ export function registerAccountRoutes(app: PassApp): void {
     if (deliveries.length > 0) {
       deliverBackchannelLogout(context.env, context.executionCtx, deliveries);
     }
-    await createAccountLifecycle(context.env).delete({
-      userId,
-      request: context.req.raw,
-    });
+    await createAccountLifecycle(context.env).delete({ userId });
 
     context.header("Set-Cookie", clearSessionCookie());
     return context.json({ ok: true });

@@ -74,6 +74,8 @@ describe("verifyOtpCode", () => {
             code: "invalid_code",
             message: "That code is incorrect.",
             attemptsLeft: 3,
+            attemptsAllowed: 5,
+            restSeconds: 600,
           }),
           { status: 401 },
         ),
@@ -83,6 +85,8 @@ describe("verifyOtpCode", () => {
     );
     expect(rejection).toBeInstanceOf(OtpVerifyError);
     expect((rejection as OtpVerifyError).attemptsLeft).toBe(3);
+    expect((rejection as OtpVerifyError).attemptsAllowed).toBe(5);
+    expect((rejection as OtpVerifyError).restSeconds).toBe(600);
   });
 
   it("carries no attempt count when the server did not send one", async () => {

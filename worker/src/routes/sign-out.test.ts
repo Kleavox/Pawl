@@ -11,7 +11,7 @@ import {
 
 import app from "../app";
 import type { Env } from "../env";
-import { hashToken } from "../lib/crypto";
+import { hashAuthVerifier, hashToken } from "../lib/crypto";
 import { putEphemeral } from "../lib/ephemeral";
 import { confirmSession, createSession } from "../lib/session";
 import { sessionSid } from "../oidc/claims";
@@ -360,6 +360,134 @@ describe("a sign-out tells the clients", () => {
     );
   });
 
+  it("ends every other session and keeps this one when asked to, telling only the ended ones' clients", async () => {
+    const here = await signedIn("notes");
+    const second = await signedIn("docs");
+    const third = await signedIn("notes", "docs");
+    const response = await send(
+      "POST",
+      "/api/sessions/revoke-all",
+      here.cookie,
+      { keepCurrent: true },
+    );
+    expect(response.status).toBe(200);
+    expect(response.headers.get("set-cookie")).toBeNull();
+    expect(revokedAt(here.sessionId)).toBeNull();
+    expect(revokedAt(second.sessionId)).not.toBeNull();
+    expect(revokedAt(third.sessionId)).not.toBeNull();
+    expect(await delivered()).toEqual(
+      await expectedFor(
+        [second.sessionId, ["docs"]],
+        [third.sessionId, ["notes", "docs"]],
+      ),
+    );
+    const still = await app.request(
+      new Request(`${ORIGIN}/api/session`, {
+        headers: { cookie: here.cookie },
+      }),
+      undefined,
+      env,
+      ctx,
+    );
+    expect(await still.json()).toMatchObject({
+      authenticated: true,
+      user: { id: "user-1" },
+    });
+    const gone = await app.request(
+      new Request(`${ORIGIN}/api/session`, {
+        headers: { cookie: second.cookie },
+      }),
+      undefined,
+      env,
+      ctx,
+    );
+    expect(await gone.json()).toEqual({ authenticated: false });
+  });
+
+  it("stops the refresh tokens of the sessions it ends and leaves this session's", async () => {
+    const here = await signedIn("docs");
+    const other = await signedIn("docs");
+    const grant = await recordGrant(env, "user-1", "docs", "pairwise-docs", [
+      "openid",
+    ]);
+    const mine = await issueRefreshToken(env, grant.id, here.sessionId);
+    const theirs = await issueRefreshToken(env, grant.id, other.sessionId);
+    expect(
+      (
+        await send("POST", "/api/sessions/revoke-all", here.cookie, {
+          keepCurrent: true,
+        })
+      ).status,
+    ).toBe(200);
+    expect((await rotateRefreshToken(env, theirs, "docs")).kind).toBe(
+      "rejected",
+    );
+    expect((await rotateRefreshToken(env, mine, "docs")).kind).toBe("rotated");
+  });
+
+  it("tells nobody and ends nothing when this is the only session", async () => {
+    const here = await signedIn();
+    const response = await send(
+      "POST",
+      "/api/sessions/revoke-all",
+      here.cookie,
+      { keepCurrent: true },
+    );
+    expect(response.status).toBe(200);
+    await settled();
+    expect(calls).toHaveLength(0);
+    expect(revokedAt(here.sessionId)).toBeNull();
+  });
+
+  it("still ends this one too when keepCurrent is false or left out", async () => {
+    const here = await signedIn("notes");
+    const other = await signedIn("docs");
+    const response = await send(
+      "POST",
+      "/api/sessions/revoke-all",
+      here.cookie,
+      { keepCurrent: false },
+    );
+    expect(response.status).toBe(200);
+    expect(response.headers.get("set-cookie")).toContain("Max-Age=0");
+    expect(revokedAt(here.sessionId)).not.toBeNull();
+    expect(revokedAt(other.sessionId)).not.toBeNull();
+  });
+
+  it("refuses a body that is not what it takes, and ends nothing", async () => {
+    const here = await signedIn();
+    const other = await signedIn();
+    for (const body of [
+      { keepCurrent: "yes" },
+      { keepCurrent: true, all: 1 },
+    ]) {
+      const response = await send(
+        "POST",
+        "/api/sessions/revoke-all",
+        here.cookie,
+        body,
+      );
+      expect(response.status).toBe(400);
+    }
+    expect(revokedAt(here.sessionId)).toBeNull();
+    expect(revokedAt(other.sessionId)).toBeNull();
+  });
+
+  it("writes that it kept this session in the audit trail", async () => {
+    const here = await signedIn();
+    await send("POST", "/api/sessions/revoke-all", here.cookie, {
+      keepCurrent: true,
+    });
+    const row = db.sqlite
+      .prepare(
+        "SELECT metadata_json FROM auth_events WHERE event_type = 'sessions_revoked'",
+      )
+      .get() as { metadata_json: string | null };
+    expect(JSON.parse(row.metadata_json ?? "{}")).toEqual({
+      keepCurrent: true,
+    });
+  });
+
   it("tells the clients of an idle-expired session when the person signs out everywhere", async () => {
     const here = await signedIn("notes");
     const lapsed = await signedIn("docs");
@@ -474,7 +602,7 @@ describe("a sign-out tells the clients", () => {
       "DELETE",
       "/api/account",
       `${first.cookie}; ${await freshCheck()}`,
-      { confirmEmail: IDENTITY.email },
+      { confirmEmail: IDENTITY.email, confirmUsername: IDENTITY.username },
     );
     expect(response.status).toBe(200);
     expect(db.sqlite.prepare("SELECT COUNT(*) AS n FROM users").get()).toEqual({
@@ -492,7 +620,7 @@ describe("a sign-out tells the clients", () => {
       "DELETE",
       "/api/account",
       `${first.cookie}; ${await freshCheck()}`,
-      { confirmEmail: IDENTITY.email },
+      { confirmEmail: IDENTITY.email, confirmUsername: IDENTITY.username },
     );
     expect(response.status).toBe(200);
     expect(
@@ -512,7 +640,7 @@ describe("a sign-out tells the clients", () => {
       "DELETE",
       "/api/account",
       `${first.cookie}; ${await freshCheck()}`,
-      { confirmEmail: "someone-else@product.test" },
+      { confirmEmail: "someone-else@product.test", confirmUsername: "owner" },
     );
     expect(response.status).toBe(400);
     await settled();
@@ -522,6 +650,103 @@ describe("a sign-out tells the clients", () => {
         .prepare("SELECT COUNT(*) AS n FROM sessions WHERE revoked_at IS NULL")
         .get(),
     ).toEqual({ n: 1 });
+  });
+
+  it.each([
+    ["another username", { confirmUsername: "someone_else" }, 400],
+    ["no username", {}, 400],
+    ["a username with other letters in it", { confirmUsername: "Own er" }, 400],
+  ])(
+    "tells them nothing and deletes nothing for %s",
+    async (_label, extra, status) => {
+      const first = await signedIn();
+      const response = await send(
+        "DELETE",
+        "/api/account",
+        `${first.cookie}; ${await freshCheck()}`,
+        { confirmEmail: IDENTITY.email, ...extra },
+      );
+      expect(response.status).toBe(status);
+      await settled();
+      expect(calls).toHaveLength(0);
+      expect(
+        db.sqlite.prepare("SELECT COUNT(*) AS n FROM users").get(),
+      ).toEqual({ n: 1 });
+    },
+  );
+
+  it("answers confirmation_mismatch when the username is well formed but not the account's", async () => {
+    const first = await signedIn();
+    const response = await send(
+      "DELETE",
+      "/api/account",
+      `${first.cookie}; ${await freshCheck()}`,
+      { confirmEmail: IDENTITY.email, confirmUsername: "someone_else" },
+    );
+    expect(await response.json()).toMatchObject({
+      code: "confirmation_mismatch",
+    });
+  });
+});
+
+describe("signing in over a held session", () => {
+  const VERIFIER = "v".repeat(43);
+
+  async function withBo(): Promise<void> {
+    seedUser(db, { id: "user-2", email: "bo@product.test", username: "bo" });
+    db.sqlite
+      .prepare(
+        "INSERT INTO passwords (user_id, kdf_salt, verifier_hash) VALUES ('user-2', 'salt', ?)",
+      )
+      .run(await hashAuthVerifier(VERIFIER));
+  }
+
+  function signIn(email: string, cookie: string) {
+    return send("POST", "/api/login", cookie, {
+      email,
+      authVerifier: VERIFIER,
+    });
+  }
+
+  it("ends the session another person held, tells its clients, and makes a session of the new person", async () => {
+    await withBo();
+    const held = await signedIn();
+    const response = await signIn("bo@product.test", held.cookie);
+    expect(response.status).toBe(200);
+    expect(revokedAt(held.sessionId)).not.toBeNull();
+    expect(await delivered()).toEqual(await expected(held.sessionId));
+    expect(
+      response.headers
+        .getSetCookie()
+        .find((line) => line.startsWith("__Host-session=")),
+    ).toBeDefined();
+    expect(
+      db.sqlite
+        .prepare("SELECT user_id FROM sessions WHERE revoked_at IS NULL")
+        .all()
+        .map((row) => ({ ...row })),
+    ).toEqual([{ user_id: "user-2" }]);
+    expect(
+      db.sqlite
+        .prepare("SELECT user_id FROM auth_events WHERE event_type = 'logout'")
+        .all()
+        .map((row) => ({ ...row })),
+    ).toEqual([{ user_id: "user-1" }]);
+  });
+
+  it("ends nothing and tells nobody when the same person signs in again", async () => {
+    await withBo();
+    const held = await signedIn();
+    db.sqlite
+      .prepare(
+        "INSERT INTO passwords (user_id, kdf_salt, verifier_hash) VALUES ('user-1', 'salt', ?)",
+      )
+      .run(await hashAuthVerifier(VERIFIER));
+    const response = await signIn(IDENTITY.email, held.cookie);
+    expect(response.status).toBe(200);
+    expect(revokedAt(held.sessionId)).toBeNull();
+    await settled();
+    expect(calls).toHaveLength(0);
   });
 });
 
@@ -570,5 +795,73 @@ describe("the sign-out never waits for a client", () => {
     await reached(4);
     await settled();
     expect(calls).toHaveLength(4);
+  });
+});
+
+describe("the question before a sign-out, asked of whoever holds the session", () => {
+  function asked(cookie: string) {
+    return app.request(
+      new Request(`${ORIGIN}/oauth/logout?client_id=notes`, {
+        headers: { cookie },
+      }),
+      undefined,
+      env,
+      ctx,
+    );
+  }
+
+  function expiryOf(sessionId: string): string {
+    return (
+      db.sqlite
+        .prepare("SELECT expires_at FROM sessions WHERE id = ?")
+        .get(sessionId) as { expires_at: string }
+    ).expires_at;
+  }
+
+  it("asks, and leaves the idle expiry where it was, however near it is", async () => {
+    const { cookie, sessionId } = await signedIn();
+    const near = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
+    db.sqlite
+      .prepare("UPDATE sessions SET expires_at = ? WHERE id = ?")
+      .run(near, sessionId);
+    const response = await asked(cookie);
+    expect(response.status).toBe(200);
+    expect(await response.text()).toContain("Stay signed in");
+    expect(expiryOf(sessionId)).toBe(near);
+  });
+
+  it("names the holder of a session that only ran out of idle time", async () => {
+    const { cookie, sessionId } = await signedIn();
+    idle(sessionId);
+    const body = await (await asked(cookie)).text();
+    expect(body).toMatch(
+      /data-cell="holder"[\s\S]*?data-value=""[^>]*>owner</u,
+    );
+  });
+
+  it("counts the days left of a session still running, and none for one that ran out of idle time", async () => {
+    const session = (body: string): string | undefined =>
+      /data-cell="session"[\s\S]*?data-value=""[^>]*>([^<]*)</u.exec(body)?.[1];
+    const { cookie, sessionId } = await signedIn();
+    expect(session(await (await asked(cookie)).text())).toBe(
+      "ENGAGED · 7 DAYS",
+    );
+    const hourAgo = new Date(Date.now() - 60 * 60 * 1000).toISOString();
+    db.sqlite
+      .prepare("UPDATE sessions SET expires_at = ? WHERE id = ?")
+      .run(hourAgo, sessionId);
+    expect(session(await (await asked(cookie)).text())).toBe("ENGAGED");
+  });
+
+  it("cannot be framed, shared with another window or read by another origin", async () => {
+    const { cookie } = await signedIn();
+    const { headers } = await asked(cookie);
+    expect(headers.get("x-frame-options")).toBe("DENY");
+    expect(headers.get("cross-origin-opener-policy")).toBe("same-origin");
+    expect(headers.get("cross-origin-resource-policy")).toBe("same-origin");
+    expect(headers.get("content-security-policy")).toContain(
+      "frame-ancestors 'none'",
+    );
+    expect(headers.get("access-control-allow-origin")).toBeNull();
   });
 });

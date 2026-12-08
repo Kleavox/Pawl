@@ -1,14 +1,6 @@
 import { createPasswordCredential } from "@pawl/crypto";
 import type { Identity } from "@pawl/protocol";
-import {
-  Actions,
-  Field,
-  Form,
-  Kbd,
-  PW_LINK,
-  Title,
-  ViewButton,
-} from "@pawl/ui";
+import { Button, ListRow } from "@pawl/ui";
 import { useState, type FormEvent, type ReactNode } from "react";
 
 import { ApiError, apiFetch } from "../api";
@@ -19,10 +11,21 @@ import {
   Frame,
   refusedKey,
   SCREEN_FORM,
+  signOutVia,
   usePass,
   withConfirmation,
   type Pass,
 } from "./context";
+import {
+  Field,
+  Form,
+  PlainButton,
+  ROW_TOOL,
+  ROWS,
+  Title,
+  ViewButton,
+} from "./panel";
+import { sendResetLink } from "./reset";
 
 const PROVIDER_LABELS: Record<string, string> = {
   password: "Password",
@@ -30,18 +33,17 @@ const PROVIDER_LABELS: Record<string, string> = {
   github: "GitHub",
 };
 
-const FACTS =
-  "grid grid-cols-[auto_minmax(0,1fr)] gap-x-16 gap-y-6 w-full m-0 text-15 max-desk:gap-y-4";
-
-const FACT_NAME =
-  "text-pw-ice font-pw-mono text-14 font-bold tracking-[0.14em] uppercase";
-
-const FACT_VALUE =
-  "m-0 min-w-0 overflow-hidden text-pw-ink text-ellipsis whitespace-nowrap";
-
 function saved(pass: Pass, text: string): void {
   pass.dispatch({ type: "open", view: "profile" });
   pass.dispatch({ type: "say", say: { kind: "success", text } });
+}
+
+function linked(providers: string[] | undefined): string {
+  if (providers === undefined) return "--";
+  const names = providers
+    .filter((provider) => provider !== "password")
+    .map((provider) => PROVIDER_LABELS[provider] ?? provider);
+  return names.length === 0 ? "None" : names.join(" · ");
 }
 
 export function ProfileStep(props: {
@@ -51,55 +53,70 @@ export function ProfileStep(props: {
   const pass = usePass();
   const { user, providers } = props;
   return (
-    <Frame
-      name="profile"
-      labelledBy="profile-title"
-      tells
-      foot={
-        <>
-          <Kbd>CLR</Kbd> back
-        </>
-      }
-    >
-      <Title id="profile-title">Profile</Title>
-      <dl className={FACTS}>
-        <dt className={FACT_NAME}>Username</dt>
-        <dd className={FACT_VALUE}>{user.username ?? "—"}</dd>
-        <dt className={FACT_NAME}>Email</dt>
-        <dd className={FACT_VALUE}>{user.email}</dd>
-        <dt className={FACT_NAME}>Role</dt>
-        <dd className={FACT_VALUE}>
-          {user.role === "ADMIN" ? "Owner" : "Visitor"}
-        </dd>
-        <dt className={FACT_NAME}>Sign-in</dt>
-        <dd className={`${FACT_VALUE} flex gap-10`}>
-          {providers === undefined
-            ? "--"
-            : providers.map((provider) => (
-                <span key={provider}>
-                  {PROVIDER_LABELS[provider] ?? provider}
-                </span>
-              ))}
-        </dd>
-      </dl>
-      <Actions>
-        <button
-          className={PW_LINK}
-          type="button"
-          onClick={() => pass.dispatch({ type: "open", view: "profile-name" })}
-        >
-          Edit username
-        </button>
-        {providers !== undefined && !providers.includes("password") ? (
-          <button
-            className={PW_LINK}
-            type="button"
-            onClick={() => pass.dispatch({ type: "open", view: "profile-key" })}
-          >
-            Set a password
-          </button>
-        ) : null}
-      </Actions>
+    <Frame name="profile" labelledBy="profile-title" tells>
+      <Title id="profile-title">Profile.</Title>
+      <ul className={ROWS}>
+        <ListRow
+          title="Username"
+          meta={user.username ?? "--"}
+          action={
+            <button
+              className={ROW_TOOL}
+              type="button"
+              aria-label="Change username"
+              onClick={() =>
+                pass.dispatch({ type: "open", view: "profile-name" })
+              }
+            >
+              Change
+            </button>
+          }
+        />
+        <ListRow title="Email" meta={user.email} />
+        <ListRow
+          title="Password"
+          meta={
+            providers === undefined
+              ? "--"
+              : providers.includes("password")
+                ? "Set · hashed on your device"
+                : "Not set"
+          }
+          action={
+            providers === undefined ? undefined : providers.includes(
+                "password",
+              ) ? (
+              <PlainButton
+                className={ROW_TOOL}
+                aria-label="Change password"
+                inactive={pass.state.busy}
+                onClick={() => void sendResetLink(pass, user.email)}
+              >
+                Change
+              </PlainButton>
+            ) : (
+              <button
+                className={ROW_TOOL}
+                type="button"
+                aria-label="Set a password"
+                onClick={() =>
+                  pass.dispatch({ type: "open", view: "profile-key" })
+                }
+              >
+                Set
+              </button>
+            )
+          }
+        />
+        <ListRow title="Linked sign-ins" meta={linked(providers)} />
+      </ul>
+      <Button
+        kind="secondary"
+        inactive={pass.state.busy}
+        onClick={() => void signOutVia(pass, "/api/logout", "sign out")}
+      >
+        Sign out
+      </Button>
     </Frame>
   );
 }
@@ -131,15 +148,7 @@ export function ProfileNameStep(props: { user: Identity }): ReactNode {
   }
 
   return (
-    <Frame
-      name="profile-name"
-      labelledBy="profile-name-title"
-      foot={
-        <>
-          <Kbd go>GO</Kbd> save · <Kbd>CLR</Kbd> back
-        </>
-      }
-    >
+    <Frame name="profile-name" labelledBy="profile-name-title">
       <Title id="profile-name-title">Change your username</Title>
       <Form
         id={shown ? SCREEN_FORM : undefined}
@@ -158,7 +167,7 @@ export function ProfileNameStep(props: { user: Identity }): ReactNode {
             <ViewButton
               tone="go"
               type="submit"
-              disabled={pass.state.busy || name.trim() === ""}
+              inactive={pass.state.busy || name.trim() === ""}
             >
               Save
             </ViewButton>
@@ -188,8 +197,10 @@ export function ProfileKeyStep(props: { onPassword: () => void }): ReactNode {
     begin(pass);
     try {
       const credential = await createPasswordCredential(password);
-      await withConfirmation(pass, () =>
-        api("/api/account/password", { credential }),
+      await withConfirmation(
+        pass,
+        () => api("/api/account/password", { credential }),
+        "set a password",
       );
       props.onPassword();
       saved(pass, "Password set. You can now sign in with it.");
@@ -203,15 +214,7 @@ export function ProfileKeyStep(props: { onPassword: () => void }): ReactNode {
   }
 
   return (
-    <Frame
-      name="profile-key"
-      labelledBy="profile-key-title"
-      foot={
-        <>
-          <Kbd go>GO</Kbd> save · <Kbd>CLR</Kbd> back
-        </>
-      }
-    >
+    <Frame name="profile-key" labelledBy="profile-key-title" go="Save">
       <Title id="profile-key-title">Set a password</Title>
       <Form
         id={shown ? SCREEN_FORM : undefined}

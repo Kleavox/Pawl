@@ -3,7 +3,13 @@
   "ignoreBinaries": ["wasm-pack"],
   "workspaces": {
     "packages/ui": {
-      "ignore": ["scripts/page-css.d.mts"]
+      "ignore": ["scripts/page-css.d.mts"],
+      "ignoreDependencies": [
+        "@fontsource/archivo-narrow",
+        "@fontsource/ibm-plex-mono",
+        "@fontsource/ibm-plex-sans"
+      ],
+      "includeEntryExports": true
     },
     "apps/key": {
       "entry": [

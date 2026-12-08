@@ -1,5 +1,4 @@
 import { claimUnverified } from "../account/lifecycle";
-import { makeSessionCookie } from "../lib/cookies";
 import { hashToken, randomToken } from "../lib/crypto";
 import { putEphemeral, takeEphemeral } from "../lib/ephemeral";
 import { sendOAuthLinkEmail } from "../lib/mail";
@@ -10,7 +9,6 @@ import {
   oauthFailure,
 } from "../lib/oauth";
 import { rateLimit } from "../lib/rate-limit";
-import { createSession } from "../lib/session";
 import {
   apiError,
   clientIp,
@@ -23,8 +21,7 @@ import {
   rateLimitError,
   resolveOAuthUser,
   safeAudit,
-  sessionClient,
-  toIdentity,
+  startSession,
   trackDevice,
   type PassApp,
 } from "./shared";
@@ -69,6 +66,7 @@ export function registerOAuthRoutes(app: PassApp): void {
           provider: result.profile.provider,
           subject: result.profile.subject,
           userId: existing.id,
+          email: existing.email,
         },
         OAUTH_LINK_TTL_SECONDS,
       );
@@ -103,14 +101,7 @@ export function registerOAuthRoutes(app: PassApp): void {
       return oauthFailure(context.env, "email_unverified");
     }
 
-    const identity = toIdentity(user);
-    const created = await createSession(
-      context.env,
-      identity,
-      user.auth_version,
-      sessionClient(context.req.raw),
-      provider,
-    );
+    await startSession(context, user, provider);
     await context.env.DB.prepare(
       `UPDATE users
      SET last_login_at = datetime('now'), updated_at = datetime('now')
@@ -122,9 +113,6 @@ export function registerOAuthRoutes(app: PassApp): void {
       userId: user.id,
       type: `oauth_${provider}_succeeded`,
       request: context.req.raw,
-    });
-    context.header("Set-Cookie", makeSessionCookie(created.token), {
-      append: true,
     });
     await trackDevice(context, user.id, provider);
     if (!user.username) {
@@ -154,6 +142,7 @@ export function registerOAuthRoutes(app: PassApp): void {
       provider: string;
       subject: string;
       userId: string;
+      email?: string;
     }>(context.env, `oauthlink:${await hashToken(body.data.token)}`);
     if (!pending) {
       return apiError(
@@ -165,7 +154,11 @@ export function registerOAuthRoutes(app: PassApp): void {
     }
 
     const target = await findUserById(context.env, pending.userId);
-    if (!target) {
+    if (
+      !target ||
+      pending.email === undefined ||
+      target.email.toLowerCase() !== pending.email.toLowerCase()
+    ) {
       return apiError(
         context,
         400,
@@ -174,7 +167,20 @@ export function registerOAuthRoutes(app: PassApp): void {
       );
     }
     if (!target.email_verified_at) {
-      notifyEnded(context, await claimUnverified(context.env, target.id));
+      const ended = await claimUnverified(
+        context.env,
+        target.id,
+        pending.email,
+      );
+      if (ended === null) {
+        return apiError(
+          context,
+          400,
+          "invalid_token",
+          "This linking request is invalid or has expired.",
+        );
+      }
+      notifyEnded(context, ended);
     }
 
     await context.env.DB.prepare(

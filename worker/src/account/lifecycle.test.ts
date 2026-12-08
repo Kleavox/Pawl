@@ -1,5 +1,5 @@
 import type { AccountCredential } from "@pawl/protocol";
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { Env } from "../env";
 import { hashToken } from "../lib/crypto";
@@ -20,6 +20,10 @@ const credential: AccountCredential = {
 describe("AccountLifecycle", () => {
   let database: FakeDatabase;
   let env: Env;
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
 
   beforeEach(() => {
     database = new FakeDatabase();
@@ -139,7 +143,6 @@ describe("AccountLifecycle", () => {
 
     const result = await createAccountLifecycle(real).delete({
       userId: "user-1",
-      request: request(),
     });
 
     expect(result).toEqual({ kind: "deleted" });
@@ -155,6 +158,56 @@ describe("AccountLifecycle", () => {
         table,
       ).toEqual({ n: 0 });
     }
+  });
+
+  it("keeps the deletion in the audit trail with no user, address or device to point at", async () => {
+    const db = migratedDb();
+    seedUser(db, { id: "user-1", email: "owner@product.test" });
+    const real = { ...env, DB: db.DB } as Env;
+
+    await createAccountLifecycle(real).delete({ userId: "user-1" });
+
+    expect(
+      db.sqlite
+        .prepare(
+          "SELECT user_id, event_type, ip_hash, user_agent, metadata_json FROM auth_events",
+        )
+        .all()
+        .map((row) => ({ ...row })),
+    ).toEqual([
+      {
+        user_id: null,
+        event_type: "account_deleted",
+        ip_hash: null,
+        user_agent: null,
+        metadata_json: null,
+      },
+    ]);
+  });
+
+  it("logs the name of a failed audit write and nothing of its message", async () => {
+    const db = migratedDb();
+    seedUser(db, { id: "user-1", email: "owner@product.test" });
+    const failing = {
+      ...env,
+      DB: {
+        prepare: (sql: string) => {
+          if (sql.includes("INTO auth_events")) {
+            throw new Error("detail for owner@product.test");
+          }
+          return db.DB.prepare(sql);
+        },
+        batch: (statements: D1PreparedStatement[]) => db.DB.batch(statements),
+      },
+    } as unknown as Env;
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    const result = await createAccountLifecycle(failing).delete({
+      userId: "user-1",
+    });
+
+    expect(result).toEqual({ kind: "deleted" });
+    expect(logged.mock.calls).toEqual([["[pass audit]", "Error"]]);
   });
 
   it("does not overwrite an existing verifier through the setup path", async () => {

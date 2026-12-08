@@ -1,4 +1,4 @@
-import { screen, within } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -23,8 +23,13 @@ vi.mock("../helpers", async (actual) => ({
   ...(await actual<typeof import("../helpers")>()),
   api: vi.fn(),
   returnTo: "https://example.test/auth/signin?returnTo=%2F&prompt=none",
-  startOAuth: vi.fn(),
 }));
+
+function go(): Promise<void> {
+  return userEvent.click(
+    document.querySelector<HTMLButtonElement>("button[form='screen-form']")!,
+  );
+}
 
 function view(name: string): HTMLElement {
   return document.querySelector<HTMLElement>(`[data-view-panel='${name}']`)!;
@@ -41,11 +46,11 @@ beforeEach(() => {
   vi.mocked(startOtp).mockReset();
   vi.mocked(verifyOtpCode).mockReset();
   vi.mocked(departTo).mockReset();
-  vi.mocked(api).mockReset();
+  vi.mocked(api).mockReset().mockResolvedValue({ ok: true });
 });
 
 describe("signing in", () => {
-  it("numbers the ways in, and the email code is one of them", async () => {
+  it("offers the ways in, and the email code is one of them", async () => {
     renderPass(
       { view: "methods" },
       { providers: { google: true, github: false } },
@@ -53,35 +58,40 @@ describe("signing in", () => {
     expect(
       screen.getByRole("button", { name: /Continue with Google/ }),
     ).toBeInTheDocument();
-    expect(
+    await userEvent.click(
       screen.getByRole("button", { name: /Email me a code/ }),
-    ).toHaveAttribute("aria-keyshortcuts", "2");
-    await userEvent.keyboard("2");
+    );
     expect(within(view("email")).getByLabelText("Email")).toBeVisible();
   });
 
-  it("sends the code, then the keypad's digits fill the cells and GO checks them", async () => {
+  it("sends the code, then typed digits fill the cells and the sixth one checks them", async () => {
     vi.mocked(startOtp).mockResolvedValue();
-    vi.mocked(verifyOtpCode).mockResolvedValue({
-      authenticated: true,
-      user: USER,
-      needsSetup: false,
-    });
+    let accept: (
+      verified: Awaited<ReturnType<typeof verifyOtpCode>>,
+    ) => void = () => undefined;
+    vi.mocked(verifyOtpCode).mockReturnValue(
+      new Promise((resolve) => {
+        accept = resolve;
+      }),
+    );
     renderPass({ view: "email" });
     await userEvent.type(
       within(view("email")).getByLabelText("Email"),
       "a@b.test",
     );
     await userEvent.keyboard("{Enter}");
-    expect(await screen.findByText(/Type the 6 digits/)).toBeVisible();
-    for (const digit of "123456") {
-      await userEvent.click(
-        screen.getByRole("button", { name: new RegExp(`^${digit}`) }),
-      );
-    }
-    await userEvent.click(screen.getByRole("button", { name: /^GO/ }));
-    expect(verifyOtpCode).toHaveBeenCalledWith("a@b.test", "123456");
-    expect(departTo).toHaveBeenCalledOnce();
+    expect(await screen.findByText(/Key in the six digits/)).toBeVisible();
+    await userEvent.keyboard("123456");
+    expect(
+      [...view("code").querySelectorAll("input")].map((cell) => cell.value),
+    ).toEqual(["1", "2", "3", "4", "5", "6"]);
+    expect(verifyOtpCode).toHaveBeenCalledExactlyOnceWith("a@b.test", "123456");
+    accept({ authenticated: true, user: USER, needsSetup: false });
+    await waitFor(() => expect(departTo).toHaveBeenCalledOnce());
+    expect(departTo).toHaveBeenCalledWith(
+      "https://example.test/auth/signin?returnTo=%2F&prompt=none",
+      240,
+    );
   });
 
   it("cannot tell whether a code went through when its answer never came", async () => {
@@ -90,32 +100,42 @@ describe("signing in", () => {
     );
     vi.mocked(api).mockResolvedValue({ authenticated: false });
     renderPass({ view: "code", email: "a@b.test", digits: "123456" });
-    await userEvent.click(screen.getByRole("button", { name: /^GO/ }));
     expect(
       await within(view("code")).findByText(/could not tell/),
     ).toBeVisible();
+    expect(
+      document.querySelector("button[form='screen-form']"),
+    ).toHaveTextContent("Check code");
   });
 
-  it("says how many tries are left after a wrong code, and starts the code again", async () => {
+  it("says how many tries are left after a wrong code, and keeps the code in its cells until they fade", async () => {
     const { OtpVerifyError } = await import("../otp");
     const { ApiError } = await import("../api");
     vi.mocked(verifyOtpCode).mockRejectedValue(
-      new OtpVerifyError(new ApiError("Wrong code.", 400, "otp_invalid"), 3),
+      new OtpVerifyError(
+        new ApiError("Wrong code.", 401, "invalid_code", {
+          attemptsLeft: 2,
+          attemptsAllowed: 3,
+          restSeconds: 900,
+        }),
+        2,
+      ),
     );
     const { container } = renderPass({
       view: "code",
       email: "a@b.test",
       digits: "123456",
     });
-    await userEvent.click(screen.getByRole("button", { name: /^GO/ }));
     expect(
-      await screen.findByText(/That code was not right\. 3 tries left/),
+      await screen.findByText(
+        "That code did not match. Two more tries, then this address rests for 15 minutes.",
+      ),
     ).toBeVisible();
     expect(
-      [...container.querySelectorAll("[data-code-cell]")].map(
-        (cell) => cell.textContent,
-      ),
-    ).toEqual(["", "", "", "", "", ""]);
+      [
+        ...container.querySelectorAll<HTMLInputElement>("[data-part='cell']"),
+      ].map((cell) => cell.value),
+    ).toEqual(["1", "2", "3", "4", "5", "6"]);
   });
 
   it("splits registering into who you are, then your key", async () => {
@@ -125,18 +145,33 @@ describe("signing in", () => {
     expect(first.queryByLabelText("Password")).toBeNull();
     await userEvent.type(first.getByLabelText("Username"), "ana_01");
     await userEvent.type(first.getByLabelText("Email"), "ana@b.test");
-    await userEvent.click(screen.getByRole("button", { name: /^GO/ }));
+    await go();
     expect(
       within(view("register-key")).getByLabelText("Password"),
     ).toBeVisible();
+  });
+
+  it("links NOTE 1 to the notes: the camera goes to N with the wheel and hub where they were, and Esc brings the password back", async () => {
+    renderPass({ view: "register-key" });
+    const key = within(view("register-key"));
+    await userEvent.type(key.getByLabelText("Password"), "abc");
+    const hub = document.querySelector("[data-part='hub']")?.textContent;
+    await userEvent.click(screen.getByRole("button", { name: "NOTE 1" }));
+    expect(document.documentElement.dataset.framing).toBe("N");
+    expect(within(view("note")).getByText("NOTE 1")).toBeVisible();
+    expect(view("note")).toHaveTextContent("hashed on this device");
+    expect(document.querySelector("[data-part='hub']")?.textContent).toBe(hub);
+    await userEvent.keyboard("{Escape}");
+    expect(document.documentElement.dataset.framing).toBe("A");
+    expect(view("register-key")).toBeVisible();
+    expect(key.getByLabelText("Password")).toHaveValue("abc");
   });
 
   it("never creates an account with a password shorter than twelve characters", async () => {
     renderPass({ view: "register-key" });
     const key = within(view("register-key"));
     await userEvent.type(key.getByLabelText("Password"), "abc");
-    await userEvent.type(key.getByLabelText("Confirm password"), "abc");
-    await userEvent.click(screen.getByRole("button", { name: /^GO/ }));
+    await go();
     expect(api).not.toHaveBeenCalledWith("/api/register", expect.anything());
     expect(within(view("register-key")).getByRole("alert")).toHaveTextContent(
       "Use at least 12 characters.",
@@ -146,12 +181,12 @@ describe("signing in", () => {
   it("never sets an empty or short new password on reset", async () => {
     window.history.replaceState(null, "", "/reset?token=t0ken");
     renderPass({ view: "reset" });
-    await userEvent.click(screen.getByRole("button", { name: /^GO/ }));
+    await go();
     await userEvent.type(
       within(view("reset")).getByLabelText("New password"),
       "short",
     );
-    await userEvent.click(screen.getByRole("button", { name: /^GO/ }));
+    await go();
     expect(within(view("reset")).getByRole("alert")).toHaveTextContent(
       "Use at least 12 characters.",
     );
@@ -168,7 +203,7 @@ describe("signing in", () => {
     const key = within(view("welcome-key"));
     await userEvent.type(key.getByLabelText("Password (optional)"), "abc");
     await userEvent.type(key.getByLabelText("Confirm password"), "abc");
-    await userEvent.click(screen.getByRole("button", { name: /^GO/ }));
+    await go();
     expect(within(view("welcome-key")).getByRole("alert")).toHaveTextContent(
       "Use at least 12 characters.",
     );
@@ -183,9 +218,7 @@ describe("signing in", () => {
     const step = within(view("password"));
     await userEvent.type(step.getByLabelText("Email"), "ana@b.test");
     await userEvent.type(step.getByLabelText("Password"), "a secret phrase");
-    await userEvent.click(
-      step.getByRole("button", { name: "‹ Sign-in options" }),
-    );
+    await userEvent.click(step.getByRole("button", { name: "‹ Ways in" }));
     await userEvent.click(
       within(view("methods")).getByRole("button", { name: /Use a password/ }),
     );
@@ -209,15 +242,13 @@ describe("signing in", () => {
     expect(departTo).toHaveBeenCalledOnce();
   });
 
-  it("lights GO only once all six digits are in, and Backspace walks the code back", async () => {
+  it("offers Check code only once all six digits are in, and Backspace walks the code back", async () => {
     const { container } = renderPass({
       view: "code",
       email: "a@b.test",
       digits: "12",
     });
-    expect(
-      container.querySelector("button[form='screen-form']"),
-    ).toHaveAttribute("aria-disabled", "true");
+    expect(container.querySelector("button[form='screen-form']")).toBeNull();
     await userEvent.keyboard("{Backspace}{Backspace}{Backspace}");
     expect(within(view("email")).getByLabelText("Email")).toBeVisible();
     expect(within(view("email")).getByLabelText("Email")).toHaveValue(

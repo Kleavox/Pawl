@@ -3,7 +3,6 @@ import { VERIFICATION_COOKIE } from "../lib/config";
 import { readCookie } from "../lib/cookie-read";
 import {
   clearSessionCookie,
-  makeSessionCookie,
   makeVerificationCookie,
   VERIFICATION_TTL_SECONDS,
 } from "../lib/cookies";
@@ -17,12 +16,11 @@ import { putEphemeral } from "../lib/ephemeral";
 import { requireConfirmed } from "../lib/guard-confirmed";
 import { safeReturnTo } from "../lib/oauth";
 import {
-  createSession,
-  deleteSession,
   deleteSessionById,
   getSession,
   invalidateUserSessions,
   listSessions,
+  purgeOtherSessions,
   purgeUserSessions,
   readSessionToken,
 } from "../lib/session";
@@ -34,14 +32,15 @@ import {
   checkVerification,
   clientIp,
   currentSession,
+  endSessionOf,
   findUserByEmail,
   firstIssue,
   loginSchema,
   notifyEnded,
   preloginSchema,
   safeAudit,
-  sessionClient,
-  toIdentity,
+  sessionsRevokeSchema,
+  startSession,
   trackDevice,
   type PassApp,
   type VerificationRecord,
@@ -113,14 +112,7 @@ export function registerAuthRoutes(app: PassApp): void {
       );
     }
 
-    const identity = toIdentity(user);
-    const created = await createSession(
-      context.env,
-      identity,
-      user.auth_version,
-      sessionClient(context.req.raw),
-      "password",
-    );
+    const identity = await startSession(context, user, "password");
     await context.env.DB.prepare(
       `UPDATE users
      SET last_login_at = datetime('now'), updated_at = datetime('now')
@@ -133,25 +125,14 @@ export function registerAuthRoutes(app: PassApp): void {
       type: "login_succeeded",
       request: context.req.raw,
     });
-    context.header("Set-Cookie", makeSessionCookie(created.token));
     await rememberDevice(context, body.data.email);
     await trackDevice(context, user.id, "password");
     return context.json({ authenticated: true, user: identity });
   });
 
   app.post("/api/logout", async (context) => {
-    const token = readSessionToken(context.req.raw);
-    const ended = token ? await deleteSession(context.env, token) : [];
-
+    await endSessionOf(context, readSessionToken(context.req.raw));
     context.header("Set-Cookie", clearSessionCookie());
-    for (const { userId } of ended) {
-      await safeAudit(context.env, {
-        userId,
-        type: "logout",
-        request: context.req.raw,
-      });
-    }
-    notifyEnded(context, ended);
     return context.json({ ok: true });
   });
 
@@ -229,13 +210,30 @@ export function registerAuthRoutes(app: PassApp): void {
       return apiError(context, 401, "unauthorized", "Sign in to continue.");
     }
 
-    await invalidateUserSessions(context.env, session.identity.id);
-    const ended = await purgeUserSessions(context.env, session.identity.id);
-    context.header("Set-Cookie", clearSessionCookie());
+    const body = sessionsRevokeSchema.safeParse(
+      await context.req.json().catch(() => ({})),
+    );
+    if (!body.success) {
+      return apiError(context, 400, "invalid_input", firstIssue(body.error));
+    }
+    const keepCurrent = body.data.keepCurrent === true;
+    let ended: string[];
+    if (keepCurrent) {
+      ended = await purgeOtherSessions(
+        context.env,
+        session.identity.id,
+        session.sessionId,
+      );
+    } else {
+      await invalidateUserSessions(context.env, session.identity.id);
+      ended = await purgeUserSessions(context.env, session.identity.id);
+      context.header("Set-Cookie", clearSessionCookie());
+    }
     await safeAudit(context.env, {
       userId: session.identity.id,
       type: "sessions_revoked",
       request: context.req.raw,
+      metadata: keepCurrent ? { keepCurrent } : undefined,
     });
     notifyEnded(context, endedSessions(session.identity.id, ended));
     return context.json({ ok: true });

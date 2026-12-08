@@ -1,6 +1,5 @@
 import { createPasswordCredential } from "@pawl/crypto";
 import type { Identity } from "@pawl/protocol";
-import { Field, Form, Kbd, Note, PW_LINK, Title } from "@pawl/ui";
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 
 import { api } from "../helpers";
@@ -14,6 +13,7 @@ import {
   withConfirmation,
   type Pass,
 } from "./context";
+import { Field, Form, LINK, Note, PlainButton, Title } from "./panel";
 
 async function save(
   pass: Pass,
@@ -27,8 +27,10 @@ async function save(
       password === null
         ? { username }
         : { username, credential: await createPasswordCredential(password) };
-    const result = await withConfirmation(pass, () =>
-      api<{ ok: true; user: Identity }>("/api/account/setup", body),
+    const result = await withConfirmation(
+      pass,
+      () => api<{ ok: true; user: Identity }>("/api/account/setup", body),
+      "set a password",
     );
     finish(pass, result.user);
   } catch (cause) {
@@ -58,20 +60,11 @@ export function WelcomeStep(props: { canSetPassword: boolean }): ReactNode {
   }
 
   return (
-    <Frame
-      name="welcome"
-      alone={!props.canSetPassword}
-      labelledBy="welcome-title"
-      foot={
-        <>
-          <Kbd go>GO</Kbd> next
-        </>
-      }
-    >
+    <Frame name="welcome" labelledBy="welcome-title" go="Next">
       <Title id="welcome-title">Pick your username</Title>
       <Note tone="line" aside>
-        Signed in as {pass.user?.email ?? ""}. One last step before your pass is
-        printed.
+        Signed in as {pass.user?.email ?? ""}. One last step before your account
+        is ready.
       </Note>
       <Form id={shown ? SCREEN_FORM : undefined} onSubmit={next}>
         <Field
@@ -111,16 +104,7 @@ export function WelcomeKeyStep(): ReactNode {
   }
 
   return (
-    <Frame
-      name="welcome-key"
-      stay
-      labelledBy="welcome-key-title"
-      foot={
-        <>
-          <Kbd go>GO</Kbd> save · <Kbd>CLR</Kbd> back
-        </>
-      }
-    >
+    <Frame name="welcome-key" stay labelledBy="welcome-key-title" go="Save">
       <Title id="welcome-key-title">Add a password?</Title>
       <Form id={shown ? SCREEN_FORM : undefined} onSubmit={submit}>
         <Field
@@ -146,14 +130,13 @@ export function WelcomeKeyStep(): ReactNode {
         />
       </Form>
       <Note tone="line">
-        <button
-          className={PW_LINK}
-          type="button"
-          disabled={pass.state.busy}
+        <PlainButton
+          className={LINK}
+          inactive={pass.state.busy}
           onClick={() => void save(pass, pass.draft.username, null)}
         >
           Skip
-        </button>{" "}
+        </PlainButton>{" "}
         and keep signing in with your provider only.
       </Note>
     </Frame>

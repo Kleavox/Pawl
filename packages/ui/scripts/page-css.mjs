@@ -17,7 +17,7 @@ export function pageInput() {
     .replace(/^@source .*\n/gm, "")
     .replace(
       '@import "tailwindcss/utilities.css" layer(utilities);',
-      '@import "tailwindcss/utilities.css" layer(utilities) source(none);\n@source "./machine";\n@source "./pages";\n@source not "./**/*.test.*";',
+      '@import "tailwindcss/utilities.css" layer(utilities) source(none);\n@source "./parts";\n@source "./world";\n@source "./pages";\n@source not "./**/*.test.*";',
     );
 }
 

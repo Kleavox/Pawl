@@ -198,6 +198,7 @@ pub fn run() -> Result<(), String> {
         root_domain: &root_domain,
         d1_id: &d1_id,
         compatibility_date: &render::compatibility_date(&root_dir)?,
+        build: &render::build(&root_dir),
     })?;
     let out = root_dir.join(".wrangler/deploy");
     fs::create_dir_all(&out).map_err(|error| format!("{}: {error}", out.display()))?;

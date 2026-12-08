@@ -41,3 +41,22 @@ export async function takeEphemeral<T>(
     .first<{ value: string }>();
   return row ? (JSON.parse(row.value) as T) : null;
 }
+
+export async function claimEphemeral(
+  env: Env,
+  key: string,
+  ttlSeconds: number,
+): Promise<boolean> {
+  const now = Date.now();
+  const row = await env.DB.prepare(
+    `INSERT INTO ephemeral (key, value, expires_at) VALUES (?, 'true', ?)
+     ON CONFLICT(key) DO UPDATE SET
+       value = excluded.value,
+       expires_at = excluded.expires_at
+     WHERE ephemeral.expires_at <= ?
+     RETURNING key`,
+  )
+    .bind(key, now + ttlSeconds * 1000, now)
+    .first<{ key: string }>();
+  return row !== null;
+}

@@ -1,4 +1,4 @@
-import { screen, waitFor } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useEffect } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -42,6 +42,7 @@ const USER = {
 };
 
 const REVOKE_ALL = "/api/sessions/revoke-all";
+const ELSEWHERE = "Signed out everywhere else.";
 const START = "/api/confirm/otp/start";
 const VERIFY = "/api/confirm/otp/verify";
 
@@ -56,9 +57,12 @@ function go(): Promise<void> {
   );
 }
 
+function revoked() {
+  return vi.mocked(api).mock.calls.filter(([path]) => path === REVOKE_ALL);
+}
+
 function revokes(): number {
-  return vi.mocked(api).mock.calls.filter(([path]) => path === REVOKE_ALL)
-    .length;
+  return revoked().length;
 }
 
 function others(path: string): unknown {
@@ -85,14 +89,35 @@ function serve(verify?: () => Promise<unknown>): void {
 }
 
 async function codeShown(): Promise<void> {
-  await waitFor(() => expect(screen.getByText(/Sent to/)).toBeVisible());
+  await waitFor(() =>
+    expect(
+      within(
+        document.querySelector<HTMLElement>("[data-view-panel='code']")!,
+      ).getByText(/Sent to/),
+    ).toBeVisible(),
+  );
+}
+
+async function startOver(digit: string): Promise<void> {
+  await userEvent.type(
+    document.querySelectorAll<HTMLInputElement>("[data-part='cell']")[5]!,
+    digit,
+    { initialSelectionStart: 0, initialSelectionEnd: 1 },
+  );
+}
+
+async function byEmail(): Promise<void> {
+  await userEvent.click(
+    await screen.findByRole("button", { name: "Email me a code" }),
+  );
 }
 
 async function ask(): Promise<void> {
-  renderPass({ view: "security" }, { user: USER });
+  renderPass({ view: "devices" }, { user: USER });
   await userEvent.click(
-    screen.getByRole("button", { name: "Sign out everywhere" }),
+    screen.getByRole("button", { name: "Sign out everywhere else" }),
   );
+  await byEmail();
 }
 
 beforeEach(() => {
@@ -105,21 +130,36 @@ describe("the safety catch in the account", () => {
     serve();
     await ask();
     await codeShown();
-    expect(screen.getByText("CONFIRM CODE 0/6")).toBeVisible();
+    expect(screen.getByText("Confirm it is you")).toBeVisible();
+    expect(
+      [
+        ...document.querySelectorAll<HTMLInputElement>("[data-part='cell']"),
+      ].map((cell) => cell.value),
+    ).toEqual(["", "", "", "", "", ""]);
     expect(apiFetch).toHaveBeenCalledWith(START, {
       method: "POST",
       body: "{}",
     });
     await userEvent.keyboard("123456");
-    await go();
-    expect(
-      await screen.findByRole("heading", { name: /Sign in to Fixture/ }),
-    ).toBeVisible();
+    expect(await screen.findByText(ELSEWHERE)).toBeVisible();
     expect(apiFetch).toHaveBeenCalledWith(VERIFY, {
       method: "POST",
       body: JSON.stringify({ code: "123456" }),
     });
     expect(revokes()).toBe(2);
+    expect(revoked()[1]).toEqual(revoked()[0]);
+    expect(revoked()[0]).toEqual([REVOKE_ALL, { keepCurrent: true }]);
+  });
+
+  it("starts the cooldown dial when the code is asked for, as a sign-in does", async () => {
+    const animate = vi.spyOn(Element.prototype, "animate");
+    serve();
+    await ask();
+    await codeShown();
+    const needle = document.querySelector('[data-part="needle"]');
+    expect(needle).not.toBeNull();
+    expect(animate.mock.contexts).toContain(needle);
+    animate.mockRestore();
   });
 
   it("goes back to where it was, without a word or a retry, when the person cancels", async () => {
@@ -128,7 +168,7 @@ describe("the safety catch in the account", () => {
     await codeShown();
     await userEvent.keyboard("{Escape}");
     expect(
-      await screen.findByRole("heading", { name: "Security" }),
+      await screen.findByRole("heading", { name: "Devices." }),
     ).toBeVisible();
     expect(screen.queryByRole("alert")?.textContent ?? "").toBe("");
     expect(revokes()).toBe(1);
@@ -138,37 +178,104 @@ describe("the safety catch in the account", () => {
   it("says how many tries are left on a wrong code and stays on the code", async () => {
     serve(async () => {
       throw new ApiError("That code is incorrect.", 401, "invalid_code", {
-        attemptsLeft: 4,
+        attemptsLeft: 2,
+        attemptsAllowed: 3,
+        restSeconds: 900,
       });
     });
     await ask();
     await codeShown();
     await userEvent.keyboard("000000");
-    await go();
     expect(
-      await screen.findByText("That code was not right. 4 tries left."),
+      await screen.findByText(
+        "That code did not match. Two more tries, then this address rests for 15 minutes.",
+      ),
     ).toBeVisible();
     expect(revokes()).toBe(1);
   });
 
-  it("returns with the reason, and does not retry, when the code is spent", async () => {
+  it("returns with the reason, and does not retry, after three wrong codes", async () => {
+    let wrong = 0;
+    serve(async () => {
+      wrong += 1;
+      if (wrong === 3) {
+        throw new ApiError(
+          "Too many wrong codes. Codes for this address work again in 15 minutes.",
+          429,
+          "code_rested",
+          { retryAfter: 900 },
+        );
+      }
+      throw new ApiError("That code is incorrect.", 401, "invalid_code", {
+        attemptsLeft: 3 - wrong,
+        attemptsAllowed: 3,
+      });
+    });
+    await ask();
+    await codeShown();
+    await userEvent.keyboard("000000");
+    await screen.findByText(/SLIPPED · TRY 1 OF 3/);
+    await startOver("1");
+    await userEvent.keyboard("11111");
+    await screen.findByText(/SLIPPED · TRY 2 OF 3/);
+    await startOver("2");
+    await userEvent.keyboard("22222");
+    await waitFor(() =>
+      expect(screen.getByRole("alert")).toHaveTextContent(
+        "Too many wrong codes. Codes for this address work again in 15 minutes",
+      ),
+    );
+    expect(screen.getByRole("heading", { name: "Devices." })).toBeVisible();
+    expect(revokes()).toBe(1);
+  });
+
+  it("returns with the reason, and does not retry, when the address already rests", async () => {
     serve(async () => {
       throw new ApiError(
-        "Too many incorrect attempts.",
-        401,
-        "too_many_attempts",
+        "Too many wrong codes. Codes for this address work again in 9 minutes.",
+        429,
+        "code_rested",
+        { retryAfter: 540 },
       );
     });
     await ask();
     await codeShown();
     await userEvent.keyboard("000000");
-    await go();
     await waitFor(() =>
       expect(screen.getByRole("alert")).toHaveTextContent(
-        "Too many incorrect attempts",
+        "Too many wrong codes. Codes for this address work again in 9 minutes",
       ),
     );
-    expect(screen.getByRole("heading", { name: "Security" })).toBeVisible();
+    expect(screen.getByRole("heading", { name: "Devices." })).toBeVisible();
+    expect(
+      document.querySelector('[data-cell="session"] [data-value]'),
+    ).toHaveTextContent("LOCKED 9 MIN");
+    expect(revokes()).toBe(1);
+  });
+
+  it("carries the rest into the title block when sending the code is refused because the address already rests", async () => {
+    serve();
+    vi.mocked(apiFetch).mockImplementation(async (path: string) => {
+      if (path === START) {
+        throw new ApiError(
+          "Too many wrong codes. Codes for this address work again in 9 minutes.",
+          429,
+          "code_rested",
+          { retryAfter: 540 },
+        );
+      }
+      return { ok: true };
+    });
+    await ask();
+    await waitFor(() =>
+      expect(screen.getByRole("alert")).toHaveTextContent(
+        "Too many wrong codes. Codes for this address work again in 9 minutes",
+      ),
+    );
+    expect(screen.getByRole("heading", { name: "Devices." })).toBeVisible();
+    expect(
+      document.querySelector('[data-cell="session"] [data-value]'),
+    ).toHaveTextContent("LOCKED 9 MIN");
     expect(revokes()).toBe(1);
   });
 
@@ -190,15 +297,17 @@ describe("the safety catch in the account", () => {
         "Too many requests. Try again later",
       ),
     );
-    expect(screen.getByRole("heading", { name: "Security" })).toBeVisible();
+    expect(screen.getByRole("heading", { name: "Devices." })).toBeVisible();
     expect(revokes()).toBe(1);
   });
 
   it("confirms and repeats an account deletion too", async () => {
     let deleted = 0;
     let verified = false;
-    vi.mocked(apiFetch).mockImplementation(async (path: string) => {
+    const sent: unknown[] = [];
+    vi.mocked(apiFetch).mockImplementation(async (path: string, init) => {
       if (path === "/api/account") {
+        sent.push([path, init]);
         deleted += 1;
         if (!verified) throw unconfirmed();
       }
@@ -208,17 +317,30 @@ describe("the safety catch in the account", () => {
     vi.mocked(api).mockImplementation(async (path: string) => others(path));
     renderPass({ view: "delete" }, { user: USER });
     await userEvent.type(
-      screen.getByLabelText("Email", { selector: "#confirm-delete-email" }),
-      USER.email,
+      screen.getByLabelText("TYPE ana_01 TO CONFIRM"),
+      USER.username,
     );
-    await go();
+    await userEvent.click(
+      screen.getByRole("button", { name: /^Delete for good/ }),
+    );
+    await byEmail();
     await codeShown();
     await userEvent.keyboard("123456");
-    await go();
     expect(
-      await screen.findByRole("heading", { name: /Sign in to Fixture/ }),
+      await screen.findByRole("heading", { name: "This key is gone." }),
     ).toBeVisible();
     expect(deleted).toBe(2);
+    expect(sent[1]).toEqual(sent[0]);
+    expect(sent[0]).toEqual([
+      "/api/account",
+      {
+        method: "DELETE",
+        body: JSON.stringify({
+          confirmEmail: "ana@b.test",
+          confirmUsername: "ana_01",
+        }),
+      },
+    ]);
   });
 
   it("shows the human check, instead of a dead end, when sending the code needs one", async () => {
@@ -239,10 +361,7 @@ describe("the safety catch in the account", () => {
     await ask();
     await codeShown();
     await userEvent.keyboard("123456");
-    await go();
-    expect(
-      await screen.findByRole("heading", { name: /Sign in to Fixture/ }),
-    ).toBeVisible();
+    expect(await screen.findByText(ELSEWHERE)).toBeVisible();
     expect(api).toHaveBeenCalledWith("/api/challenge", {
       token: "human-token",
       scope: "basic",
@@ -261,13 +380,10 @@ describe("the safety catch in the account", () => {
     await ask();
     await codeShown();
     await userEvent.keyboard("123456");
-    await go();
     expect(
-      await screen.findByText("Your pass ended. Sign in to go on."),
+      await screen.findByRole("heading", { name: "Your session ended." }),
     ).toBeVisible();
-    expect(
-      screen.getByRole("heading", { name: /Sign in to Fixture/ }),
-    ).toBeVisible();
+    expect(screen.getByText(/land back on Devices/)).toBeVisible();
     expect(revokes()).toBe(1);
   });
 
@@ -280,7 +396,7 @@ describe("the safety catch in the account", () => {
     });
     await ask();
     expect(
-      await screen.findByText("Your pass ended. Sign in to go on."),
+      await screen.findByRole("heading", { name: "Your session ended." }),
     ).toBeVisible();
     expect(revokes()).toBe(1);
   });
@@ -304,11 +420,34 @@ describe("the safety catch in the account", () => {
       "a long enough password",
     );
     await go();
+    await byEmail();
     await codeShown();
     await userEvent.keyboard("{Escape}");
     await waitFor(() => expect(key).toBeVisible());
     expect(screen.queryByRole("alert")?.textContent ?? "").toBe("");
     expect(screen.getByRole("button", { name: "Skip" })).toBeEnabled();
+  });
+
+  it("tells the welcome step's person what is left to do in words of the account", async () => {
+    serve();
+    renderPass({ view: "welcome" }, { user: { ...USER, username: null } });
+    expect(
+      screen.getByText(/One last step before your account is ready\./),
+    ).toBeVisible();
+  });
+
+  it("says the session ended, in those words, when the welcome step is refused for it", async () => {
+    vi.mocked(api).mockImplementation(async (path: string) => {
+      if (path === "/api/account/setup") {
+        throw new ApiError("Sign in first.", 401, "unauthorized");
+      }
+      return others(path);
+    });
+    renderPass({ view: "welcome-key" }, { user: { ...USER, username: null } });
+    await userEvent.click(screen.getByRole("button", { name: "Skip" }));
+    expect(
+      await screen.findByText("Your session ended. Sign in to go on."),
+    ).toBeVisible();
   });
 
   it("confirms the welcome step's password when it is asked for late", async () => {
@@ -339,9 +478,9 @@ describe("the safety catch in the account", () => {
       "a long enough password",
     );
     await go();
+    await byEmail();
     await codeShown();
     await userEvent.keyboard("123456");
-    await go();
     await waitFor(() => expect(setups).toBe(2));
     expect(apiFetch).toHaveBeenCalledWith(VERIFY, {
       method: "POST",

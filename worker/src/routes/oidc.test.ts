@@ -1,4 +1,9 @@
-import { MACHINE_PARTS } from "@pawl/ui/pages";
+import { FIT_SCRIPT_HASH } from "@pawl/ui/fit-script";
+import {
+  CONSENT_SCRIPT_HASH,
+  COPY_SCRIPT_HASH,
+  RELEASE_SCRIPT_HASH,
+} from "@pawl/ui/pages";
 import { SESSION_COOKIE } from "../lib/config";
 import { decodeBase64Url } from "@pawl/crypto";
 import { Hono } from "hono";
@@ -14,6 +19,7 @@ import {
 
 import type { Env } from "../env";
 import { hashToken } from "../lib/crypto";
+import { expectScriptsHashed } from "../lib/hashed-scripts.testkit";
 import {
   migratedDb,
   seedClient,
@@ -25,7 +31,7 @@ import { findGrant } from "../oidc/grants";
 import { importSigningKey, signJwt, type SigningKey } from "../oidc/jose";
 import { loadSigningKey } from "../oidc/keys";
 import { mintAccessToken } from "../oidc/tokens";
-import { createSession, getSession } from "../lib/session";
+import { createSession, getSession, reauthenticate } from "../lib/session";
 import { registerOidcRoutes } from "./oidc";
 import type { AppEnv } from "./shared";
 
@@ -100,6 +106,7 @@ beforeEach(async () => {
   });
   env = {
     ENVIRONMENT: "production",
+    IP_HASH_SECRET: "marker-secret",
     PUBLIC_ORIGIN: ISSUER,
     ROOT_DOMAIN: "product.test",
     DB: db.DB,
@@ -287,6 +294,38 @@ function postLogout(
   });
 }
 
+function plain(escaped: string): string {
+  return escaped
+    .replaceAll("&amp;", "&")
+    .replaceAll("&quot;", '"')
+    .replaceAll("&#x27;", "'");
+}
+
+function refreshOf(body: string): string | null {
+  const found = /<meta http-equiv="refresh" content="1;url=([^"]*)"/u.exec(
+    body,
+  )?.[1];
+  return found === undefined ? null : plain(found);
+}
+
+async function expectReleased(response: Response, to: string | null) {
+  expect(response.status).toBe(200);
+  expect(response.headers.get("location")).toBeNull();
+  expect(response.headers.get("content-type")).toContain("text/html");
+  const body = await response.text();
+  expect(body).toContain('data-page="released"');
+  expect(body).toContain("Signed out.");
+  expect(refreshOf(body)).toBe(to);
+  expect(
+    (response.headers.get("content-security-policy") ?? "").includes(
+      RELEASE_SCRIPT_HASH,
+    ),
+  ).toBe(to !== null);
+  expect(body.includes("Sign in again")).toBe(to === null);
+  await expectScriptsHashed(response, body);
+  return body;
+}
+
 async function grantRevoked(client = "docs-access"): Promise<boolean> {
   return (await findGrant(env, "user-1", client)) === null;
 }
@@ -423,6 +462,38 @@ describe("/oauth/authorize", () => {
     expect(response.headers.get("content-security-policy")).toContain(
       "form-action 'none'",
     );
+    expect(response.headers.get("content-security-policy")).toContain(
+      "font-src 'self'",
+    );
+    expect(response.headers.get("content-security-policy")).toContain(
+      COPY_SCRIPT_HASH,
+    );
+    await expectScriptsHashed(response, await response.text());
+  });
+
+  it("shows the client_id and the address it asked for on the bad-request page, never the registered address", async () => {
+    const response = await call(
+      `/oauth/authorize?${authorizeQuery("notes", { redirect_uri: "https://evil.test/cb?a=1&b=2" })}`,
+    );
+    const body = await response.text();
+    expect(body).toContain('data-page="bad"');
+    expect(body).toContain(">notes<");
+    expect(body).toContain("https://evil.test/cb?a=1&amp;b=2");
+    expect(body).not.toContain(DES_CB);
+    expect(body).toContain(
+      'data-copy="client_id: notes\nasked to return to: https://evil.test/cb?a=1&amp;b=2"',
+    );
+  });
+
+  it("escapes what the bad-request page repeats from the query", async () => {
+    const attack = '"><script>alert(1)</script>';
+    const response = await call(
+      `/oauth/authorize?${authorizeQuery("notes", { client_id: attack, redirect_uri: attack })}`,
+    );
+    const body = await response.text();
+    expect(body).not.toContain("<script>alert(1)");
+    expect(body).toContain("&quot;&gt;&lt;script&gt;alert(1)");
+    await expectScriptsHashed(response, body);
   });
 
   it("rejects plain PKCE", async () => {
@@ -511,46 +582,123 @@ describe("consent", () => {
   it("guards the page with a CSP whose form reaches Pawl and secure hops only, so an app's callback can send the person on, as Cloudflare Access does", async () => {
     const response = await signedInAuthorize("docs-access");
     expect(response.headers.get("content-security-policy")).toBe(
-      "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'self' https:; frame-ancestors 'none'",
+      `default-src 'none'; script-src ${FIT_SCRIPT_HASH} ${CONSENT_SCRIPT_HASH}; style-src 'unsafe-inline'; font-src 'self'; base-uri 'none'; form-action 'self' https:; frame-ancestors 'none'; require-trusted-types-for 'script'`,
     );
   });
 
-  it("asks on the machine's screen, with one Allow, one Deny, and the keypad answering too", async () => {
-    const body = await (await signedInAuthorize("docs-access")).text();
-    expect(body).toContain("NOTHING SHARED YET");
-    expect(body.match(/>Allow</g)).toHaveLength(1);
-    expect(body.match(/>Deny</g)).toHaveLength(1);
-    for (const [label, key, value] of [
-      ["GO", "key--go", "allow"],
-      ["CLR", "key--fn", "deny"],
+  it("asks on the drawing at section C, with one Allow, one Deny, one Switch and the three things that cross over", async () => {
+    const response = await signedInAuthorize("docs-access");
+    const body = await response.text();
+    expect(body).toContain('data-framing="C"');
+    expect(body).toContain("Docs wants to know you.");
+    expect(body).toContain("OUTSIDE APP · ASKS ONCE · cloudflareaccess.com");
+    expect(body).toContain(">Your username<");
+    expect(body).toContain(">Your email<");
+    expect(body).toContain(">A private ID, only for Docs<");
+    expect(body).toContain(">owner<");
+    expect(body).toContain(">owner@product.test<");
+    const form = /<form[^>]*id="consent"[^>]*>/u.exec(body)?.[0] ?? "";
+    expect(form).toContain('method="post"');
+    expect(form).toContain('action="/oauth/consent"');
+    expect(body).toContain('<input type="hidden" name="request"');
+    for (const [label, value] of [
+      ["Allow", "allow"],
+      ["Deny", "deny"],
     ] as const) {
+      expect(body.match(new RegExp(`>${label}<`, "g")), label).toHaveLength(1);
       const button =
-        new RegExp(
-          `<button[^>]*>${label}(?:<(?:span|svg)[^>]*data-tactile[\\s\\S]*?)?</button>`,
-        ).exec(body)?.[0] ?? "";
-      expect(button, label).toContain(key);
+        new RegExp(`<button[^>]*value="${value}"[^>]*>`).exec(body)?.[0] ?? "";
       expect(button, label).toContain('type="submit"');
-      expect(button, label).toContain('form="consent"');
       expect(button, label).toContain('name="decision"');
-      expect(button, label).toContain(`value="${value}"`);
-      expect(button, label).toContain('aria-describedby="keys-caption"');
     }
-    expect(body).toMatch(/data-screen[^>]*>CONSENT</);
-    expect(body).toMatch(/data-page-bar[^>]*><span[^>]*>CONSENT</);
-    expect(body).toMatch(/<div[^>]*data-camera[^>]*data-framing="screen"/);
-    for (const part of MACHINE_PARTS) {
-      expect(
-        body.match(new RegExp(`data-part="${part}"`, "g")),
-        part,
-      ).toHaveLength(1);
-    }
-    expect(body).not.toMatch(/<header\b|<footer\b|<script\b/);
+    expect(body).toMatch(/<button[^>]*value="switch"/u);
+    expect(body).not.toMatch(/<header\b|<footer\b/u);
+    await expectScriptsHashed(response, body);
+    expect(response.headers.get("content-security-policy")).toContain(
+      CONSENT_SCRIPT_HASH,
+    );
   });
 
-  it("wears the site's own name on the marquee", async () => {
+  it("lists only what the app asked for", async () => {
+    const body = await (
+      await signedInAuthorize("docs-access", { scope: "openid" })
+    ).text();
+    expect(body).toContain(">A private ID, only for Docs<");
+    expect(body).not.toContain(">Your username<");
+    expect(body).not.toContain(">Your email<");
+  });
+
+  it("puts the person and the days left of the session in the title block", async () => {
     const body = await (await signedInAuthorize("docs-access")).text();
-    expect(body).toContain(">PAWL</p>");
-    expect(body).toContain(`© ${new Date().getFullYear()} Pawl`);
+    expect(body).toContain("ENGAGED · 7 DAYS");
+  });
+
+  it("signs the browser out and sends the person to sign in again for the app when they press Switch", async () => {
+    const cookie = await cookieFor();
+    const response = await call("/oauth/consent", {
+      method: "POST",
+      headers: {
+        "content-type": "application/x-www-form-urlencoded",
+        origin: ISSUER,
+        cookie,
+      },
+      body: new URLSearchParams({
+        request: authorizeQuery("docs-access"),
+        decision: "switch",
+      }).toString(),
+    });
+    expect(response.status).toBe(303);
+    const target = location(response);
+    expect(target.origin + target.pathname).toBe(`${ISSUER}/`);
+    const returnTo = new URL(target.searchParams.get("returnTo") ?? "");
+    expect(returnTo.pathname).toBe("/oauth/authorize");
+    expect(returnTo.searchParams.get("client_id")).toBe("docs-access");
+    expect(response.headers.get("set-cookie")).toContain("Max-Age=0");
+    expect(
+      await getSession(env, cookie.slice(`${SESSION_COOKIE}=`.length)),
+    ).toBeNull();
+    expect(await grantRevoked()).toBe(true);
+  });
+
+  it("keeps the fresh sign-in the app asked for when the person switches, so they sign in once", async () => {
+    const response = await call("/oauth/consent", {
+      method: "POST",
+      headers: {
+        "content-type": "application/x-www-form-urlencoded",
+        origin: ISSUER,
+        cookie: await cookieFor(),
+      },
+      body: new URLSearchParams({
+        request: authorizeQuery("docs-access", { prompt: "login" }),
+        decision: "switch",
+      }).toString(),
+    });
+    expect(response.status).toBe(303);
+    const target = location(response);
+    expect(target.searchParams.get("reauth")).toBe("1");
+    const returnTo = new URL(target.searchParams.get("returnTo") ?? "");
+    expect(returnTo.searchParams.get("prompt")).toBe("login");
+    expect(returnTo.searchParams.get("pawl_reauth")).toMatch(/\S{20,}/u);
+  });
+
+  it("does not let another site make the person switch", async () => {
+    const cookie = await cookieFor();
+    const response = await call("/oauth/consent", {
+      method: "POST",
+      headers: {
+        "content-type": "application/x-www-form-urlencoded",
+        origin: "https://evil.test",
+        cookie,
+      },
+      body: new URLSearchParams({
+        request: authorizeQuery("docs-access"),
+        decision: "switch",
+      }).toString(),
+    });
+    expect(response.status).toBe(403);
+    expect(
+      await getSession(env, cookie.slice(`${SESSION_COOKIE}=`.length)),
+    ).not.toBeNull();
   });
 
   it("names the client's registered domain, not a value from the query", async () => {
@@ -1432,77 +1580,408 @@ describe("when the person last signed in", () => {
     expect(payloadOf(body.access_token)).not.toHaveProperty("auth_time");
   });
 
+  const MINUTE = 60 * SECOND;
+
+  function sessionIdOf(cookie: string): Promise<string> {
+    return hashToken(cookie.slice(cookie.indexOf("=") + 1));
+  }
+
+  function askAgain(response: Response): { signIn: URL; replay: URL } {
+    expect(response.status).toBe(302);
+    const signIn = location(response);
+    expect(signIn.origin).toBe(ISSUER);
+    expect(signIn.pathname).toBe("/");
+    expect(signIn.searchParams.get("reauth")).toBe("1");
+    expect(signIn.searchParams.has("error")).toBe(false);
+    expect(signIn.searchParams.has("code")).toBe(false);
+    const replay = new URL(signIn.searchParams.get("returnTo") ?? "");
+    expect(replay.origin).toBe(ISSUER);
+    expect(replay.pathname).toBe("/oauth/authorize");
+    expect(replay.searchParams.get("pawl_reauth")).toMatch(
+      /^\d+\.[A-Za-z0-9_-]{43}$/u,
+    );
+    return { signIn, replay };
+  }
+
+  function follow(replay: URL, cookie?: string) {
+    return call(
+      replay.pathname + replay.search,
+      cookie ? { headers: { cookie } } : undefined,
+    );
+  }
+
+  function withParam(replay: URL, name: string, value: string | null): URL {
+    const next = new URL(replay);
+    if (value === null) next.searchParams.delete(name);
+    else next.searchParams.set(name, value);
+    return next;
+  }
+
+  function gotCode(response: Response, client: ClientId = "notes"): void {
+    expect(response.status).toBe(302);
+    const target = location(response);
+    expect(target.origin + target.pathname).toBe(callbacks[client]);
+    expect(target.searchParams.get("code")).toBeTruthy();
+  }
+
   describe("prompt=login", () => {
-    it("answers login_required to the client, with iss and state, and no code", async () => {
+    it("sends a signed-in person to sign in again with the request itself and a marker, and not back to the client", async () => {
       const cookie = await cookieFor();
-      const response = await authorizeAt(cookie, SECOND, { prompt: "login" });
-      expect(response.status).toBe(302);
-      const target = location(response);
-      expect(target.origin + target.pathname).toBe(DES_CB);
-      expect(target.searchParams.get("error")).toBe("login_required");
-      expect(target.searchParams.get("iss")).toBe(ISSUER);
-      expect(target.searchParams.get("state")).toBe("s-1");
-      expect(target.searchParams.has("code")).toBe(false);
+      const { replay } = askAgain(
+        await authorizeAt(cookie, SECOND, { prompt: "login" }),
+      );
+      const asked = new URLSearchParams(
+        authorizeQuery("notes", { prompt: "login" }),
+      );
+      for (const [name, value] of asked) {
+        expect(replay.searchParams.get(name), name).toBe(value);
+      }
+      expect([...replay.searchParams.keys()]).toHaveLength(
+        [...asked.keys()].length + 1,
+      );
     });
 
     it("is read as a word of the list, so another word beside it changes nothing", async () => {
       const cookie = await cookieFor();
-      const response = await authorizeAt(cookie, SECOND, {
-        prompt: "consent login",
-      });
-      expect(location(response).searchParams.get("error")).toBe(
-        "login_required",
+      const { replay } = askAgain(
+        await authorizeAt(cookie, SECOND, { prompt: "consent login" }),
       );
+      expect(replay.searchParams.get("prompt")).toBe("consent login");
     });
 
-    it("answers a third-party client before it asks for consent", async () => {
+    it("asks a third-party client's person to sign in again before it asks for consent", async () => {
       const cookie = await cookieFor();
-      const response = await authorizeAt(
-        cookie,
-        SECOND,
-        { prompt: "login" },
-        "docs-access",
-      );
-      expect(response.status).toBe(302);
-      expect(location(response).searchParams.get("error")).toBe(
-        "login_required",
+      askAgain(
+        await authorizeAt(cookie, SECOND, { prompt: "login" }, "docs-access"),
       );
     });
 
-    it("still sends a signed-out person to sign in", async () => {
-      const response = await call(
-        `/oauth/authorize?${authorizeQuery("notes", { prompt: "login" })}`,
+    it("sends a signed-out person to sign in, with the marker and reauth=1 too", async () => {
+      const { replay } = askAgain(
+        await call(
+          `/oauth/authorize?${authorizeQuery("notes", { prompt: "login" })}`,
+        ),
       );
-      expect(location(response).origin).toBe(ISSUER);
-      expect(location(response).searchParams.get("returnTo")).toContain(
-        "/oauth/authorize",
-      );
+      expect(replay.searchParams.get("prompt")).toBe("login");
     });
 
     it.each([
-      [{ prompt: "login" }, null],
-      [{ prompt: "consent login" }, "consent"],
-      [{ max_age: "0" }, null],
+      [{ prompt: "login" }],
+      [{ prompt: "consent login" }],
+      [{ max_age: "0" }],
     ])(
-      "replays %j without asking again, so the fresh sign-in gets a code",
-      async (extra, prompt) => {
-        const response = await call(
-          `/oauth/authorize?${authorizeQuery("notes", extra)}`,
+      "replays %j as it was asked, and gives a code only to a sign-in that came after the marker",
+      async (extra) => {
+        at(0);
+        const { replay } = askAgain(
+          await call(`/oauth/authorize?${authorizeQuery("notes", extra)}`),
         );
-        const replay = new URL(
-          location(response).searchParams.get("returnTo") ?? "",
-        );
-        expect(replay.origin).toBe(ISSUER);
-        expect(replay.searchParams.get("prompt")).toBe(prompt);
-        expect(replay.searchParams.has("max_age")).toBe(false);
+        for (const [name, value] of Object.entries(extra)) {
+          expect(replay.searchParams.get(name), name).toBe(value);
+        }
         expect(replay.searchParams.get("state")).toBe("s-1");
-        const cookie = await cookieFor();
-        const signedIn = await call(replay.pathname + replay.search, {
-          headers: { cookie },
-        });
-        expect(location(signedIn).searchParams.has("code")).toBe(true);
+
+        at(2 * SECOND);
+        gotCode(await follow(replay, await cookieFor()));
       },
     );
+
+    it("gives no code to a person who was already signed in before the marker, and asks again", async () => {
+      at(0);
+      const cookie = await cookieFor();
+      const { replay } = askAgain(
+        await authorizeAt(cookie, SECOND, { prompt: "login" }),
+      );
+      at(2 * SECOND);
+      const again = askAgain(await follow(replay, cookie));
+      expect(again.replay.searchParams.get("pawl_reauth")).not.toBe(
+        replay.searchParams.get("pawl_reauth"),
+      );
+    });
+
+    it("gives no code to a signed-out replay with no sign-in either, and asks again", async () => {
+      const { replay } = askAgain(
+        await call(
+          `/oauth/authorize?${authorizeQuery("notes", { prompt: "login" })}`,
+        ),
+      );
+      askAgain(await follow(replay));
+    });
+
+    it("gives a code once the session has proved who it is again", async () => {
+      const cookie = await cookieFor();
+      const { replay } = askAgain(
+        await authorizeAt(cookie, SECOND, { prompt: "login" }),
+      );
+      at(5 * SECOND);
+      await reauthenticate(env, await sessionIdOf(cookie), "password");
+      gotCode(await follow(replay, cookie));
+    });
+
+    it("gives a code once for a marker and asks to sign in again at every later use of it", async () => {
+      const cookie = await cookieFor();
+      const { replay } = askAgain(
+        await authorizeAt(cookie, SECOND, { prompt: "login" }),
+      );
+      at(5 * SECOND);
+      await reauthenticate(env, await sessionIdOf(cookie), "password");
+      gotCode(await follow(replay, cookie));
+      const again = askAgain(await follow(replay, cookie));
+      expect(again.replay.searchParams.get("pawl_reauth")).not.toBe(
+        replay.searchParams.get("pawl_reauth"),
+      );
+      askAgain(await follow(replay, cookie));
+      expect(
+        db.sqlite.prepare("SELECT COUNT(*) AS n FROM oauth_codes").get(),
+      ).toEqual({ n: 1 });
+    });
+
+    it("holds the marker for one request only, while it waits on a consent page", async () => {
+      const cookie = await cookieFor();
+      const { replay } = askAgain(
+        await authorizeAt(cookie, SECOND, { prompt: "login" }, "docs-access"),
+      );
+      at(2 * SECOND);
+      await reauthenticate(env, await sessionIdOf(cookie), "password");
+      expect((await follow(replay, cookie)).status).toBe(200);
+      expect((await follow(replay, cookie)).status).toBe(200);
+    });
+
+    it("is the time of the sign-in again that auth_time tells, in the ID token of the code it asked for", async () => {
+      at(0);
+      const cookie = await cookieFor();
+      const { replay } = askAgain(
+        await authorizeAt(cookie, SECOND, { prompt: "login" }),
+      );
+      at(7 * SECOND);
+      await reauthenticate(env, await sessionIdOf(cookie), "password");
+      at(9 * SECOND);
+      const { id_token } = await idTokenOf(await follow(replay, cookie));
+      expect(payloadOf(id_token).auth_time).toBe(START / SECOND + 7);
+      expect(payloadOf(id_token).iat).toBe(START / SECOND + 9);
+    });
+
+    it("counts a proof made in the very millisecond the marker was made", async () => {
+      const cookie = await cookieFor();
+      const { replay } = askAgain(
+        await authorizeAt(cookie, SECOND, { prompt: "login" }),
+      );
+      await reauthenticate(env, await sessionIdOf(cookie), "google");
+      gotCode(await follow(replay, cookie));
+    });
+
+    it("shows a third-party client's consent after the proof, with the marker kept in its form", async () => {
+      const cookie = await cookieFor();
+      const { replay } = askAgain(
+        await authorizeAt(cookie, SECOND, { prompt: "login" }, "docs-access"),
+      );
+      at(2 * SECOND);
+      await reauthenticate(env, await sessionIdOf(cookie), "password");
+      const page = await follow(replay, cookie);
+      expect(page.status).toBe(200);
+      expect(await page.text()).toContain("pawl_reauth");
+    });
+  });
+
+  describe("a marker that cannot be trusted", () => {
+    async function proved() {
+      const cookie = await cookieFor();
+      const { replay } = askAgain(
+        await authorizeAt(cookie, SECOND, { prompt: "login" }),
+      );
+      at(2 * SECOND);
+      await reauthenticate(env, await sessionIdOf(cookie), "password");
+      return { cookie, replay };
+    }
+
+    it("is the control: the same proof and the real marker give a code", async () => {
+      const { cookie, replay } = await proved();
+      gotCode(await follow(replay, cookie));
+    });
+
+    it("asks again when the tag is touched", async () => {
+      const { cookie, replay } = await proved();
+      const marker = replay.searchParams.get("pawl_reauth") ?? "";
+      const flipped = `${marker.slice(0, -1)}${marker.endsWith("A") ? "B" : "A"}`;
+      askAgain(await follow(withParam(replay, "pawl_reauth", flipped), cookie));
+    });
+
+    it("asks again when the time in it is moved back, which would make an old proof do", async () => {
+      const { cookie, replay } = await proved();
+      const [, tag] = (replay.searchParams.get("pawl_reauth") ?? "").split(".");
+      askAgain(
+        await follow(withParam(replay, "pawl_reauth", `1.${tag}`), cookie),
+      );
+    });
+
+    it("asks again when it is cut off, made up or empty", async () => {
+      const { cookie, replay } = await proved();
+      for (const value of [null, "", "garbage", "1234.", ".abc"]) {
+        askAgain(await follow(withParam(replay, "pawl_reauth", value), cookie));
+      }
+    });
+
+    it("asks again when it is held up for another request, whichever field differs", async () => {
+      const { cookie, replay } = await proved();
+      for (const [name, value] of [
+        ["state", "s-2"],
+        ["nonce", "n-2"],
+        ["scope", "openid"],
+        ["prompt", "login consent"],
+        ["max_age", "0"],
+      ] as const) {
+        const other = await follow(withParam(replay, name, value), cookie);
+        askAgain(other);
+      }
+    });
+
+    it("asks again when it is held up for another client", async () => {
+      const { cookie, replay } = await proved();
+      const other = new URLSearchParams(
+        authorizeQuery("spa", { prompt: "login" }),
+      );
+      other.set("pawl_reauth", replay.searchParams.get("pawl_reauth") ?? "");
+      askAgain(
+        await call(`/oauth/authorize?${other}`, { headers: { cookie } }),
+      );
+    });
+
+    it("asks again once the marker is more than ten minutes old, the sign-in being later still", async () => {
+      const { cookie, replay } = await proved();
+      at(SECOND + 10 * MINUTE);
+      gotCode(await follow(replay, cookie));
+      at(SECOND + 10 * MINUTE + 1);
+      askAgain(await follow(replay, cookie));
+    });
+
+    it("asks again under another secret, as after a secret is changed", async () => {
+      const { cookie, replay } = await proved();
+      askAgain(
+        await call(
+          replay.pathname + replay.search,
+          { headers: { cookie } },
+          { IP_HASH_SECRET: "another-secret" },
+        ),
+      );
+    });
+
+    it("ignores a marker on a request that wanted nothing fresh", async () => {
+      const cookie = await cookieFor();
+      const response = await authorizeAt(cookie, SECOND, {
+        pawl_reauth: `${START}.${"A".repeat(43)}`,
+      });
+      gotCode(response);
+    });
+
+    it("answers a request for prompt=none with login_required and never a marker, though the proof is fresh", async () => {
+      const { cookie, replay } = await proved();
+      const none = withParam(
+        withParam(replay, "prompt", "none"),
+        "max_age",
+        "0",
+      );
+      const response = await follow(none, cookie);
+      expect(location(response).searchParams.get("error")).toBe(
+        "login_required",
+      );
+      expect(location(response).searchParams.has("code")).toBe(false);
+      expect(location(response).origin + location(response).pathname).toBe(
+        DES_CB,
+      );
+    });
+
+    it("never counts a proof made in the same millisecond as enough for max_age=0", async () => {
+      const cookie = await cookieFor();
+      askAgain(await authorizeAt(cookie, 0, { max_age: "0" }));
+    });
+  });
+
+  describe("the consent that follows", () => {
+    async function asked() {
+      const cookie = await cookieFor();
+      const { replay } = askAgain(
+        await authorizeAt(cookie, SECOND, { prompt: "login" }, "docs-access"),
+      );
+      at(2 * SECOND);
+      await reauthenticate(env, await sessionIdOf(cookie), "password");
+      const page = await follow(replay, cookie);
+      const html = await page.text();
+      const request = /name="request" value="([^"]*)"/u
+        .exec(html)?.[1]
+        ?.replaceAll("&amp;", "&");
+      expect(request).toContain("pawl_reauth=");
+      return { cookie, request: request ?? "" };
+    }
+
+    function allow(cookie: string, request: string) {
+      return call("/oauth/consent", {
+        method: "POST",
+        headers: {
+          "content-type": "application/x-www-form-urlencoded",
+          origin: ISSUER,
+          cookie,
+        },
+        body: new URLSearchParams({ request, decision: "allow" }).toString(),
+      });
+    }
+
+    it("gives a code while the marker holds", async () => {
+      const { cookie, request } = await asked();
+      at(5 * MINUTE);
+      gotCode(await allow(cookie, request), "docs-access");
+    });
+
+    it("gives a code once for the form's marker, then sends the person to sign in again", async () => {
+      const { cookie, request } = await asked();
+      gotCode(await allow(cookie, request), "docs-access");
+      const response = await allow(cookie, request);
+      expect(response.status).toBe(303);
+      expect(location(response).searchParams.get("reauth")).toBe("1");
+      expect(location(response).searchParams.has("code")).toBe(false);
+      expect(
+        db.sqlite.prepare("SELECT COUNT(*) AS n FROM oauth_codes").get(),
+      ).toEqual({ n: 1 });
+    });
+
+    it("sends the person to sign in again when the page was left open past the marker", async () => {
+      const { cookie, request } = await asked();
+      at(SECOND + 10 * MINUTE + 1);
+      const response = await allow(cookie, request);
+      expect(response.status).toBe(303);
+      expect(location(response).searchParams.get("reauth")).toBe("1");
+      expect(location(response).searchParams.has("code")).toBe(false);
+      expect(
+        db.sqlite.prepare("SELECT COUNT(*) AS n FROM oauth_codes").get(),
+      ).toEqual({
+        n: 0,
+      });
+    });
+
+    it("sends the person to sign in again when the request names no marker at all", async () => {
+      const { cookie, request } = await asked();
+      const bare = new URLSearchParams(request);
+      bare.delete("pawl_reauth");
+      const response = await allow(cookie, bare.toString());
+      expect(response.status).toBe(303);
+      expect(location(response).searchParams.get("reauth")).toBe("1");
+      expect(
+        db.sqlite.prepare("SELECT COUNT(*) AS n FROM oauth_codes").get(),
+      ).toEqual({
+        n: 0,
+      });
+    });
+
+    it("sends the person to sign in again when the session is older than max_age", async () => {
+      at(0);
+      const cookie = await cookieFor();
+      at(3 * MINUTE);
+      const response = await allow(
+        cookie,
+        authorizeQuery("docs-access", { max_age: "60" }),
+      );
+      expect(response.status).toBe(303);
+      expect(location(response).searchParams.get("reauth")).toBe("1");
+    });
   });
 
   describe("max_age", () => {
@@ -1516,33 +1995,75 @@ describe("when the person last signed in", () => {
       expect(location(generous).searchParams.get("code")).toBeTruthy();
     });
 
-    it("answers login_required, with iss and state, once the session is older", async () => {
+    it("sends the person to sign in again, with the marker, once the session is older", async () => {
       const cookie = await cookieFor();
-      const response = await authorizeAt(cookie, 30 * SECOND + 1, {
-        max_age: "30",
-      });
-      const target = location(response);
-      expect(target.origin + target.pathname).toBe(DES_CB);
-      expect(target.searchParams.get("error")).toBe("login_required");
-      expect(target.searchParams.get("iss")).toBe(ISSUER);
-      expect(target.searchParams.get("state")).toBe("s-1");
-      expect(target.searchParams.has("code")).toBe(false);
+      const { replay } = askAgain(
+        await authorizeAt(cookie, 30 * SECOND + 1, { max_age: "30" }),
+      );
+      expect(replay.searchParams.get("max_age")).toBe("30");
+    });
+
+    it("asks for a sign-in a person of three minutes ago did not make, for max_age=60", async () => {
+      at(0);
+      const cookie = await cookieFor();
+      const { replay } = askAgain(
+        await authorizeAt(cookie, 3 * MINUTE, { max_age: "60" }),
+      );
+      at(3 * MINUTE + SECOND);
+      askAgain(await follow(replay, cookie));
+
+      at(3 * MINUTE + 2 * SECOND);
+      await reauthenticate(env, await sessionIdOf(cookie), "code");
+      gotCode(await follow(replay, cookie));
     });
 
     it("means a fresh sign-in for max_age=0", async () => {
       const cookie = await cookieFor();
-      const response = await authorizeAt(cookie, 1, { max_age: "0" });
-      expect(location(response).searchParams.get("error")).toBe(
-        "login_required",
+      const { replay } = askAgain(
+        await authorizeAt(cookie, 1, { max_age: "0" }),
       );
+      at(SECOND);
+      askAgain(await follow(replay, cookie));
+      at(2 * SECOND);
+      await reauthenticate(env, await sessionIdOf(cookie), "password");
+      gotCode(await follow(replay, cookie));
     });
 
-    it("counts from when the session began, not from its last use", async () => {
+    it("counts from when the session last proved who it is, not from its last use", async () => {
       const cookie = await cookieFor();
       const used = await authorizeAt(cookie, 20 * SECOND, { max_age: "60" });
       expect(location(used).searchParams.get("code")).toBeTruthy();
-      const later = await authorizeAt(cookie, 70 * SECOND, { max_age: "60" });
-      expect(location(later).searchParams.get("error")).toBe("login_required");
+      askAgain(await authorizeAt(cookie, 70 * SECOND, { max_age: "60" }));
+    });
+
+    it("answers prompt=none with login_required to the client, signed in or not, whatever the age", async () => {
+      const cookie = await cookieFor();
+      const stale = await authorizeAt(cookie, 70 * SECOND, {
+        max_age: "60",
+        prompt: "none",
+      });
+      const signedOut = await call(
+        `/oauth/authorize?${authorizeQuery("notes", { max_age: "60", prompt: "none" })}`,
+      );
+      for (const response of [stale, signedOut]) {
+        const target = location(response);
+        expect(target.origin + target.pathname).toBe(DES_CB);
+        expect(target.searchParams.get("error")).toBe("login_required");
+        expect(target.searchParams.get("iss")).toBe(ISSUER);
+        expect(target.searchParams.get("state")).toBe("s-1");
+        expect(target.searchParams.has("code")).toBe(false);
+      }
+    });
+
+    it("sends a signed-out person with a generous max_age to sign in and gives them a code after", async () => {
+      at(0);
+      const { replay } = askAgain(
+        await call(
+          `/oauth/authorize?${authorizeQuery("notes", { max_age: "3600" })}`,
+        ),
+      );
+      at(SECOND);
+      gotCode(await follow(replay, await cookieFor()));
     });
 
     it.each(["-1", "abc", "1.5", "", "10s", "1e3", " 5", "+5"])(
@@ -1890,24 +2411,24 @@ describe("signing out through Pawl", () => {
       );
     });
 
-    it("is accepted from Pawl's own origin", async () => {
+    it("is accepted from Pawl's own origin, and says the key is released", async () => {
       const cookie = await cookieFor();
       const response = await postLogout(cookie, { client_id: "notes" });
-      expect(response.status).toBe(303);
       expect(response.headers.get("set-cookie")).toContain("Max-Age=0");
       expect(await alive(cookie)).toBe(false);
+      await expectReleased(response, null);
     });
 
-    it("ends this browser's Pawl session and returns to the address the client registered", async () => {
+    it("ends this browser's Pawl session and plays the release, then returns to the address the client registered", async () => {
       const cookie = await cookieFor();
       const response = await postLogout(cookie, {
         client_id: "notes",
         post_logout_redirect_uri: DES_BYE,
       });
-      expect(response.status).toBe(303);
-      expect(response.headers.get("location")).toBe(DES_BYE);
       expect(response.headers.get("set-cookie")).toContain("Max-Age=0");
       expect(await getSession(env, tokenOf(cookie))).toBeNull();
+      const body = await expectReleased(response, DES_BYE);
+      expect(body).toContain("Back to Notes…");
     });
 
     it("hands the state back on the return address", async () => {
@@ -1916,12 +2437,14 @@ describe("signing out through Pawl", () => {
         post_logout_redirect_uri: DES_BYE,
         state: "a b&c=d",
       });
-      const target = location(response);
+      const target = new URL(
+        refreshOf(await response.text()) ?? "https://missing.test/",
+      );
       expect(`${target.origin}${target.pathname}`).toBe(DES_BYE);
       expect(target.searchParams.get("state")).toBe("a b&c=d");
     });
 
-    it("returns to Pawl, still signing out, rather than to an address the client never registered", async () => {
+    it("offers to sign in again, still signing out, rather than go to an address the client never registered", async () => {
       for (const uri of [
         "https://evil.test/",
         "https://des.product.test.evil.test/",
@@ -1940,13 +2463,12 @@ describe("signing out through Pawl", () => {
           client_id: "notes",
           post_logout_redirect_uri: uri,
         });
-        expect(response.status, uri).toBe(303);
-        expect(response.headers.get("location"), uri).toBe(`${ISSUER}/`);
+        await expectReleased(response, null);
         expect(await alive(cookie), uri).toBe(false);
       }
     });
 
-    it("returns to Pawl when the client is unknown or none is named", async () => {
+    it("offers to sign in again when the client is unknown or none is named", async () => {
       for (const form of [
         { client_id: "nobody", post_logout_redirect_uri: DES_BYE } as Record<
           string,
@@ -1954,8 +2476,7 @@ describe("signing out through Pawl", () => {
         >,
         { post_logout_redirect_uri: DES_BYE },
       ]) {
-        const response = await postLogout(await cookieFor(), form);
-        expect(response.headers.get("location")).toBe(`${ISSUER}/`);
+        await expectReleased(await postLogout(await cookieFor(), form), null);
       }
     });
 
@@ -1966,7 +2487,7 @@ describe("signing out through Pawl", () => {
         id_token_hint: hint,
         post_logout_redirect_uri: DES_BYE,
       });
-      expect(response.headers.get("location")).toBe(DES_BYE);
+      await expectReleased(response, DES_BYE);
     });
 
     it("leaves the person's other browsers signed in", async () => {
@@ -1980,8 +2501,8 @@ describe("signing out through Pawl", () => {
       const response = await postLogout(`${SESSION_COOKIE}=stale`, {
         client_id: "notes",
       });
-      expect(response.status).toBe(303);
       expect(response.headers.get("set-cookie")).toContain("Max-Age=0");
+      await expectReleased(response, null);
     });
   });
 
@@ -2021,12 +2542,7 @@ describe("signing out through Pawl", () => {
           id_token_hint: await idTokenFor("notes", cookie),
           post_logout_redirect_uri: uri,
         });
-        expect(response.status, uri).toBe(200);
-        expect(response.headers.get("location"), uri).toBeNull();
-        expect(response.headers.get("content-type"), uri).toContain(
-          "text/html",
-        );
-        expect(await response.text(), uri).toContain("signed out");
+        await expectReleased(response, null);
         expect(await alive(cookie), uri).toBe(false);
       }
     });
@@ -2115,7 +2631,7 @@ describe("signing out through Pawl", () => {
       expect(await alive(cookie)).toBe(true);
     });
 
-    it("asks first with no script, and cannot be made to run one by what the request carries", async () => {
+    it("asks first with only hashed scripts, and cannot be made to run one by what the request carries", async () => {
       const cookie = await cookieFor();
       const attack = '"><script>alert(1)</script>';
       const response = await logoutGet(cookie, {
@@ -2124,8 +2640,9 @@ describe("signing out through Pawl", () => {
         state: attack,
       });
       const body = await expectAsksFirst(response, cookie);
-      expect(body).not.toContain("<script");
+      expect(body).not.toContain("<script>alert(1)");
       expect(body).toContain("&quot;&gt;&lt;script&gt;alert(1)");
+      await expectScriptsHashed(response, body);
       expect(response.headers.get("content-security-policy")).toContain(
         "default-src 'none'",
       );
@@ -2144,18 +2661,36 @@ describe("signing out through Pawl", () => {
       expect(body).not.toContain("nobody");
       const policy = response.headers.get("content-security-policy") ?? "";
       expect(policy).toContain("form-action 'self';");
+      expect(policy).toContain("font-src 'self'");
       expect(policy).not.toContain("evil.test");
     });
 
-    it("lets the form on the asking page follow the registered address the client named", async () => {
+    it("lets the asking form reach Pawl alone, and takes Stay signed in to the registered address at once, or home when there is none", async () => {
       const cookie = await cookieFor();
       const response = await logoutGet(cookie, {
         client_id: "notes",
         post_logout_redirect_uri: DES_BYE,
+        state: "keep",
       });
       expect(response.headers.get("content-security-policy")).toContain(
-        "form-action 'self' https:",
+        "form-action 'self';",
       );
+      const body = await response.text();
+      expect(body).toContain('data-framing="A"');
+      expect(body).toContain("SIGN OUT · NOTES ASKED");
+      expect(body).toMatch(
+        /data-cell="holder"[\s\S]*?data-value=""[^>]*>owner</u,
+      );
+      expect(body).toContain("ENGAGED · 7 DAYS");
+      const stay =
+        /<a[^>]*href="([^"]*)"[^>]*>(?:(?!<\/a>).)*Stay signed in/u.exec(
+          body,
+        )?.[1];
+      expect(plain(stay ?? "")).toBe(`${DES_BYE}?state=keep`);
+      const bare = await (await logoutGet(cookie, {})).text();
+      expect(bare).toContain(`href="${ISSUER}/"`);
+      expect(bare).toContain("Stay signed in");
+      expect(await alive(cookie)).toBe(true);
     });
 
     it("is never cached", async () => {
@@ -2174,9 +2709,7 @@ describe("signing out through Pawl", () => {
     });
 
     it("has nothing to end for someone with no session, and says so, or returns to a registered address", async () => {
-      const page = await logoutGet(null, {});
-      expect(page.status).toBe(200);
-      expect(await page.text()).toContain("signed out");
+      await expectReleased(await logoutGet(null, {}), null);
       const back = await logoutGet(null, {
         client_id: "notes",
         post_logout_redirect_uri: DES_BYE,
@@ -2187,8 +2720,7 @@ describe("signing out through Pawl", () => {
         client_id: "notes",
         post_logout_redirect_uri: "https://evil.test/",
       });
-      expect(refused.status).toBe(200);
-      expect(refused.headers.get("location")).toBeNull();
+      await expectReleased(refused, null);
     });
 
     it("is named in discovery, with the other things a client may rely on", async () => {
@@ -2234,8 +2766,10 @@ describe("signing out through Pawl", () => {
     it("sends the client the sid and sub its ID token carried, after a POST", async () => {
       const cookie = await cookieFor();
       const id = payloadOf(await idTokenFor("docs-access", cookie));
-      const response = await postLogout(cookie, { client_id: "docs-access" });
-      expect(response.status).toBe(303);
+      await expectReleased(
+        await postLogout(cookie, { client_id: "docs-access" }),
+        null,
+      );
       const [claims] = await sentClaims();
       expect(calls.map((call) => call.url)).toEqual([HOOK]);
       expect(claims).toMatchObject({

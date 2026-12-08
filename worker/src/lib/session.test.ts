@@ -14,8 +14,11 @@ import {
   isConfirmedBy,
   listSessions,
   purgeUserSessions,
+  reauthenticate,
   sessionById,
+  sessionHeld,
   sessionOpen,
+  sessionStartedAt,
 } from "./session";
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -251,6 +254,24 @@ describe("ending a session", () => {
     await expect(
       sessionOpen(env, created.session.sessionId, start + 31 * DAY),
     ).resolves.toBe(false);
+  });
+
+  it("names the holder of a session that is open, with its stored expiry, and reads it without sliding", async () => {
+    const created = await createSession(env, identity, 1);
+    at(5);
+    const stored = sessionRow(created.session.sessionId)?.expires_at;
+    const held = await sessionHeld(env, created.session.sessionId);
+    expect(held?.identity).toEqual(identity);
+    expect(held?.expiresAt).toBe(stored);
+    expect(sessionRow(created.session.sessionId)?.expires_at).toBe(stored);
+    at(8);
+    await expect(
+      sessionHeld(env, created.session.sessionId),
+    ).resolves.toMatchObject({ expiresAt: stored });
+    at(31);
+    await expect(
+      sessionHeld(env, created.session.sessionId),
+    ).resolves.toBeNull();
   });
 
   it("refuses every older session once the account's auth version moves", async () => {
@@ -611,5 +632,97 @@ describe("the safety catch", () => {
     await deleteSession(env, token);
     await confirmSession(env, session.sessionId, Date.now(), "code");
     expect(sessionRow(session.sessionId)?.confirmed_at).toBeNull();
+  });
+});
+
+describe("when a session last proved who it is", () => {
+  const MINUTE = 60 * 1000;
+
+  it("starts as the moment the session was made", async () => {
+    const created = await createSession(env, identity, 1);
+    const row = sessionRow(created.session.sessionId);
+    expect(row?.authenticated_at).toBe(row?.created_at);
+    await expect(
+      sessionStartedAt(env, created.session.sessionId),
+    ).resolves.toBe(start);
+  });
+
+  it("is moved by a new proof and not by use, and the session keeps its start", async () => {
+    const created = await createSession(env, identity, 1);
+    vi.setSystemTime(start + 3 * DAY);
+    await getSession(env, created.token);
+    await expect(
+      sessionStartedAt(env, created.session.sessionId),
+    ).resolves.toBe(start);
+
+    vi.setSystemTime(start + 4 * DAY);
+    await reauthenticate(env, created.session.sessionId, "password");
+    await expect(
+      sessionStartedAt(env, created.session.sessionId),
+    ).resolves.toBe(start + 4 * DAY);
+    expect(sessionRow(created.session.sessionId)?.created_at).toBe(
+      new Date(start).toISOString(),
+    );
+  });
+
+  it.each(["password", "google", "github"] as const)(
+    "does not confirm the session when %s proves it again",
+    async (method) => {
+      const created = await createSession(env, identity, 1);
+      vi.setSystemTime(start + MINUTE);
+      await reauthenticate(env, created.session.sessionId, method);
+      expect(sessionRow(created.session.sessionId)).toMatchObject({
+        authenticated_at: new Date(start + MINUTE).toISOString(),
+        confirmed_at: null,
+        confirmed_by: null,
+      });
+    },
+  );
+
+  it.each(["password", "google", "github"] as const)(
+    "leaves a confirmation already made alone when %s proves it again",
+    async (method) => {
+      const created = await createSession(env, identity, 1, undefined, "code");
+      vi.setSystemTime(start + MINUTE);
+      await reauthenticate(env, created.session.sessionId, method);
+      expect(sessionRow(created.session.sessionId)).toMatchObject({
+        confirmed_at: new Date(start).toISOString(),
+        confirmed_by: "code",
+      });
+    },
+  );
+
+  it.each(["passkey", "code"] as const)(
+    "confirms the session too when %s proves it again",
+    async (method) => {
+      const created = await createSession(
+        env,
+        identity,
+        1,
+        undefined,
+        "google",
+      );
+      vi.setSystemTime(start + MINUTE);
+      await reauthenticate(env, created.session.sessionId, method);
+      const stamp = new Date(start + MINUTE).toISOString();
+      expect(sessionRow(created.session.sessionId)).toMatchObject({
+        authenticated_at: stamp,
+        confirmed_at: stamp,
+        confirmed_by: method,
+      });
+    },
+  );
+
+  it("does nothing to a session that was revoked, or to one that is not there", async () => {
+    const created = await createSession(env, identity, 1);
+    await deleteSessionById(env, identity.id, created.session.sessionId);
+    vi.setSystemTime(start + MINUTE);
+    await reauthenticate(env, created.session.sessionId, "passkey");
+    await reauthenticate(env, "nobody", "passkey");
+    expect(sessionRow(created.session.sessionId)).toMatchObject({
+      authenticated_at: new Date(start).toISOString(),
+      confirmed_at: null,
+    });
+    await expect(sessionStartedAt(env, "nobody")).resolves.toBeNull();
   });
 });

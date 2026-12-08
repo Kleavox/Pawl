@@ -1,18 +1,24 @@
 import { timingSafeEqual } from "@pawl/crypto";
-import type { Identity } from "@pawl/protocol";
+import type { SessionIdentity } from "@pawl/protocol";
 import {
+  CONSENT_SCRIPT_HASH,
+  COPY_SCRIPT_HASH,
+  RELEASE_SCRIPT_HASH,
+  renderBadRequestPage,
   renderConsentPage,
-  renderErrorPage,
-  renderLogoutPage,
+  renderLogoutAskPage,
+  renderReleasedPage,
 } from "@pawl/ui/pages";
 import type { Context } from "hono";
 
 import type { Env } from "../env";
 import { clearSessionCookie } from "../lib/cookies";
 import { hashToken } from "../lib/crypto";
+import { pagePolicy, STATIC_PAGE_POLICY } from "../lib/page-policy";
+import { siteOf } from "../lib/site";
 import {
-  deleteSession,
   readSessionToken,
+  sessionHeld,
   sessionOpen,
   sessionStartedAt,
 } from "../lib/session";
@@ -47,6 +53,12 @@ import {
 import { hasSigningKey, publicJwks } from "../oidc/keys";
 import { readIdTokenHint, type IdTokenHint } from "../oidc/logout";
 import {
+  markerSpent,
+  mintMarker,
+  readMarker,
+  spendMarker,
+} from "../oidc/reauth";
+import {
   deriveSub,
   mintAccessToken,
   mintIdToken,
@@ -57,25 +69,18 @@ import {
   apiError,
   clientIp,
   currentSession,
-  notifyEnded,
+  endSessionOf,
   rateLimitError,
-  safeAudit,
   type AppEnv,
   type PassApp,
 } from "./shared";
 
 type OidcContext = Context<AppEnv>;
 
-const SITE_NAME = "Pawl";
+const MARKER_PARAM = "pawl_reauth";
 const CODE_CHALLENGE = /^[A-Za-z0-9_-]{43}$/u;
 const CODE_VERIFIER = /^[A-Za-z0-9._~-]{43,128}$/u;
 const encoder = new TextEncoder();
-
-const SCOPE_WORDS: Record<string, string> = {
-  openid: "That it is you, by an identifier made for this site alone",
-  email: "Your verified email address",
-  profile: "Your username",
-};
 
 interface AuthorizeRequest {
   client: OidcClient;
@@ -87,6 +92,7 @@ interface AuthorizeRequest {
   prompt: string[];
   maxAge: number | null;
   query: string;
+  marker: string | null;
 }
 
 type ReadAuthorize =
@@ -155,6 +161,9 @@ async function readAuthorize(
   ) {
     return refuse("invalid_scope");
   }
+  const marker = query.get(MARKER_PARAM);
+  const bare = new URLSearchParams(query);
+  bare.delete(MARKER_PARAM);
   const prompt = (query.get("prompt") ?? "").split(" ").filter(Boolean);
   const maxAge = query.get("max_age");
   if (
@@ -175,7 +184,8 @@ async function readAuthorize(
       scopes,
       prompt,
       maxAge: maxAge === null ? null : Number(maxAge),
-      query: query.toString(),
+      query: bare.toString(),
+      marker,
     },
   };
 }
@@ -187,21 +197,23 @@ const LOGOUT_FIELDS = [
   "state",
 ] as const;
 
-const STATIC_PAGE_POLICY =
-  "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
-
-const OWN_FORM_POLICY =
-  "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
+const OWN_FORM_POLICY = pagePolicy("'self'");
 
 function publicToAnyOrigin(context: OidcContext): void {
   context.header("Access-Control-Allow-Origin", "*");
   context.header("Cross-Origin-Resource-Policy", "cross-origin");
 }
 
-function untrusted(context: OidcContext) {
-  return context.html(renderErrorPage({ code: "400" }), 400, {
-    "Content-Security-Policy": STATIC_PAGE_POLICY,
-  });
+function untrusted(context: OidcContext, asked: URLSearchParams) {
+  return context.html(
+    renderBadRequestPage({
+      ...siteOf(context.env),
+      clientId: asked.get("client_id") || null,
+      address: asked.get("redirect_uri") || null,
+    }),
+    400,
+    { "Content-Security-Policy": pagePolicy("'none'", COPY_SCRIPT_HASH) },
+  );
 }
 
 async function consented(
@@ -222,7 +234,14 @@ async function redirectWithCode(
   request: AuthorizeRequest,
   userId: string,
   sessionId: string,
+  status: 302 | 303,
 ) {
+  if (
+    request.marker !== null &&
+    !(await spendMarker(context.env, request.marker, request.query))
+  ) {
+    return signInAgain(context, request, status);
+  }
   const code = await issueCode(context.env, {
     clientId: request.client.id,
     userId,
@@ -241,17 +260,71 @@ async function redirectWithCode(
   );
 }
 
-async function withinMaxAge(
-  env: Env,
-  sessionId: string,
-  maxAge: number,
-): Promise<boolean> {
-  const started = await sessionStartedAt(env, sessionId);
-  return started !== null && Date.now() - started <= maxAge * 1000;
+function wantsFresh(request: AuthorizeRequest): boolean {
+  return request.prompt.includes("login") || request.maxAge !== null;
 }
 
-function rootOrigin(env: Env): string {
-  return `https://${env.ROOT_DOMAIN}`;
+async function freshEnough(
+  env: Env,
+  request: AuthorizeRequest,
+  sessionId: string,
+): Promise<boolean> {
+  if (!wantsFresh(request)) return true;
+  const proved = await sessionStartedAt(env, sessionId);
+  if (proved === null) return false;
+  const always = request.prompt.includes("login") || request.maxAge === 0;
+  if (
+    !always &&
+    request.maxAge !== null &&
+    Date.now() - proved <= request.maxAge * 1000
+  ) {
+    return true;
+  }
+  if (request.marker === null) return false;
+  const after = await readMarker(env, request.marker, request.query);
+  return (
+    after !== null &&
+    proved >= after &&
+    !(await markerSpent(env, request.marker))
+  );
+}
+
+async function signInAddress(
+  env: Env,
+  request: AuthorizeRequest,
+  fresh: boolean,
+): Promise<string> {
+  const replay = new URLSearchParams(request.query);
+  if (fresh) {
+    replay.set(MARKER_PARAM, await mintMarker(env, Date.now(), request.query));
+  }
+  const signIn = new URL("/", env.PUBLIC_ORIGIN);
+  signIn.searchParams.set(
+    "returnTo",
+    new URL(`/oauth/authorize?${replay}`, env.PUBLIC_ORIGIN).toString(),
+  );
+  if (fresh) signIn.searchParams.set("reauth", "1");
+  return signIn.toString();
+}
+
+async function signInAgain(
+  context: OidcContext,
+  request: AuthorizeRequest,
+  status: 302 | 303,
+) {
+  return context.redirect(
+    request.prompt.includes("none")
+      ? refusal(context.env, request, "login_required")
+      : await signInAddress(context.env, request, true),
+    status,
+  );
+}
+
+function carried(request: AuthorizeRequest): string {
+  if (request.marker === null) return request.query;
+  const full = new URLSearchParams(request.query);
+  full.set(MARKER_PARAM, request.marker);
+  return full.toString();
 }
 
 function consentPolicy(destination: string): Record<string, string> {
@@ -263,24 +336,36 @@ function consentPolicy(destination: string): Record<string, string> {
         ? target.origin
         : target.protocol;
   return {
-    "Content-Security-Policy": `default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'self' ${source}; frame-ancestors 'none'`,
+    "Content-Security-Policy": pagePolicy(
+      `'self' ${source}`,
+      CONSENT_SCRIPT_HASH,
+    ),
   };
+}
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+function daysLeft(session: SessionIdentity): number | undefined {
+  const left = Date.parse(session.expiresAt) - Date.now();
+  return Number.isFinite(left) && left > 0
+    ? Math.ceil(left / DAY_MS)
+    : undefined;
 }
 
 function consentPage(
   request: AuthorizeRequest,
-  identity: Identity,
-  rootOrigin: string,
-  siteName: string,
+  session: SessionIdentity,
+  site: ReturnType<typeof siteOf>,
 ): string {
   return renderConsentPage({
-    clientName: request.client.name,
-    sector: request.client.sector,
-    holder: identity.username ?? identity.email,
-    scopes: request.scopes.map((scope) => SCOPE_WORDS[scope] ?? scope),
-    query: request.query,
-    rootOrigin,
-    siteName,
+    ...site,
+    client: request.client.name,
+    host: request.client.sector,
+    holder: session.identity.username ?? session.identity.email,
+    email: session.identity.email,
+    scopes: request.scopes,
+    query: carried(request),
+    days: daysLeft(session),
   });
 }
 
@@ -661,7 +746,9 @@ export function registerOidcRoutes(app: PassApp): void {
       context.env,
       new URL(context.req.url).searchParams,
     );
-    if (read.kind === "untrusted") return untrusted(context);
+    if (read.kind === "untrusted") {
+      return untrusted(context, new URL(context.req.url).searchParams);
+    }
     if (read.kind === "refused") return context.redirect(read.redirect, 302);
     const { request } = read;
 
@@ -673,31 +760,14 @@ export function registerOidcRoutes(app: PassApp): void {
           302,
         );
       }
-      const replay = new URLSearchParams(request.query);
-      const prompt = request.prompt.filter((word) => word !== "login");
-      if (prompt.length > 0) replay.set("prompt", prompt.join(" "));
-      else replay.delete("prompt");
-      replay.delete("max_age");
-      const signIn = new URL("/", context.env.PUBLIC_ORIGIN);
-      signIn.searchParams.set(
-        "returnTo",
-        new URL(
-          `/oauth/authorize?${replay}`,
-          context.env.PUBLIC_ORIGIN,
-        ).toString(),
-      );
-      return context.redirect(signIn.toString(), 302);
-    }
-
-    if (
-      request.prompt.includes("login") ||
-      (request.maxAge !== null &&
-        !(await withinMaxAge(context.env, session.sessionId, request.maxAge)))
-    ) {
       return context.redirect(
-        refusal(context.env, request, "login_required"),
+        await signInAddress(context.env, request, wantsFresh(request)),
         302,
       );
+    }
+
+    if (!(await freshEnough(context.env, request, session.sessionId))) {
+      return signInAgain(context, request, 302);
     }
 
     const userId = session.identity.id;
@@ -709,17 +779,12 @@ export function registerOidcRoutes(app: PassApp): void {
         );
       }
       return context.html(
-        consentPage(
-          request,
-          session.identity,
-          rootOrigin(context.env),
-          SITE_NAME,
-        ),
+        consentPage(request, session, siteOf(context.env)),
         200,
         consentPolicy(request.redirectUri),
       );
     }
-    return redirectWithCode(context, request, userId, session.sessionId);
+    return redirectWithCode(context, request, userId, session.sessionId, 302);
   });
 
   app.post("/oauth/consent", async (context) => {
@@ -736,19 +801,27 @@ export function registerOidcRoutes(app: PassApp): void {
       return apiError(context, 401, "login_required", "Sign in to continue.");
     }
     const form = new URLSearchParams(await context.req.text());
-    const read = await readAuthorize(
-      context.env,
-      new URLSearchParams(form.get("request") ?? ""),
-    );
-    if (read.kind === "untrusted") return untrusted(context);
+    const asked = new URLSearchParams(form.get("request") ?? "");
+    const read = await readAuthorize(context.env, asked);
+    if (read.kind === "untrusted") return untrusted(context, asked);
     if (read.kind === "refused") return context.redirect(read.redirect, 302);
     const { request } = read;
 
+    if (form.get("decision") === "switch") {
+      await endSession(context, readSessionToken(context.req.raw));
+      return context.redirect(
+        await signInAddress(context.env, request, wantsFresh(request)),
+        303,
+      );
+    }
     if (form.get("decision") !== "allow") {
       return context.redirect(
         refusal(context.env, request, "access_denied"),
         302,
       );
+    }
+    if (!(await freshEnough(context.env, request, session.sessionId))) {
+      return signInAgain(context, request, 303);
     }
     const userId = session.identity.id;
     await recordGrant(
@@ -758,7 +831,7 @@ export function registerOidcRoutes(app: PassApp): void {
       await deriveSub(context.env, request.client, userId),
       request.scopes,
     );
-    return redirectWithCode(context, request, userId, session.sessionId);
+    return redirectWithCode(context, request, userId, session.sessionId, 303);
   });
 
   app.post("/oauth/token", async (context) => {
@@ -791,16 +864,30 @@ export function registerOidcRoutes(app: PassApp): void {
     context: OidcContext,
     token: string | null,
   ): Promise<void> {
-    const ended = token ? await deleteSession(context.env, token) : [];
-    for (const { userId } of ended) {
-      await safeAudit(context.env, {
-        userId,
-        type: "logout",
-        request: context.req.raw,
-      });
-    }
-    notifyEnded(context, ended);
+    await endSessionOf(context, token);
     context.header("Set-Cookie", clearSessionCookie());
+  }
+
+  function released(
+    context: OidcContext,
+    client: OidcClient | null,
+    next: string | null,
+  ) {
+    return context.html(
+      renderReleasedPage({
+        ...siteOf(context.env),
+        client: client?.name ?? null,
+        next,
+        signIn: new URL("/", context.env.PUBLIC_ORIGIN).toString(),
+      }),
+      200,
+      {
+        "Content-Security-Policy":
+          next === null
+            ? STATIC_PAGE_POLICY
+            : pagePolicy("'none'", RELEASE_SCRIPT_HASH),
+      },
+    );
   }
 
   app.get("/oauth/logout", async (context) => {
@@ -811,9 +898,9 @@ export function registerOidcRoutes(app: PassApp): void {
     const target = returnAddress(client, request);
     const token = readSessionToken(context.req.raw);
     const sessionId = token ? await hashToken(token) : null;
-    const open = sessionId !== null && (await sessionOpen(env, sessionId));
+    const held = sessionId === null ? null : await sessionHeld(env, sessionId);
 
-    if (open && !(await hintIsForSession(hint, client, sessionId))) {
+    if (held && !(await hintIsForSession(hint, client, held.sessionId))) {
       const fields: Record<string, string> = {};
       if (client) fields.client_id = client.id;
       if (target && request.redirect) {
@@ -821,26 +908,23 @@ export function registerOidcRoutes(app: PassApp): void {
         if (request.state) fields.state = request.state;
       }
       return context.html(
-        renderLogoutPage({
-          home: env.PUBLIC_ORIGIN,
-          siteName: SITE_NAME,
-          ask: { fields },
+        renderLogoutAskPage({
+          ...siteOf(env),
+          client: client?.name ?? null,
+          holder: held.identity.username ?? held.identity.email,
+          days: daysLeft(held),
+          stay: target ?? new URL("/", env.PUBLIC_ORIGIN).toString(),
+          fields,
         }),
         200,
-        target
-          ? consentPolicy(target)
-          : { "Content-Security-Policy": OWN_FORM_POLICY },
+        { "Content-Security-Policy": OWN_FORM_POLICY },
       );
     }
 
     await endSession(context, token);
     return target
       ? context.redirect(target, 302)
-      : context.html(
-          renderLogoutPage({ home: env.PUBLIC_ORIGIN, siteName: SITE_NAME }),
-          200,
-          { "Content-Security-Policy": STATIC_PAGE_POLICY },
-        );
+      : released(context, client, null);
   });
 
   app.post("/oauth/logout", async (context) => {
@@ -857,10 +941,6 @@ export function registerOidcRoutes(app: PassApp): void {
     const request = logoutRequest(body);
     const { client } = await logoutClient(context.env, request);
     await endSession(context, readSessionToken(context.req.raw));
-    return context.redirect(
-      returnAddress(client, request) ??
-        new URL("/", context.env.PUBLIC_ORIGIN).toString(),
-      303,
-    );
+    return released(context, client, returnAddress(client, request));
   });
 }

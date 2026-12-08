@@ -1,82 +1,123 @@
-import {
-  ACTIONS,
-  BUTTON,
-  BUTTON_PRIMARY,
-  EYEBROW,
-  HEADING,
-  renderMachinePage,
-  TEXT,
-} from "./MachinePage";
+import type { ReactNode } from "react";
 
-export type LogoutPageOptions = {
-  home: string;
-  siteName: string;
-  ask?: { fields: Record<string, string> };
-};
+import { Button, ButtonLink } from "../parts/Button";
+import { Rack } from "../parts/Rack";
+import { Released } from "../parts/Released";
+import { RELEASE_SCRIPT } from "./scripts";
+import { engagedWords, Panel, renderWorldPage } from "./WorldPage";
 
-export function renderLogoutPage(options: LogoutPageOptions): string {
-  const { ask, home, siteName } = options;
-  if (ask === undefined) {
-    return renderMachinePage({
-      title: `Signed out · ${siteName}`,
-      status: "SIGNED OUT",
-      sub: "SESSION ENDED",
-      rootOrigin: home,
-      siteName,
-      caption: "GO back",
-      keys: { go: { kind: "link", href: `${home}/` } },
-      children: (
-        <>
-          <p className={EYEBROW}>Signed out</p>
-          <h1 className={HEADING}>{`You are signed out of ${siteName}`}</h1>
-          <p className={TEXT}>
-            This browser no longer holds a {siteName} session.
-          </p>
-          <div className={ACTIONS}>
-            <a className={BUTTON_PRIMARY} href={`${home}/`}>
-              {`Back to ${siteName}`}
-            </a>
-          </div>
-        </>
-      ),
-    });
-  }
-  return renderMachinePage({
-    title: `Sign out of ${siteName}`,
-    status: "SIGN OUT",
-    sub: "NOTHING ENDED YET",
-    rootOrigin: home,
-    siteName,
-    caption: "CLR stay · GO sign out",
-    keys: {
-      clr: { kind: "link", href: `${home}/` },
-      go: { kind: "submit", form: "logout" },
+interface LogoutAskOptions {
+  issuer: string;
+  build?: string;
+  client: string | null;
+  holder: string | null;
+  days?: number;
+  stay: string;
+  fields: Record<string, string>;
+}
+
+interface ReleasedPageOptions {
+  issuer: string;
+  build?: string;
+  client: string | null;
+  next: string | null;
+  signIn: string;
+}
+
+const HEADING =
+  "type-heading-m m-0 min-w-0 text-ink-strong [overflow-wrap:anywhere]";
+
+const TEXT = "type-body-s m-0 min-w-0 text-ink-body [overflow-wrap:anywhere]";
+
+export function renderLogoutAskPage(options: LogoutAskOptions): string {
+  const { client } = options;
+  return renderWorldPage({
+    title: "Sign out of Pawl?",
+    page: "ask",
+    framing: "A",
+    issuer: options.issuer,
+    build: options.build,
+    wheel: 45,
+    hub: { top: "STATE", bottom: "ENGAGED" },
+    titleBlock: {
+      client: client ?? "—",
+      holder: options.holder ?? "—",
+      session: engagedWords(options.days),
     },
-    children: (
-      <>
-        <p className={EYEBROW}>Sign out</p>
-        <h1 className={HEADING}>{`Sign out of ${siteName}?`}</h1>
+    details: (
+      <Panel label={["DETAIL A", "SIGN-OUT"]}>
+        <Rack
+          teeth={[]}
+          tag={
+            client === null
+              ? "SIGN OUT"
+              : `SIGN OUT · ${client.toUpperCase()} ASKED`
+          }
+        />
+        <h1 className={HEADING}>Sign out of Pawl?</h1>
         <p className={TEXT}>
-          This ends the {siteName} session in this browser. Apps you signed in
-          to are told, and ask you to sign in again.
+          This ends your Pawl key on this browser. Apps that asked to be told
+          are sent a signed message to sign you out too (back-channel logout).
         </p>
-        <form
-          id="logout"
-          className={ACTIONS}
-          method="post"
-          action="/oauth/logout"
-        >
-          {Object.entries(ask.fields).map(([name, value]) => (
-            <input key={name} type="hidden" name={name} value={value} />
-          ))}
-          <a className={BUTTON} href={`${home}/`}>
+        <div className="flex min-w-0 flex-wrap items-center gap-[12px]">
+          <form
+            id="logout"
+            method="post"
+            action="/oauth/logout"
+            className="m-0"
+          >
+            {Object.entries(options.fields).map(([name, value]) => (
+              <input key={name} type="hidden" name={name} value={value} />
+            ))}
+            <Button kind="primary" type="submit" autoFocus>
+              Sign out
+            </Button>
+          </form>
+          <ButtonLink kind="secondary" href={options.stay}>
             Stay signed in
-          </a>
-          <button className={BUTTON_PRIMARY} type="submit">
-            Sign out
-          </button>
-        </form>
-      </>
+          </ButtonLink>
+        </div>
+      </Panel>
+    ),
+  });
+}
+
+function Next(props: { next: string | null; signIn: string }): ReactNode {
+  return props.next === null ? (
+    <ButtonLink kind="primary" href={props.signIn} autoFocus>
+      Sign in again
+    </ButtonLink>
+  ) : (
+    <ButtonLink kind="ghost" href={props.next} autoFocus>
+      Continue
+    </ButtonLink>
+  );
+}
+
+export function renderReleasedPage(options: ReleasedPageOptions): string {
+  const { client, next } = options;
+  return renderWorldPage({
+    title: "Signed out · Pawl",
+    page: "released",
+    framing: "WHOLE",
+    issuer: options.issuer,
+    build: options.build,
+    wheel: -45,
+    pawl: 24,
+    hub: { top: "STATE", bottom: "RELEASED" },
+    titleBlock: {
+      client: client ?? "—",
+      holder: "—",
+      session: "RELEASED",
+    },
+    refresh: next === null ? undefined : `1;url=${next}`,
+    scripts: next === null ? [] : [RELEASE_SCRIPT],
+    details: (
+      <Panel label={["RELEASED", "SIGNED OUT"]}>
+        <Released back={next === null ? null : (client ?? "the app")}>
+          <Next next={next} signIn={options.signIn} />
+        </Released>
+      </Panel>
     ),
   });
 }

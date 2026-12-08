@@ -23,10 +23,7 @@ export interface AccountLifecycle {
     credential?: AccountCredential;
     request: Request;
   }): Promise<SetupAccountResult>;
-  delete(input: {
-    userId: string;
-    request: Request;
-  }): Promise<DeleteAccountResult>;
+  delete(input: { userId: string }): Promise<DeleteAccountResult>;
   setCredential(input: {
     userId: string;
     credential: AccountCredential;
@@ -84,10 +81,10 @@ export function createAccountLifecycle(env: Env): AccountLifecycle {
     },
 
     async delete(input) {
-      await audit(env, input.request, input.userId, "account_deleted");
       await env.DB.prepare(`DELETE FROM users WHERE id = ?`)
         .bind(input.userId)
         .run();
+      await recordDeletion(env);
       return { kind: "deleted" };
     },
 
@@ -148,27 +145,49 @@ export function createAccountLifecycle(env: Env): AccountLifecycle {
 export async function claimUnverified(
   env: Env,
   userId: string,
-): Promise<EndedSession[]> {
-  await env.DB.batch([
-    env.DB.prepare(`DELETE FROM passwords WHERE user_id = ?`).bind(userId),
+  email?: string,
+): Promise<EndedSession[] | null> {
+  const unproved =
+    email === undefined
+      ? `id = ? AND email_verified_at IS NULL`
+      : `id = ? AND email_verified_at IS NULL AND lower(email) = lower(?)`;
+  const gate = email === undefined ? [userId] : [userId, email];
+  const still = `EXISTS (SELECT 1 FROM users WHERE ${unproved})`;
+  const results = await env.DB.batch([
+    env.DB.prepare(`DELETE FROM passwords WHERE user_id = ? AND ${still}`).bind(
+      userId,
+      ...gate,
+    ),
     env.DB.prepare(
-      `DELETE FROM identities WHERE user_id = ? AND provider = 'password'`,
-    ).bind(userId),
-    env.DB.prepare(`DELETE FROM passkeys WHERE user_id = ?`).bind(userId),
-    env.DB.prepare(`DELETE FROM webauthn_challenges WHERE user_id = ?`).bind(
+      `DELETE FROM identities
+       WHERE user_id = ? AND provider = 'password' AND ${still}`,
+    ).bind(userId, ...gate),
+    env.DB.prepare(`DELETE FROM passkeys WHERE user_id = ? AND ${still}`).bind(
       userId,
+      ...gate,
     ),
-    env.DB.prepare(`DELETE FROM verification_tokens WHERE user_id = ?`).bind(
-      userId,
-    ),
+    env.DB.prepare(
+      `DELETE FROM webauthn_challenges WHERE user_id = ? AND ${still}`,
+    ).bind(userId, ...gate),
+    env.DB.prepare(
+      `DELETE FROM verification_tokens WHERE user_id = ? AND ${still}`,
+    ).bind(userId, ...gate),
     env.DB.prepare(
       `UPDATE users
        SET email_verified_at = datetime('now'), username = NULL,
            auth_version = auth_version + 1, updated_at = datetime('now')
-       WHERE id = ?`,
-    ).bind(userId),
+       WHERE ${unproved}`,
+    ).bind(...gate),
   ]);
+  if ((results.at(-1)?.meta.changes ?? 0) < 1) return null;
   return endedSessions(userId, await purgeUserSessions(env, userId));
+}
+
+function auditFailed(cause: unknown): void {
+  console.error(
+    "[pass audit]",
+    cause instanceof Error ? cause.name : "unknown",
+  );
 }
 
 async function audit(
@@ -180,6 +199,18 @@ async function audit(
   try {
     await writeAuditEvent(env, { userId, type, request });
   } catch (cause) {
-    console.error("[pass audit]", cause);
+    auditFailed(cause);
+  }
+}
+
+async function recordDeletion(env: Env): Promise<void> {
+  try {
+    await env.DB.prepare(
+      `INSERT INTO auth_events (id, event_type) VALUES (?, 'account_deleted')`,
+    )
+      .bind(crypto.randomUUID())
+      .run();
+  } catch (cause) {
+    auditFailed(cause);
   }
 }

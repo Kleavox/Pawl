@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { safeReturnTo } from "./return-to";
+import { loginHintOf, safeReturnTo } from "./return-to";
 
 const live = { origin: "https://pawl.example.test" };
 const local = { origin: "http://localhost:8787" };
@@ -91,5 +91,29 @@ describe("safeReturnTo", () => {
 
   it("returns null rather than throwing on a value that is not a url", () => {
     expect(safeReturnTo("http://[", live)).toBeNull();
+  });
+});
+
+describe("loginHintOf", () => {
+  it("reads the address an app hinted at from the request it sent the person from", () => {
+    const returnTo =
+      "https://pawl.example.test/oauth/authorize?client_id=a&login_hint=ana%40b.test";
+    expect(loginHintOf("", returnTo)).toBe("ana@b.test");
+    expect(loginHintOf("?login_hint=ana%40b.test", null)).toBe("ana@b.test");
+  });
+
+  it("prefers the request's own hint, trims it, and ignores a hint that is not an address", () => {
+    expect(
+      loginHintOf(
+        "?login_hint=top%40b.test",
+        "https://pawl.example.test/oauth/authorize?login_hint=%20ana%40b.test%20",
+      ),
+    ).toBe("ana@b.test");
+    expect(loginHintOf("?login_hint=ana", null)).toBeNull();
+    expect(
+      loginHintOf("?login_hint=" + "a".repeat(300) + "%40b.test", null),
+    ).toBeNull();
+    expect(loginHintOf("", null)).toBeNull();
+    expect(loginHintOf("", "not a url")).toBeNull();
   });
 });

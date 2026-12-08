@@ -4,7 +4,7 @@ export default defineConfig({
   define: {
     __PASS__: JSON.stringify({
       siteName: "Fixture",
-      rootOrigin: "https://example.test",
+      build: "3ff810f",
     }),
   },
   test: {

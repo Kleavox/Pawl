@@ -4,6 +4,7 @@ export interface Env {
   ASSETS: Fetcher;
   DB: D1Database;
   ENVIRONMENT: DeployEnvironment;
+  BUILD?: string;
   PUBLIC_ORIGIN: string;
   ROOT_DOMAIN: string;
   FROM_EMAIL: string;

@@ -2,9 +2,11 @@ import { describe, expect, it } from "vitest";
 
 import {
   accountCredentialSchema,
+  accountDeleteRequestSchema,
   loginRequestSchema,
   preloginResponseSchema,
   registerRequestSchema,
+  sessionsRevokeRequestSchema,
   usernameSchema,
 } from "./index";
 
@@ -88,5 +90,46 @@ describe("the prelogin answer", () => {
     expect(preloginResponseSchema.safeParse({ salt: null }).success).toBe(
       false,
     );
+  });
+});
+
+describe("deleting an account", () => {
+  it("takes the email and the username, and nothing else", () => {
+    expect(
+      accountDeleteRequestSchema.safeParse({
+        confirmEmail: "User@Example.com",
+        confirmUsername: " Ada_Lovelace ",
+      }),
+    ).toMatchObject({
+      success: true,
+      data: {
+        confirmEmail: "user@example.com",
+        confirmUsername: "ada_lovelace",
+      },
+    });
+    for (const body of [
+      { confirmEmail: "user@example.com" },
+      { confirmUsername: "ada" },
+      { confirmEmail: "user@example.com", confirmUsername: "" },
+      { confirmEmail: "user@example.com", confirmUsername: "ada", force: true },
+    ]) {
+      expect(accountDeleteRequestSchema.safeParse(body).success).toBe(false);
+    }
+  });
+});
+
+describe("signing out everywhere", () => {
+  it("takes no body, or keepCurrent as a boolean, and nothing else", () => {
+    expect(sessionsRevokeRequestSchema.safeParse({}).success).toBe(true);
+    expect(
+      sessionsRevokeRequestSchema.safeParse({ keepCurrent: true }).success,
+    ).toBe(true);
+    expect(
+      sessionsRevokeRequestSchema.safeParse({ keepCurrent: "yes" }).success,
+    ).toBe(false);
+    expect(
+      sessionsRevokeRequestSchema.safeParse({ keepCurrent: true, all: 1 })
+        .success,
+    ).toBe(false);
   });
 });

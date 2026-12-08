@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import app from "./app";
 import type { Env } from "./env";
 import { hashToken, keyedHash } from "./lib/crypto";
+import { expectScriptsHashed } from "./lib/hashed-scripts.testkit";
 import { fakeOtpDb } from "./lib/otp-db.testkit";
 import { migratedDb, seedClient, seedUser } from "./oidc/db.testkit";
 import { issueOtp } from "./lib/otp";
@@ -69,7 +70,9 @@ function dbStub(rows: Record<string, unknown>) {
       bind: (..._args: unknown[]) => ({
         first: async () => (/select/i.test(sql) ? rows : null),
         all: async () => ({ results: [] }),
-        run: async () => ({ meta: { changes: 0 } }),
+        run: async () => ({
+          meta: { changes: /update users/i.test(sql) ? 1 : 0 },
+        }),
       }),
     })),
   );
@@ -456,11 +459,16 @@ describe("POST /api/auth/otp/verify", () => {
       env.DB as unknown as { prepare: ReturnType<typeof vi.fn> }
     ).prepare.mock.calls.map(([sql]) => String(sql));
     expect(
-      statements.filter((sql) => !sql.includes("otp_codes")),
+      statements.filter((sql) => !/otp_codes|otp_failures/u.test(sql)),
       "a wrong code must be refused without a single word about the account",
     ).toEqual([]);
     expect(body).not.toEqual(expiredBody);
-    expect(body).toMatchObject({ code: "invalid_code", attemptsLeft: 4 });
+    expect(body).toMatchObject({
+      code: "invalid_code",
+      attemptsLeft: 2,
+      attemptsAllowed: 3,
+      restSeconds: 900,
+    });
     expect(expiredBody).not.toHaveProperty("attemptsLeft");
   });
 
@@ -499,7 +507,7 @@ describe("POST /api/auth/otp/verify", () => {
     expect(unknownText).toBe(knownText);
   });
 
-  it("counts down the attempts left in the body, then stops sending a count once they run out", async () => {
+  it("counts down the attempts left in the body, then rests the address and says for how long", async () => {
     const email = "counting@example.com";
     const env = {
       ...baseEnv,
@@ -508,32 +516,86 @@ describe("POST /api/auth/otp/verify", () => {
     const issued = await issueOtp(env, email);
     const wrongCode = issued === "111111" ? "222222" : "111111";
 
-    const bodies: Array<{ code: string; attemptsLeft?: number }> = [];
-    for (let attempt = 0; attempt < 5; attempt += 1) {
+    const answers: Array<{ status: number; retry: string | null; body: any }> =
+      [];
+    for (let attempt = 0; attempt < 4; attempt += 1) {
       const response = await app.request(
         "https://pass.product.test/api/auth/otp/verify",
         otpVerifyInit(email, wrongCode),
         env,
       );
-      bodies.push(
-        (await response.json()) as { code: string; attemptsLeft?: number },
-      );
+      answers.push({
+        status: response.status,
+        retry: response.headers.get("Retry-After"),
+        body: await response.json(),
+      });
     }
 
-    expect(bodies.map((body) => body.attemptsLeft)).toEqual([
-      4,
-      3,
+    expect(answers.map((answer) => answer.body.attemptsLeft)).toEqual([
       2,
       1,
       undefined,
+      undefined,
     ]);
-    expect(bodies.map((body) => body.code)).toEqual([
+    expect(answers.map((answer) => answer.body.code)).toEqual([
       "invalid_code",
       "invalid_code",
-      "invalid_code",
-      "invalid_code",
-      "too_many_attempts",
+      "code_rested",
+      "code_rested",
     ]);
+    expect(answers.map((answer) => answer.status)).toEqual([
+      401, 401, 429, 429,
+    ]);
+    expect(answers[2]!.body.retryAfter).toBeGreaterThan(14 * 60);
+    expect(answers[2]!.retry).toBe(String(answers[2]!.body.retryAfter));
+    expect(answers[3]!.body.retryAfter).toBeLessThanOrEqual(
+      answers[2]!.body.retryAfter,
+    );
+    expect(answers[2]!.body.message).toMatch(/work again in 15 minutes/u);
+  });
+
+  it("refuses a new code for an address that rests, with the same retry time, and sends no mail", async () => {
+    const email = "resting@example.com";
+    const env = {
+      ...baseEnv,
+      ENVIRONMENT: "development",
+      DB: otpDb(vi.fn()),
+    } as unknown as Env;
+    const issued = await issueOtp(env, email);
+    const wrongCode = issued === "111111" ? "222222" : "111111";
+    let rested: Response | undefined;
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      rested = await app.request(
+        "https://pass.product.test/api/auth/otp/verify",
+        otpVerifyInit(email, wrongCode),
+        env,
+      );
+    }
+    const verifyBody = (await rested!.json()) as { retryAfter: number };
+
+    const started = await app.request(
+      "https://pass.product.test/api/auth/otp/start",
+      otpStartInit(email),
+      env,
+    );
+    expect(started.status).toBe(429);
+    const startBody = (await started.json()) as {
+      code: string;
+      retryAfter: number;
+    };
+    expect(startBody.code).toBe("code_rested");
+    expect(startBody.retryAfter).toBeLessThanOrEqual(verifyBody.retryAfter);
+    expect(startBody.retryAfter).toBeGreaterThan(verifyBody.retryAfter - 3);
+    expect(started.headers.get("Retry-After")).toBe(
+      String(startBody.retryAfter),
+    );
+
+    const other = await app.request(
+      "https://pass.product.test/api/auth/otp/start",
+      otpStartInit("other@example.com"),
+      env,
+    );
+    expect(other.status).toBe(200);
   });
 
   it("signs in a known, verified user and reports no setup is needed", async () => {
@@ -948,17 +1010,112 @@ describe("the app's files", () => {
     expect(assets.asked).toEqual(["/assets/app.js"]);
   });
 
-  it("gives a page navigation to a deep link the app itself", async () => {
+  it("serves a path that has a page of its own as that page", async () => {
     const response = await app.request(
-      "https://pass.product.test/account",
+      "https://pass.product.test/verify",
+      { headers: { accept: "text/html" } },
+      {
+        ...baseEnv,
+        ASSETS: files({
+          "/": "<html>app</html>",
+          "/verify": "<html>verify</html>",
+        }),
+      } as unknown as Env,
+    );
+    expect(response.status).toBe(200);
+    expect(await response.text()).toBe("<html>verify</html>");
+  });
+
+  it("serves a section of the key as its own page", async () => {
+    const page = '<html data-framing="B" data-section="2">devices</html>';
+    const assets = files({ "/": "<html>app</html>", "/key/devices": page });
+    const response = await app.request(
+      "https://pass.product.test/key/devices",
+      { headers: { accept: "text/html" } },
+      { ...baseEnv, ASSETS: assets } as unknown as Env,
+    );
+    expect(response.status).toBe(200);
+    expect(await response.text()).toBe(page);
+  });
+
+  it("answers any other path under /key/ with the 404 page, not the app", async () => {
+    const response = await app.request(
+      "https://pass.product.test/key/nowhere",
       { headers: { accept: "text/html" } },
       {
         ...baseEnv,
         ASSETS: files({ "/": "<html>app</html>" }),
       } as unknown as Env,
     );
-    expect(response.status).toBe(200);
-    expect(await response.text()).toBe("<html>app</html>");
+    expect(response.status).toBe(404);
+    expect(response.headers.get("content-type")).toContain("text/html");
+    expect(response.headers.get("content-security-policy")).toContain(
+      "default-src 'none'",
+    );
+    expect(await response.text()).not.toContain("<html>app</html>");
+  });
+
+  it("answers a path with no page, however it is spelled, with the 404 sheet and never the app", async () => {
+    const assets = files({ "/": "<html>app</html>" });
+    for (const path of ["/settings", "/key", "/account", "/key/nowhere"]) {
+      const response = await app.request(
+        `https://pass.product.test${path}`,
+        { headers: { accept: "text/html" } },
+        { ...baseEnv, ASSETS: assets } as unknown as Env,
+      );
+      expect(response.status, path).toBe(404);
+      const body = await response.text();
+      expect(body, path).toContain('data-framing="OFF"');
+      expect(body, path).toContain(`pass.product.test${path} — no such view`);
+      expect(body, path).not.toContain("<html>app</html>");
+      await expectScriptsHashed(response, body);
+    }
+  });
+
+  it("shows the build the Worker was made from in the REV cell of its sheets, as the key does", async () => {
+    const rev = (body: string): string | undefined =>
+      /data-cell="rev"[\s\S]*?data-value=""[^>]*>([^<]*)</u.exec(body)?.[1];
+    const sheet = async (build?: string) =>
+      rev(
+        await (
+          await app.request(
+            "https://pass.product.test/nowhere",
+            { headers: { accept: "text/html" } },
+            {
+              ...baseEnv,
+              ...(build === undefined ? {} : { BUILD: build }),
+              ASSETS: files({ "/": "<html>app</html>" }),
+            } as unknown as Env,
+          )
+        ).text(),
+      );
+    expect(await sheet("3ff810f")).toBe("A · 3ff810f");
+    expect(await sheet()).toBe("A · dev");
+    const notes = await app.request(
+      "https://pass.product.test/notes/privacy",
+      undefined,
+      { ...baseEnv, BUILD: "3ff810f" } as unknown as Env,
+    );
+    expect(rev(await notes.text())).toBe("A · 3ff810f");
+  });
+
+  it("escapes the path on the 404 sheet and cuts it at eighty characters", async () => {
+    const assets = files({});
+    const attack = await app.request(
+      "https://pass.product.test/%3Cscript%3Ealert(1)%3C/script%3E",
+      { headers: { accept: "text/html" } },
+      { ...baseEnv, ASSETS: assets } as unknown as Env,
+    );
+    const attackBody = await attack.text();
+    expect(attackBody).not.toContain("<script>alert(1)");
+    const long = await app.request(
+      `https://pass.product.test/${"a".repeat(200)}`,
+      { headers: { accept: "text/html" } },
+      { ...baseEnv, ASSETS: assets } as unknown as Env,
+    );
+    const longBody = await long.text();
+    expect(longBody).toContain(`/${"a".repeat(79)}…`);
+    expect(longBody).not.toContain("a".repeat(81));
   });
 
   it("answers a missing file that is not a page with 404", async () => {
@@ -1020,7 +1177,7 @@ describe("the headers of every answer", () => {
       ASSETS: {
         fetch: async (input: RequestInfo | URL) => {
           const { pathname } = new URL(new Request(input).url);
-          return pathname === "/"
+          return pathname === "/" || pathname === "/key/profile"
             ? new Response("<!doctype html>", {
                 headers: {
                   "content-type": "text/html",
@@ -1270,4 +1427,65 @@ describe("WebFinger", () => {
     );
     expect(response.status).toBe(404);
   });
+});
+
+describe("the Worker's own pages", () => {
+  const html = { headers: { accept: "text/html" } };
+
+  it("answers a failure with the torn sheet, a reference to quote and a way to retry, whatever the request carried", async () => {
+    const broken = {
+      ...baseEnv,
+      ASSETS: { fetch: async () => new Response("missing", { status: 404 }) },
+      DB: undefined,
+    } as unknown as Env;
+    const response = await app.request(
+      "https://pass.product.test/ready?x=1&y=2",
+      html,
+      broken,
+    );
+    expect(response.status).toBe(500);
+    const body = await response.text();
+    expect(body).toContain('data-framing="A"');
+    expect(body).toMatch(/REFERENCE [0-9A-F]{4}-[0-9A-F]{2}</u);
+    expect(body).toContain("The mechanism stuck.");
+    expect(body).toContain(
+      'href="https://pass.product.test/ready?x=1&amp;y=2"',
+    );
+    await expectScriptsHashed(response, body);
+
+    const posted = await app.request(
+      "https://pass.product.test/oauth/token",
+      { method: "POST", headers: { accept: "text/html" } },
+      { ...broken, ENVIRONMENT: "development" } as unknown as Env,
+    );
+    expect(posted.status).toBe(500);
+    expect(await posted.text()).toContain('href="https://pass.product.test/"');
+  });
+
+  it.each([
+    ["privacy", "NOTE 4 · PRIVACY", "a hash of a hash of your password"],
+    ["terms", "NOTE 5 · TERMS", "Acceptable use"],
+  ])(
+    "lays the %s note down the notes column, in full, with no script but the hashed one",
+    async (which, tag, line) => {
+      const response = await app.request(
+        `https://pass.product.test/notes/${which}`,
+        html,
+        baseEnv,
+      );
+      expect(response.status).toBe(200);
+      expect(response.headers.get("content-type")).toContain("text/html");
+      const body = await response.text();
+      expect(body).toContain('data-framing="N"');
+      expect(body).toContain(tag);
+      expect(body).toContain(line);
+      expect(body).toContain("privacy@product.test");
+      expect(body).toContain("pass.product.test");
+      expect(body).not.toMatch(/<header|<footer/u);
+      await expectScriptsHashed(response, body);
+      for (let part = 1; part <= (which === "privacy" ? 12 : 13); part += 1) {
+        expect(body, `section ${part}`).toContain(`id="note-${part}"`);
+      }
+    },
+  );
 });

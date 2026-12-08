@@ -1,10 +1,31 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+  type MockInstance,
+} from "vitest";
 
 import { ApiError, apiFetch } from "../api";
 import { api } from "../helpers";
 import { renderPass } from "../test-kit";
+
+let animate: MockInstance<Element["animate"]>;
+
+function finish(id: string): void {
+  const running = animate.mock.results
+    .map(
+      (result) => result.value as unknown as { id: string; finish: () => void },
+    )
+    .filter((each) => each.id === id);
+  act(() => {
+    for (const each of running) each.finish();
+  });
+}
 
 vi.mock("../helpers", async (actual) => ({
   ...(await actual<typeof import("../helpers")>()),
@@ -63,13 +84,21 @@ function served(options: {
 beforeEach(() => {
   vi.mocked(api).mockReset();
   vi.mocked(apiFetch).mockReset();
+  animate = vi.spyOn(Element.prototype, "animate");
 });
 
-describe("an account whose pass ended", () => {
-  const ENDED = "Your pass ended. Sign in to go on.";
+afterEach(() => {
+  animate.mockRestore();
+});
+
+function findSignOuts(): Promise<HTMLElement[]> {
+  return screen.findAllByRole("button", { name: /^Sign out .*signed in/ });
+}
+
+describe("an account whose session ended", () => {
   const signInFirst = () => new ApiError("Sign in first.", 401, "unauthorized");
 
-  it("goes to the sign-in when a section cannot be read for it", async () => {
+  it("shows that the key slipped when a section cannot be read for it", async () => {
     served({});
     const serve = vi.mocked(api).getMockImplementation()!;
     vi.mocked(api).mockImplementation(async (path, body) => {
@@ -77,33 +106,35 @@ describe("an account whose pass ended", () => {
       return serve(path, body);
     });
     renderPass({ view: "devices" }, { user: USER });
-    expect(await screen.findByText(ENDED)).toBeVisible();
     expect(
-      screen.getByRole("heading", { name: /Sign in to Fixture/ }),
+      await screen.findByRole("heading", { name: "Your session ended." }),
     ).toBeVisible();
+    expect(screen.getByText(/land back on Devices/)).toBeVisible();
   });
 
-  it("goes to the sign-in when a step is refused for it", async () => {
+  it("shows that the key slipped when a step is refused for it", async () => {
     served({ devices: 2 });
     vi.mocked(apiFetch).mockRejectedValue(signInFirst());
     renderPass({ view: "devices" }, { user: USER });
-    await userEvent.click(
-      await screen.findByRole("button", { name: /Revoke session 2/ }),
-    );
-    expect(await screen.findByText(ENDED)).toBeVisible();
+    await userEvent.click((await findSignOuts())[1]!);
+    expect(
+      await screen.findByRole("heading", { name: "Your session ended." }),
+    ).toBeVisible();
   });
 
-  it("notices when the tab comes back after the pass ended elsewhere", async () => {
+  it("notices when the tab comes back after the session ended elsewhere", async () => {
     served({});
     const serve = vi.mocked(api).getMockImplementation()!;
     vi.mocked(api).mockImplementation(async (path, body) =>
       path === "/api/session" ? { authenticated: false } : serve(path, body),
     );
-    renderPass({ view: "account" }, { user: USER });
+    renderPass({ view: "profile" }, { user: USER });
     await act(async () => {
       document.dispatchEvent(new Event("visibilitychange"));
     });
-    expect(await screen.findByText(ENDED)).toBeVisible();
+    expect(
+      await screen.findByRole("heading", { name: "Your session ended." }),
+    ).toBeVisible();
   });
 
   it("notices when the tab comes back signed in elsewhere", async () => {
@@ -120,73 +151,103 @@ describe("an account whose pass ended", () => {
     });
     await waitFor(() =>
       expect(
-        container.querySelector("[data-view-panel='account']"),
+        container.querySelector("[data-view-panel='profile']"),
       ).toBeVisible(),
     );
   });
 });
 
 describe("the account", () => {
-  it("opens each section from the account menu with its digit", async () => {
+  it("opens each section from its tab", async () => {
     served({});
-    renderPass({ view: "account" }, { user: USER });
-    await userEvent.keyboard("3");
-    expect(screen.getByRole("heading", { name: "Apps" })).toBeVisible();
+    renderPass({ view: "profile" }, { user: USER });
+    await userEvent.click(screen.getByRole("tab", { name: "03 APPS" }));
+    expect(screen.getByRole("heading", { name: "Apps." })).toBeVisible();
   });
 
-  it("shows three devices a page and moves with Next and the arrow keys", async () => {
+  it("shows three devices a page with a pager that reads 1 / 3 and moves with its arrows and the keys", async () => {
     served({ devices: 7 });
     renderPass({ view: "devices" }, { user: USER });
-    expect(
-      await screen.findAllByRole("button", {
-        name: /Revoke|Sign out of this device/,
-      }),
-    ).toHaveLength(3);
-    expect(screen.getByText("Page 1 of 3")).toBeVisible();
-    await userEvent.click(screen.getByRole("button", { name: "Next ›" }));
-    expect(screen.getByText("Page 2 of 3")).toBeVisible();
+    expect(await findSignOuts()).toHaveLength(3);
+    expect(screen.getByText("1 / 3")).toBeVisible();
+    await userEvent.click(screen.getByRole("button", { name: "Next page" }));
+    expect(screen.getByText("2 / 3")).toBeVisible();
     await userEvent.keyboard("{ArrowRight}");
-    expect(screen.getByText("Page 3 of 3")).toBeVisible();
+    expect(screen.getByText("3 / 3")).toBeVisible();
+    await userEvent.keyboard("{ArrowLeft}");
+    expect(screen.getByText("2 / 3")).toBeVisible();
+  });
+
+  it("keeps focus on a pager step that has nowhere to go, marks it aria-disabled and pages no further", async () => {
+    served({ devices: 7 });
+    renderPass({ view: "devices" }, { user: USER });
+    expect(await screen.findByText("1 / 3")).toBeVisible();
+    const previous = screen.getByRole("button", { name: "Previous page" });
+    const next = screen.getByRole("button", { name: "Next page" });
+    expect(previous).toHaveAttribute("aria-disabled", "true");
+    expect(previous).not.toHaveAttribute("disabled");
+    expect(next).not.toHaveAttribute("aria-disabled");
+    await userEvent.click(next);
+    await userEvent.click(next);
+    expect(screen.getByText("3 / 3")).toBeVisible();
+    expect(next).toHaveAttribute("aria-disabled", "true");
+    expect(next).not.toHaveAttribute("disabled");
+    expect(next).toHaveFocus();
+    await userEvent.click(next);
+    await userEvent.keyboard("{Enter}");
+    expect(screen.getByText("3 / 3")).toBeVisible();
+    expect(next).toHaveFocus();
+    await userEvent.click(previous);
+    expect(screen.getByText("2 / 3")).toBeVisible();
+    expect(next).not.toHaveAttribute("aria-disabled");
   });
 
   it("leaves Alt with an arrow to the browser, it does not page", async () => {
     served({ devices: 7 });
     renderPass({ view: "devices" }, { user: USER });
-    expect(await screen.findByText("Page 1 of 3")).toBeVisible();
+    expect(await screen.findByText("1 / 3")).toBeVisible();
     await userEvent.keyboard("{Alt>}{ArrowRight}{/Alt}");
-    expect(screen.getByText("Page 1 of 3")).toBeVisible();
+    expect(screen.getByText("1 / 3")).toBeVisible();
   });
 
-  it("steps back a page when the last device on the last page is revoked", async () => {
+  it("draws no pager for one page", async () => {
+    served({ devices: 3 });
+    renderPass({ view: "devices" }, { user: USER });
+    expect(await findSignOuts()).toHaveLength(3);
+    expect(document.querySelector('[data-part="pager"]')).toBeNull();
+  });
+
+  it("steps back a page when the last device on the last page has folded away", async () => {
     served({ devices: 4 });
     renderPass({ view: "devices", page: 1 }, { user: USER });
-    await userEvent.click(
-      await screen.findByRole("button", { name: /Revoke session 4/ }),
+    await userEvent.click((await findSignOuts())[0]!);
+    await waitFor(() => expect(animate).toHaveBeenCalled());
+    finish("fold");
+    await waitFor(() =>
+      expect(document.querySelector('[data-part="pager"]')).toBeNull(),
     );
-    expect(await screen.findByText("Page 1 of 1")).toBeVisible();
+    expect(await findSignOuts()).toHaveLength(3);
   });
 
-  it("signs out when the current device is revoked", async () => {
-    served({ devices: 1, current: true });
+  it("marks this device and gives it no Sign out of its own", async () => {
+    served({ devices: 2, current: true });
     renderPass({ view: "devices" }, { user: USER });
-    await userEvent.click(
-      await screen.findByRole("button", { name: "Sign out of this device" }),
-    );
-    expect(await screen.findByText(/Sign in to Fixture/)).toBeVisible();
+    expect(await findSignOuts()).toHaveLength(1);
+    expect(screen.getByText(/now · THIS DEVICE/)).toBeVisible();
   });
 
-  it("says so when no device holds the pass", async () => {
+  it("says so on Devices when no device is signed in", async () => {
     served({ devices: 0 });
     renderPass({ view: "devices" }, { user: USER });
-    expect(await screen.findByText("No device holds your pass.")).toBeVisible();
-    expect(screen.queryByText("Page 1 of 1")).toBeNull();
+    expect(await screen.findByText("No device is signed in.")).toBeVisible();
+    expect(document.querySelector('[data-part="pager"]')).toBeNull();
   });
 
-  it("says so when no outside app holds the pass", async () => {
+  it("says so when no outside app is connected", async () => {
     served({ apps: 0 });
     renderPass({ view: "apps" }, { user: USER });
     expect(
-      await screen.findByText("No outside app holds your pass yet."),
+      await screen.findByText("No outside app is connected yet."),
     ).toBeVisible();
   });
 
@@ -196,7 +257,7 @@ describe("the account", () => {
     expect(
       await screen.findAllByRole("button", { name: /^Disconnect/ }),
     ).toHaveLength(3);
-    expect(screen.getByText("Page 1 of 2")).toBeVisible();
+    expect(screen.getByText("1 / 2")).toBeVisible();
   });
 
   it("never sets a password shorter than twelve characters", async () => {
@@ -207,7 +268,7 @@ describe("the account", () => {
     );
     await userEvent.type(key.getByLabelText("New password"), "abc");
     await userEvent.type(key.getByLabelText("Confirm password"), "abc");
-    await userEvent.click(screen.getByRole("button", { name: /^GO/ }));
+    await userEvent.click(screen.getByRole("button", { name: /^Save/ }));
     expect(key.getByRole("alert")).toHaveTextContent(
       "Use at least 12 characters.",
     );
@@ -229,16 +290,14 @@ describe("the account", () => {
         return serve(path, body);
       },
     );
-    renderPass({ view: "account" }, { user: USER });
-    await userEvent.keyboard("2");
+    renderPass({ view: "profile" }, { user: USER });
+    await userEvent.click(screen.getByRole("tab", { name: "02 DEVICES" }));
     expect(
       await screen.findByText("The devices could not be read."),
     ).toBeVisible();
     failing = false;
     await userEvent.click(screen.getByRole("button", { name: "Try again" }));
-    expect(
-      await screen.findAllByRole("button", { name: /Revoke/ }),
-    ).toHaveLength(2);
+    expect(await findSignOuts()).toHaveLength(2);
   });
 
   it("says so on Apps when the apps could not be read", async () => {
@@ -252,20 +311,32 @@ describe("the account", () => {
         return serve(path, body);
       },
     );
-    renderPass({ view: "account" }, { user: USER });
-    await userEvent.keyboard("3");
+    renderPass({ view: "profile" }, { user: USER });
+    await userEvent.click(screen.getByRole("tab", { name: "03 APPS" }));
     expect(
       await screen.findByText("The apps could not be read."),
     ).toBeVisible();
   });
 
-  it("names the holder, the pass and the sign-in methods", async () => {
+  it("names the username, the email, the password and the linked sign-ins", async () => {
     served({});
+    vi.mocked(api).mockImplementation(async (path: string) => {
+      if (path === "/api/account") {
+        return { user: USER, providers: ["password", "google", "github"] };
+      }
+      return { ok: true };
+    });
     renderPass({ view: "profile" }, { user: USER });
-    expect(
-      await screen.findByText("Password", { selector: "dd span" }),
-    ).toBeVisible();
-    expect(screen.getAllByText("ana@b.test").length).toBeGreaterThan(0);
-    expect(screen.getByText("Visitor", { selector: "dd" })).toBeVisible();
+    const rows = () =>
+      [
+        ...document.querySelectorAll(
+          "[data-view-panel='profile'] [data-part='row']",
+        ),
+      ].map((row) => row.textContent);
+    await waitFor(() => expect(rows()[3]).toContain("Google · GitHub"));
+    expect(rows()[0]).toContain("Username");
+    expect(rows()[0]).toContain("ana_01");
+    expect(rows()[1]).toContain("ana@b.test");
+    expect(rows()[2]).toContain("Set · hashed on your device");
   });
 });

@@ -99,7 +99,14 @@ export const accountCredentialRequestSchema = z
   .object({ credential: accountCredentialSchema })
   .strict();
 export const accountDeleteRequestSchema = z
-  .object({ confirmEmail: emailSchema })
+  .object({
+    confirmEmail: emailSchema,
+    confirmUsername: z.string().trim().toLowerCase().min(1).max(64),
+  })
+  .strict();
+
+export const sessionsRevokeRequestSchema = z
+  .object({ keepCurrent: z.boolean().optional() })
   .strict();
 
 const identitySchema = z.object({

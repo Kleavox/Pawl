@@ -215,7 +215,6 @@ jobs:
           root="$(printf '%s' "$ROOT_DOMAIN" | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]' | sed 's/\.$//')"
           {
             echo "ROOT_DOMAIN=$root"
-            echo "VITE_ROOT_ORIGIN=https://$root"
             echo "VITE_PASS_ORIGIN=https://pawl.$root"
             echo "VITE_TURNSTILE_SITE_KEY=$TURNSTILE_SITE_KEY"
           } >> "$GITHUB_ENV"

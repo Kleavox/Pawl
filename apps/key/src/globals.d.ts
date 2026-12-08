@@ -1,4 +1,7 @@
-declare const __PASS__: { siteName: string; rootOrigin: string };
+declare const __PASS__: {
+  siteName: string;
+  build: string;
+};
 
 interface Window {
   trustedTypes?: {

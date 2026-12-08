@@ -1,6 +1,6 @@
 import { sendEmail } from "../lib/http";
 import { otpEmail } from "../lib/mail";
-import { issueOtp, verifyOtp } from "../lib/otp";
+import { issueOtp, secondsResting, verifyOtp } from "../lib/otp";
 import { rateLimit } from "../lib/rate-limit";
 import { confirmSession } from "../lib/session";
 import { guardSignIn, noteFailedSignIn } from "./guard";
@@ -11,6 +11,7 @@ import {
   firstIssue,
   otpRefusal,
   rateLimitError,
+  restedRefusal,
   safeAudit,
   type PassApp,
 } from "./shared";
@@ -25,6 +26,8 @@ export function registerConfirmRoutes(app: PassApp): void {
 
     const held = await guardSignIn(context, "otp-start", address);
     if (held) return held;
+    const resting = await secondsResting(context.env, address, "confirm");
+    if (resting !== null) return restedRefusal(context, resting);
     const mailbox = await rateLimit(context.env, "otp-email", address, 5, 900);
     if (!mailbox.allowed) return rateLimitError(context, mailbox.retryAfter);
 
