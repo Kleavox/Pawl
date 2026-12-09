@@ -52,7 +52,13 @@ describe("Button", () => {
       "px-[22px]",
     ],
     signal: ["bg-signal-base", "text-ink-strong", "border-0", "px-[22px]"],
-    ghost: ["bg-transparent", "text-ink-strong", "border-0", "px-0"],
+    ghost: [
+      "bg-transparent",
+      "text-ink-strong",
+      "border-0",
+      "pl-0",
+      "pr-[3px]",
+    ],
     danger: ["bg-state-danger", "text-paper-raised", "border-0", "px-[22px]"],
   };
 
@@ -82,6 +88,14 @@ describe("Button", () => {
     );
     expect(of("signal")).not.toContain("border-rule-strong");
     expect(of("ghost").some((name) => /^px-\[/.test(name))).toBe(false);
+  });
+
+  it("leaves a ghost button room on the right for the arrow's 3 px nudge", () => {
+    render(<Button kind="ghost">Not you? Switch</Button>);
+    const button = screen.getByRole("button");
+    const arrow = button.querySelector("[aria-hidden='true']")!;
+    expect(tokens(arrow)).toContain("group-hover:translate-x-[3px]");
+    expect(tokens(button)).toContain("pr-[3px]");
   });
 
   it("keeps a caller's class and extra props", () => {

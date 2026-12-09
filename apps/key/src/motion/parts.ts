@@ -1,4 +1,4 @@
-import { type Framing, type Viewport } from "@pawl/ui";
+import { commitIfRendered, type Framing, type Viewport } from "@pawl/ui";
 import { EASE } from "@pawl/ui/motion";
 
 import { play, type SoundName } from "../sound";
@@ -63,7 +63,7 @@ const FLIP = new RegExp(String.raw`rotateX\((${NUMBER})deg\)`, "u");
 
 function release(el: Element, { animation, keep }: Held): void {
   try {
-    if (keep && el.isConnected) animation.commitStyles();
+    if (keep && el.isConnected) commitIfRendered(animation);
   } finally {
     animation.cancel();
   }

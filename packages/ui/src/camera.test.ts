@@ -293,6 +293,7 @@ interface Move {
 
 function stage() {
   const calls: string[] = [];
+  let unrendered = false;
   const moves: Move[] = [];
   const layer = document.createElement("div");
   document.body.append(layer);
@@ -307,7 +308,15 @@ function stage() {
       addEventListener: (type: string, listener: () => void) => {
         if (type === "finish") listeners.push(listener);
       },
-      commitStyles: () => calls.push("commit"),
+      commitStyles: () => {
+        calls.push("commit");
+        if (unrendered) {
+          throw new DOMException(
+            "Target element is not rendered.",
+            "InvalidStateError",
+          );
+        }
+      },
       cancel: () => calls.push("cancel"),
     };
     moves.push({
@@ -332,6 +341,9 @@ function stage() {
     layer,
     setComputed: (value: string) => {
       computed = value;
+    },
+    unrender: () => {
+      unrendered = true;
     },
   };
 }
@@ -556,6 +568,18 @@ describe("an interrupted move", () => {
     const { layer, calls } = stage();
     moveTo(layer, "A", "B", DESKTOP);
     expect(calls).toEqual(["animate"]);
+  });
+
+  it("still cancels and starts from the pose it read when the browser says the layer is not rendered", () => {
+    const { layer, moves, calls, setComputed, unrender } = stage();
+    moveTo(layer, "A", "A2", DESKTOP);
+    setComputed("matrix(0.93, 0, 0, 0.93, -700.5, -30.25)");
+    unrender();
+    expect(() => moveTo(layer, "A2", "WHOLE", DESKTOP)).not.toThrow();
+    expect(calls).toEqual(["animate", "read", "commit", "cancel", "animate"]);
+    expect(moves[1]!.keyframes[0]).toEqual({
+      transform: "matrix(0.93, 0, 0, 0.93, -700.5, -30.25)",
+    });
   });
 });
 

@@ -1,5 +1,6 @@
 export {
   cardTop,
+  commitIfRendered,
   moveTo,
   moving,
   setFraming,

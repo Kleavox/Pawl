@@ -17,7 +17,8 @@ const KIND: Record<ButtonKind, string> = {
   secondary:
     "border-[1.5px] border-rule-strong bg-transparent px-[22px] text-ink-strong",
   signal: "border-0 bg-signal-base px-[22px] text-ink-strong",
-  ghost: "border-0 bg-transparent px-0 text-ink-strong hover:underline",
+  ghost:
+    "border-0 bg-transparent pr-[3px] pl-0 text-ink-strong hover:underline",
   danger: "border-0 bg-state-danger px-[22px] text-paper-raised",
 };
 

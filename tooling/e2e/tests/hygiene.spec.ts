@@ -12,6 +12,7 @@ import {
 } from "./pass-account";
 import { passwordHere, person, seed } from "./support/accounts";
 import { signedInAs } from "./support/client";
+import { still } from "./support/motion";
 import {
   BAD,
   breakClient,
@@ -241,6 +242,25 @@ test("a sign-in by code breaks no Content Security Policy and no Trusted Types r
         !/TrustedHTML/u.test(what),
     ),
   ).toEqual([]);
+});
+
+test("a step that begins while the last one is still moving breaks nothing", async ({
+  page,
+}) => {
+  test.setTimeout(180_000);
+  const account = await freshAccount(page, "probeslow");
+  const broken: string[] = [];
+  page.on("pageerror", (error) => broken.push(error.message));
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send("Animation.enable");
+  await cdp.send("Animation.setPlaybackRate", { playbackRate: 0.1 });
+  await page.goto(`${PROVIDER}/`);
+  await reachCode(page, account.email);
+  setCode(account.email);
+  await typeCode(page, "123456");
+  await expectSignedIn(page, account.user);
+  await still(page);
+  expect(broken).toEqual([]);
 });
 
 const everyone = {

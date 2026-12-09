@@ -256,9 +256,18 @@ for (const size of SIZES) {
     await expect(
       page.getByRole("button", { name: "Allow", exact: true }),
     ).toBeVisible({ timeout: 30_000 });
+    await page.getByRole("button", { name: /^Not / }).hover();
+    await page.waitForFunction(
+      () =>
+        getComputedStyle(
+          document.querySelector(
+            "#consent [data-kind='ghost'] > [aria-hidden='true']",
+          )!,
+        ).translate !== "none",
+    );
     await inside(
       page,
-      "consent, with the long app, address and username",
+      "consent, with the long app, address and username, the pointer on Switch",
       seen,
     );
     await page.getByRole("button", { name: "Allow", exact: true }).click();

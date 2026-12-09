@@ -59,6 +59,7 @@ interface Fake {
   cancelled: number;
   finished: number;
   failCommit: boolean;
+  unrendered: boolean;
   commitStyles: () => void;
   cancel: () => void;
   addEventListener: (type: string, listener: () => void) => void;
@@ -78,10 +79,17 @@ function fakeFor(el: Element, keys: Keyframe[]): Fake {
     cancelled: 0,
     finished: 0,
     failCommit: false,
+    unrendered: false,
     commitStyles: () => {
       fake.committed += 1;
       log.push(`commit:${fake.id}`);
       if (fake.failCommit) throw new Error("not rendered");
+      if (fake.unrendered) {
+        throw new DOMException(
+          "Target element is not rendered.",
+          "InvalidStateError",
+        );
+      }
       const last = keys.at(-1);
       const style = (el as HTMLElement).style;
       if (fake.pose !== undefined) style.transform = fake.pose;
@@ -1652,6 +1660,32 @@ describe("a step that follows another", () => {
       "perspective(240px) rotateX(90deg)",
       "perspective(240px) rotateX(0deg)",
     ]);
+  });
+});
+
+describe("a bar whose element the browser cannot render", () => {
+  it("is cancelled quietly when it finishes after a later step hid its panel", () => {
+    const parts = scene();
+    const { list } = run(() => tooth(parts, { from: 1, to: 2 }));
+    const into = byId(list, "panel-in");
+    into.animation.unrendered = true;
+    expect(() => into.animation.finish()).not.toThrow();
+    expect(into.animation.cancelled).toBe(1);
+  });
+
+  it("is cancelled with all the others when a new step cuts it, and nothing is reported", () => {
+    const reported = vi.fn();
+    vi.stubGlobal("reportError", reported);
+    const parts = scene();
+    const first = run(() => tooth(parts, { from: 1, to: 2 }));
+    byId(first.list, "panel-in").animation.unrendered = true;
+    byId(first.list, "hub").animation.unrendered = true;
+    run(() => tooth(parts, { from: 2, to: 3 }));
+    for (const id of ["hub", "panel-in", "panel-out"]) {
+      expect(byId(first.list, id).animation.cancelled, id).toBe(1);
+    }
+    expect(reported).not.toHaveBeenCalled();
+    vi.unstubAllGlobals();
   });
 });
 

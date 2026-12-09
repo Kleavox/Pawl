@@ -188,12 +188,25 @@ function hold(layer: HTMLElement, move: Animation): void {
   });
 }
 
+export function commitIfRendered(animation: Animation): void {
+  try {
+    animation.commitStyles();
+  } catch (error) {
+    if (
+      !(error instanceof DOMException) ||
+      error.name !== "InvalidStateError"
+    ) {
+      throw error;
+    }
+  }
+}
+
 function take(layer: HTMLElement, target: HTMLElement, start: string): string {
   const active = running.get(layer);
   if (active === undefined) return start;
   const current =
     layer.ownerDocument.defaultView?.getComputedStyle(target).transform;
-  active.commitStyles();
+  commitIfRendered(active);
   active.cancel();
   return current !== undefined && current !== "" && current !== "none"
     ? current
