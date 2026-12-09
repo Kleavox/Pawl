@@ -27,7 +27,9 @@ export function compilePageCss() {
     input: pageInput(),
     encoding: "utf8",
     stdio: ["pipe", "pipe", "ignore"],
-  }).trim();
+  })
+    .replace(/^\/\*! tailwindcss v[^*]*\*\/\n?/u, "")
+    .trim();
 }
 
 if (process.argv[1] === import.meta.filename) {
