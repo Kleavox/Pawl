@@ -84,15 +84,34 @@ pub fn rotate(remote: &mut impl Remote) -> Result<String, String> {
     remote.put_secret(&secret_name(previous), &fresh.signing_key)?;
     remote.run(&move_sql(next)).map_err(|error| {
         format!(
-            "{} is written with a new key (kid {}), but the signing pointer could not move: {error}\nThe pointer did not move: slot {} still signs. It is safe to run it again.",
+            "{} is written with a new key (kid {}), but the signing pointer could not move: {error}\nThe pointer did not move: slot {} still signs. The rotation clock may already be written, and then `pawl keys rotate` refuses for 24 hours as a key rotated moments ago. To finish now, run this against the remote D1 database `pawl` (it is safe to run twice):\n{}",
             secret_name(previous),
             fresh.kid,
-            SLOTS[current]
+            SLOTS[current],
+            move_sql(next)
         )
     })?;
     Ok(format!(
         "Rotated. Slot {previous} now holds a new key (kid {}); signing moved from slot {} to slot {next}, and slot {} stays published until the next rotation.",
         fresh.kid, SLOTS[current], SLOTS[current]
+    ))
+}
+
+pub fn placed(remote: &mut impl Remote) -> Result<String, String> {
+    let rows = remote.state()?;
+    let row = rows.first().ok_or("Could not read the signing settings.")?;
+    let current = row["slot"]
+        .as_str()
+        .and_then(|slot| SLOTS.iter().position(|name| *name == slot))
+        .ok_or("settings.signing_slot is missing or names no slot. Run pawl deploy first. Nothing was changed.")?;
+    let next = secret_name(SLOTS[(current + 1) % 3]);
+    remote.run(ROTATED_SQL).map_err(|error| {
+        format!(
+            "The 24 hour rest could not be started: {error}\nThe key in {next} is published already, so do not run `pawl keys rotate` until 24 hours have passed."
+        )
+    })?;
+    Ok(format!(
+        "The 24 hour rest has started. The key in {next} is published now; `pawl keys rotate` will not move the pointer to it before 24 hours have passed, so every client has seen it by then."
     ))
 }
 
@@ -144,6 +163,11 @@ impl Remote for Live {
 
 pub fn run() -> Result<(), String> {
     println!("{}", rotate(&mut Live)?);
+    Ok(())
+}
+
+pub fn run_placed() -> Result<(), String> {
+    println!("{}", placed(&mut Live)?);
     Ok(())
 }
 
@@ -331,12 +355,64 @@ mod tests {
         assert!(error.contains("OIDC_KEY_C is written"), "{error}");
         assert!(error.contains("pointer did not move"), "{error}");
         assert!(error.contains("slot A still signs"), "{error}");
-        assert!(error.contains("safe to run it again"), "{error}");
         assert!(
             error.contains("wrangler exited with exit status: 1."),
             "{error}"
         );
         assert!(!error.contains(fake.put[0].1.as_str()));
+    }
+
+    #[test]
+    fn does_not_promise_a_rerun_the_24_hour_rest_would_refuse() {
+        let mut fake = at("A", None);
+        fake.fail_run = true;
+        let error = rotate(&mut fake).unwrap_err();
+        assert!(!error.contains("safe to run it again"), "{error}");
+        assert!(error.contains("24 hours"), "{error}");
+        assert!(error.contains("rotated"), "{error}");
+        assert!(
+            error.contains("UPDATE settings SET value = 'B' WHERE key = 'signing_slot'"),
+            "{error}"
+        );
+
+        let mut resting = at("A", Some(0.5));
+        let refusal = rotate(&mut resting).unwrap_err();
+        assert!(refusal.contains("24"), "{refusal}");
+    }
+
+    #[test]
+    fn starts_the_rest_when_a_key_was_put_in_the_next_slot_by_hand() {
+        let mut fake = at("A", None);
+        let message = placed(&mut fake).unwrap();
+        assert_eq!(fake.calls, ["state", "run"]);
+        assert_eq!(fake.sql, [ROTATED_SQL]);
+        assert!(message.contains("24 hours"), "{message}");
+        assert!(message.contains("OIDC_KEY_B"), "{message}");
+    }
+
+    #[test]
+    fn will_not_start_a_rest_it_cannot_tie_to_a_slot() {
+        for row in [
+            json!({ "slot": null, "rotated_at": null, "hours": null }),
+            json!({ "slot": "D", "rotated_at": null, "hours": null }),
+        ] {
+            let mut fake = at("A", None);
+            fake.rows = vec![row];
+            assert!(placed(&mut fake).unwrap_err().contains("signing_slot"));
+            assert_eq!(fake.calls, ["state"]);
+        }
+    }
+
+    #[test]
+    fn leaves_the_clock_alone_when_it_cannot_be_written() {
+        let mut fake = at("A", Some(30.0));
+        fake.fail_run = true;
+        let error = placed(&mut fake).unwrap_err();
+        assert!(error.contains("rest"), "{error}");
+        assert!(
+            error.contains("wrangler exited with exit status: 1."),
+            "{error}"
+        );
     }
 
     #[test]

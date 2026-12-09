@@ -72,12 +72,14 @@ export function freshChallengeUrl(
   return url.href;
 }
 
+export function freshChallengeHere(here: {
+  origin: string;
+  pathname: string;
+  search: string;
+}): string {
+  return freshChallengeUrl(here.origin, returnTo, here.pathname + here.search);
+}
+
 export function redirectToFreshChallenge() {
-  window.location.assign(
-    freshChallengeUrl(
-      window.location.origin,
-      returnTo,
-      window.location.pathname,
-    ),
-  );
+  window.location.assign(freshChallengeHere(window.location));
 }

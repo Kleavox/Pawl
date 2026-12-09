@@ -4,7 +4,6 @@ import {
   Detail,
   HubPlate,
   moving,
-  PASS_ORIGIN,
   Rack,
   SafetyPin,
   Tabs,
@@ -51,6 +50,7 @@ import { lower, raise, type MotionParts } from "./motion";
 import { stepping } from "./motion/parts";
 import { sceneNow, sceneOf } from "./motion/scene";
 import { pathOf, placeOf, type Place } from "./routes";
+import { PASS } from "./site";
 import type { OAuthProviders, SessionResponse, SignIn } from "./types";
 import { useCamera } from "./useCamera";
 import { useKeyboard } from "./useKeyboard";
@@ -554,7 +554,7 @@ export function KeyPage(props: {
         className="fixed inset-0 overflow-clip bg-paper-sunk"
       >
         <World
-          issuer={PASS_ORIGIN}
+          issuer={PASS.issuer}
           wheelAngle={initialAngle}
           titleBlock={titleBlock}
           revisions={revisionsOf(signIns)}

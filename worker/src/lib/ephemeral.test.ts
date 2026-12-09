@@ -1,7 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Env } from "../env";
 import { migratedDb, type TestDb } from "../oidc/db.testkit";
-import { getEphemeral, putEphemeral, takeEphemeral } from "./ephemeral";
+import {
+  claimEphemeral,
+  getEphemeral,
+  putEphemeral,
+  takeEphemeral,
+} from "./ephemeral";
 
 let db: TestDb;
 let env: Env;
@@ -62,5 +67,45 @@ describe("short-lived records", () => {
     await putEphemeral(env, "new", 2, 10);
     const keys = db.sqlite.prepare("SELECT key FROM ephemeral").all();
     expect(keys).toEqual([{ key: "new" }]);
+  });
+});
+
+describe("a claim", () => {
+  it("goes to the first caller, and to nobody else while it holds", async () => {
+    await expect(claimEphemeral(env, "k", 60)).resolves.toBe(true);
+    await expect(claimEphemeral(env, "k", 60)).resolves.toBe(false);
+    vi.advanceTimersByTime(59_999);
+    await expect(claimEphemeral(env, "k", 60)).resolves.toBe(false);
+  });
+
+  it("is open again the moment its time is up, and then holds for the new time", async () => {
+    await claimEphemeral(env, "k", 60);
+    vi.advanceTimersByTime(60_000);
+    await expect(claimEphemeral(env, "k", 30)).resolves.toBe(true);
+    vi.advanceTimersByTime(29_999);
+    await expect(claimEphemeral(env, "k", 30)).resolves.toBe(false);
+    vi.advanceTimersByTime(1);
+    await expect(claimEphemeral(env, "k", 30)).resolves.toBe(true);
+  });
+
+  it("does not extend a claim that is still held", async () => {
+    await claimEphemeral(env, "k", 10);
+    vi.advanceTimersByTime(9_000);
+    await expect(claimEphemeral(env, "k", 600)).resolves.toBe(false);
+    vi.advanceTimersByTime(1_000);
+    await expect(claimEphemeral(env, "k", 10)).resolves.toBe(true);
+  });
+
+  it("is kept apart per key", async () => {
+    await expect(claimEphemeral(env, "a", 60)).resolves.toBe(true);
+    await expect(claimEphemeral(env, "b", 60)).resolves.toBe(true);
+    await expect(claimEphemeral(env, "a", 60)).resolves.toBe(false);
+  });
+
+  it("goes to exactly one of many simultaneous callers", async () => {
+    const all = await Promise.all(
+      Array.from({ length: 12 }, () => claimEphemeral(env, "k", 60)),
+    );
+    expect(all.filter(Boolean)).toHaveLength(1);
   });
 });

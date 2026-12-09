@@ -1,7 +1,7 @@
 import { encodeBase64Url } from "@pawl/crypto";
 
 import type { Env } from "../env";
-import { VERIFICATION_COOKIE } from "../lib/config";
+import { TAG_COOKIE, VERIFICATION_COOKIE } from "../lib/config";
 import { readCookie } from "../lib/cookie-read";
 import { hashToken } from "../lib/crypto";
 import {
@@ -12,7 +12,6 @@ import {
   type AppContext,
 } from "./shared";
 
-const TAG_COOKIE = "__Host-pawl_device";
 const DEVICE_ACCOUNTS = 3;
 const DEVICE_SECONDS = 60 * 60 * 24 * 365;
 const FLAGGED_MS = 15 * 60 * 1000;

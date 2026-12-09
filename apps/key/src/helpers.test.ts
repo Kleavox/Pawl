@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 
-import { displayHandle, freshChallengeUrl, oauthErrorMessage } from "./helpers";
+import {
+  displayHandle,
+  freshChallengeHere,
+  freshChallengeUrl,
+  oauthErrorMessage,
+} from "./helpers";
+import { safeReturnTo } from "./return-to";
 
 describe("displayHandle", () => {
   it("returns the username when present", () => {
@@ -56,5 +62,32 @@ describe("freshChallengeUrl", () => {
         freshChallengeUrl(origin, waiting, "/key/profile"),
       ).searchParams.get("returnTo"),
     ).toBe(waiting);
+  });
+});
+
+describe("freshChallengeHere", () => {
+  const origin = "https://pawl.test";
+
+  it("sends a guest on a page that carries a token through the check and back with the token", () => {
+    for (const page of ["/verify", "/reset", "/link-oauth", "/welcome"]) {
+      const sent = new URL(
+        freshChallengeHere({ origin, pathname: page, search: "?token=abc" }),
+      );
+      expect(sent.pathname).toBe("/challenge");
+      const back = sent.searchParams.get("returnTo");
+      expect(back, page).toBe(`${origin}${page}?token=abc`);
+      expect(safeReturnTo(back, { origin }), page).toBe(back);
+      expect(
+        new URL(safeReturnTo(back, { origin }) ?? "").searchParams.get("token"),
+        page,
+      ).toBe("abc");
+    }
+  });
+
+  it("keeps the page alone when it has no query", () => {
+    const sent = new URL(
+      freshChallengeHere({ origin, pathname: "/key/profile", search: "" }),
+    );
+    expect(sent.searchParams.get("returnTo")).toBe(`${origin}/key/profile`);
   });
 });

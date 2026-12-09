@@ -170,6 +170,107 @@ fn setting(name: &str) -> String {
     env::var(name).unwrap_or_default().trim().to_owned()
 }
 
+pub trait Remote {
+    fn migrate(&mut self) -> Result<(), String>;
+    fn sql(&mut self, sql: &str) -> Result<(), String>;
+    fn held(&mut self) -> Result<Vec<String>, String>;
+    fn deploy(&mut self, secrets: &BTreeMap<String, String>) -> Result<(), String>;
+}
+
+fn unset(secrets: &BTreeMap<String, String>, held: &[String]) -> Vec<&'static str> {
+    MADE.iter()
+        .chain(OUTSIDE.iter())
+        .copied()
+        .filter(|name| {
+            let sent = secrets
+                .get(*name)
+                .is_some_and(|value| !value.trim().is_empty());
+            !sent && !held.iter().any(|held| held == name)
+        })
+        .collect()
+}
+
+pub fn ship(
+    remote: &mut impl Remote,
+    outside: BTreeMap<String, String>,
+) -> Result<Vec<&'static str>, String> {
+    remote.migrate().map_err(|error| {
+        format!(
+            "d1 migrations apply failed. Nothing was deployed.
+{error}"
+        )
+    })?;
+    remote.sql(rotate::SEED_SQL)?;
+
+    let held = remote.held()?;
+    let made: BTreeMap<&'static str, String> = to_make(&held)
+        .into_iter()
+        .map(|name| (name, make(name)))
+        .collect();
+    let mut secrets = outside;
+    for (name, value) in &made {
+        secrets.insert((*name).to_owned(), value.clone());
+    }
+    let gone = unset(&secrets, &held);
+    if !gone.is_empty() {
+        return Err(format!(
+            "Refusing to deploy: {} would be missing from the Worker after the make step. Nothing was deployed.",
+            gone.join(", ")
+        ));
+    }
+    let names: Vec<&'static str> = made.keys().copied().collect();
+    if let Some(sql) = clock_for(&names) {
+        remote.sql(sql)?;
+    }
+    remote.deploy(&secrets)?;
+    Ok(names)
+}
+
+struct Live {
+    config_path: String,
+}
+
+impl Remote for Live {
+    fn migrate(&mut self) -> Result<(), String> {
+        status(&[
+            "d1",
+            "migrations",
+            "apply",
+            "DB",
+            "--remote",
+            "--config",
+            &self.config_path,
+        ])
+    }
+
+    fn sql(&mut self, sql: &str) -> Result<(), String> {
+        d1::run(sql, false)
+    }
+
+    fn held(&mut self) -> Result<Vec<String>, String> {
+        held_secrets(capture(&[
+            "secret", "list", "--name", WORKER, "--format", "json",
+        ]))
+    }
+
+    fn deploy(&mut self, secrets: &BTreeMap<String, String>) -> Result<(), String> {
+        let dir = scratch("secrets")?;
+        let secrets_file = dir.0.join("secrets.json");
+        write_private(
+            &secrets_file,
+            &serde_json::to_string(secrets).map_err(|error| error.to_string())?,
+        )?;
+        status(&[
+            "deploy",
+            "--strict",
+            "--config",
+            &self.config_path,
+            "--secrets-file",
+            &secrets_file.to_string_lossy(),
+        ])
+    }
+}
+
 pub fn run() -> Result<(), String> {
     let missing = missing_settings(|name| env::var(name).ok());
     if !missing.is_empty() {
@@ -206,57 +307,18 @@ pub fn run() -> Result<(), String> {
     fs::write(&config_file, format!("{config:#}\n")).map_err(|error| error.to_string())?;
     let config_path = config_file.to_string_lossy().into_owned();
 
-    status(&[
-        "d1",
-        "migrations",
-        "apply",
-        "DB",
-        "--remote",
-        "--config",
-        &config_path,
-    ])?;
-    d1::run(rotate::SEED_SQL, false)?;
-
-    let held = held_secrets(capture(&[
-        "secret", "list", "--name", WORKER, "--format", "json",
-    ]))?;
-    let made: BTreeMap<&str, String> = to_make(&held)
-        .into_iter()
-        .map(|name| (name, make(name)))
-        .collect();
-    if let Some(sql) = clock_for(&made.keys().copied().collect::<Vec<_>>()) {
-        d1::run(sql, false)?;
-    }
-
-    let mut secrets: BTreeMap<String, String> = OUTSIDE
+    let outside: BTreeMap<String, String> = OUTSIDE
         .iter()
         .map(|name| ((*name).to_owned(), setting(name)))
         .collect();
-    for (name, value) in &made {
-        secrets.insert((*name).to_owned(), value.clone());
-    }
-    let dir = scratch("secrets")?;
-    let secrets_file = dir.0.join("secrets.json");
-    write_private(
-        &secrets_file,
-        &serde_json::to_string(&secrets).map_err(|error| error.to_string())?,
-    )?;
-    status(&[
-        "deploy",
-        "--strict",
-        "--config",
-        &config_path,
-        "--secrets-file",
-        &secrets_file.to_string_lossy(),
-    ])?;
-    drop(dir);
+    let made = ship(&mut Live { config_path }, outside)?;
 
     if made.is_empty() {
         println!("The Worker already held every secret Pawl makes; none was replaced.");
     } else {
         println!(
             "Made and stored the secrets the Worker did not hold: {}.",
-            made.keys().copied().collect::<Vec<_>>().join(", ")
+            made.join(", ")
         );
     }
     println!("{}", promote_admin(&admin_email));
@@ -364,6 +426,166 @@ mod tests {
     fn leaves_the_rotation_clock_alone_when_it_makes_no_signing_key() {
         assert_eq!(clock_for(&[]), None);
         assert_eq!(clock_for(&["OIDC_SUB_SECRET", "IP_HASH_SECRET"]), None);
+    }
+
+    #[derive(Default)]
+    struct Fake {
+        held: Vec<String>,
+        fail_migrate: bool,
+        fail_sql: Option<&'static str>,
+        fail_deploy: bool,
+        calls: Vec<String>,
+        deployed: Vec<BTreeMap<String, String>>,
+    }
+
+    impl Remote for Fake {
+        fn migrate(&mut self) -> Result<(), String> {
+            self.calls.push("migrate".into());
+            if self.fail_migrate {
+                return Err("wrangler d1 migrations apply exited with exit status: 1.".into());
+            }
+            Ok(())
+        }
+
+        fn sql(&mut self, sql: &str) -> Result<(), String> {
+            let name = if sql == rotate::SEED_SQL {
+                "seed"
+            } else if sql == rotate::ROTATED_SQL {
+                "clock"
+            } else {
+                "sql"
+            };
+            self.calls.push(name.into());
+            if self.fail_sql == Some(name) {
+                return Err(format!("wrangler exited with {name}."));
+            }
+            Ok(())
+        }
+
+        fn held(&mut self) -> Result<Vec<String>, String> {
+            self.calls.push("held".into());
+            Ok(self.held.clone())
+        }
+
+        fn deploy(&mut self, secrets: &BTreeMap<String, String>) -> Result<(), String> {
+            self.calls.push("deploy".into());
+            if self.fail_deploy {
+                return Err("wrangler deploy exited with exit status: 1.".into());
+            }
+            self.deployed.push(secrets.clone());
+            Ok(())
+        }
+    }
+
+    fn outside() -> BTreeMap<String, String> {
+        OUTSIDE
+            .iter()
+            .map(|name| ((*name).to_owned(), format!("value of {name}")))
+            .collect()
+    }
+
+    #[test]
+    fn migrates_seeds_makes_and_deploys_in_that_order_with_every_secret_present() {
+        let mut fake = Fake::default();
+        let made = ship(&mut fake, outside()).unwrap();
+        assert_eq!(fake.calls, ["migrate", "seed", "held", "clock", "deploy"]);
+        let mut every = MADE.to_vec();
+        every.sort_unstable();
+        assert_eq!(made, every);
+        let sent = &fake.deployed[0];
+        for name in MADE.iter().chain(OUTSIDE.iter()) {
+            assert!(
+                sent.get(*name).is_some_and(|value| !value.is_empty()),
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn replaces_no_secret_the_worker_already_holds() {
+        let mut fake = Fake {
+            held: MADE.iter().map(|name| (*name).to_owned()).collect(),
+            ..Fake::default()
+        };
+        let made = ship(&mut fake, outside()).unwrap();
+        assert!(made.is_empty());
+        assert_eq!(fake.calls, ["migrate", "seed", "held", "deploy"]);
+        let sent = &fake.deployed[0];
+        assert!(MADE.iter().all(|name| !sent.contains_key(*name)));
+        assert_eq!(sent.len(), OUTSIDE.len());
+    }
+
+    #[test]
+    fn refuses_and_runs_nothing_after_a_failed_migration_and_names_it() {
+        let mut fake = Fake {
+            fail_migrate: true,
+            ..Fake::default()
+        };
+        let error = ship(&mut fake, outside()).unwrap_err();
+        assert_eq!(fake.calls, ["migrate"]);
+        assert!(error.contains("d1 migrations apply failed"), "{error}");
+        assert!(error.contains("Nothing was deployed"), "{error}");
+        assert!(error.contains("exit status: 1"), "{error}");
+        assert!(fake.deployed.is_empty());
+    }
+
+    #[test]
+    fn refuses_to_deploy_when_a_required_secret_is_missing_after_the_make_step() {
+        for gone in OUTSIDE {
+            let mut settings = outside();
+            settings.remove(gone);
+            let mut fake = Fake::default();
+            let error = ship(&mut fake, settings).unwrap_err();
+            assert!(error.contains(gone), "{error}");
+            assert!(error.contains("Nothing was deployed"), "{error}");
+            assert_eq!(fake.calls, ["migrate", "seed", "held"], "{gone}");
+            assert!(fake.deployed.is_empty());
+        }
+    }
+
+    #[test]
+    fn counts_a_secret_set_to_nothing_as_missing() {
+        for blank in ["", "   "] {
+            let mut settings = outside();
+            settings.insert("RESEND_API_KEY".into(), blank.into());
+            let mut fake = Fake::default();
+            let error = ship(&mut fake, settings).unwrap_err();
+            assert!(error.contains("RESEND_API_KEY"), "{error}");
+            assert_eq!(fake.calls, ["migrate", "seed", "held"]);
+        }
+    }
+
+    #[test]
+    fn counts_a_secret_the_worker_holds_as_present_even_when_it_is_not_resent() {
+        let mut settings = outside();
+        settings.remove("GITHUB_CLIENT_ID");
+        let mut fake = Fake {
+            held: vec!["GITHUB_CLIENT_ID".into()],
+            ..Fake::default()
+        };
+        assert!(ship(&mut fake, settings).is_ok());
+        assert_eq!(fake.calls.last().unwrap(), "deploy");
+    }
+
+    #[test]
+    fn stops_at_the_first_step_that_fails() {
+        for (step, expected) in [
+            ("seed", vec!["migrate", "seed"]),
+            ("clock", vec!["migrate", "seed", "held", "clock"]),
+        ] {
+            let mut fake = Fake {
+                fail_sql: Some(step),
+                ..Fake::default()
+            };
+            assert!(ship(&mut fake, outside()).is_err(), "{step}");
+            assert_eq!(fake.calls, expected, "{step}");
+            assert!(fake.deployed.is_empty(), "{step}");
+        }
+        let mut fake = Fake {
+            fail_deploy: true,
+            ..Fake::default()
+        };
+        assert!(ship(&mut fake, outside()).unwrap_err().contains("deploy"));
     }
 
     #[test]

@@ -13,7 +13,7 @@ export async function sendVerificationEmail(
   const url = new URL("/verify", env.PUBLIC_ORIGIN);
   url.searchParams.set("token", token);
 
-  await sendEmail(env, "[pass email]", {
+  await sendEmail(env, "[email]", {
     to: email,
     subject: "Verify your Pawl account",
     html: accountEmail(
@@ -35,7 +35,7 @@ export async function sendPasswordResetEmail(
   const url = new URL("/reset", env.PUBLIC_ORIGIN);
   url.searchParams.set("token", token);
 
-  await sendEmail(env, "[pass email]", {
+  await sendEmail(env, "[email]", {
     to: email,
     subject: "Reset your Pawl password",
     html: accountEmail(
@@ -59,7 +59,7 @@ export async function sendOAuthLinkEmail(
   url.searchParams.set("token", token);
   const providerLabel = provider === "google" ? "Google" : "GitHub";
 
-  await sendEmail(env, "[pass email]", {
+  await sendEmail(env, "[email]", {
     to: email,
     subject: `Confirm linking ${providerLabel} to your Pawl account`,
     html: accountEmail(
@@ -93,7 +93,7 @@ export async function sendNewDeviceEmail(
   const when = sighting.when.toISOString();
   const url = new URL("/key/devices", env.PUBLIC_ORIGIN).toString();
 
-  await sendEmail(env, "[pass device]", {
+  await sendEmail(env, "[device]", {
     to: email,
     subject: "New sign-in to your Pawl key",
     text: [

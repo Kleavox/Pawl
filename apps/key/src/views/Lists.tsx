@@ -135,6 +135,16 @@ function SectionFrame(props: {
   );
 }
 
+export function useReadAgain(
+  list: { items: unknown; failed: string | null; reload: () => void },
+  open: boolean,
+): void {
+  useEffect(() => {
+    const loading = list.items === undefined && list.failed === null;
+    if (open && !loading) list.reload();
+  }, [open]);
+}
+
 export function foldAway(
   row: HTMLElement | null,
   remove: () => void,

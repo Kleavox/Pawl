@@ -4,7 +4,6 @@ node_modules/
 .pnpm-store/
 .agents/
 .dev.vars
-/estate.json
 .env
 .env.*
 !.env.example
@@ -19,10 +18,6 @@ coverage/
 # Playwright
 test-results/
 playwright-report/
-
-# Go
-bin/
-coverage.out
 
 # Rust
 target/

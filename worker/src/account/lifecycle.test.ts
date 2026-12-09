@@ -207,7 +207,7 @@ describe("AccountLifecycle", () => {
     });
 
     expect(result).toEqual({ kind: "deleted" });
-    expect(logged.mock.calls).toEqual([["[pass audit]", "Error"]]);
+    expect(logged.mock.calls).toEqual([["[audit]", "Error"]]);
   });
 
   it("does not overwrite an existing verifier through the setup path", async () => {

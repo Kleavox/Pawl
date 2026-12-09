@@ -1,7 +1,8 @@
 use base64::Engine;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use p256::SecretKey;
-use p256::elliptic_curve::sec1::ToEncodedPoint;
+use p256::elliptic_curve::Generate;
+use p256::elliptic_curve::sec1::ToSec1Point;
 use p256::pkcs8::EncodePrivateKey;
 use rand_core::{OsRng, RngCore};
 use sha2::{Digest, Sha256};
@@ -12,7 +13,7 @@ pub struct Generated {
     pub kid: String,
 }
 
-pub const HINT: &str = "OIDC_KEY_A belongs in a fresh setup only: store it with `pnpm exec wrangler secret put OIDC_KEY_A --name pawl` when the Worker holds no signing key, and OIDC_SUB_SECRET likewise. To replace a key later use `pawl keys rotate`, or put a key by hand in the next slot only (the one after settings.signing_slot), never in a slot that signs or is still published. Keep no other copy.";
+pub const HINT: &str = "OIDC_KEY_A belongs in a fresh setup only: store it with `pnpm exec wrangler secret put OIDC_KEY_A --name pawl` when the Worker holds no signing key, and OIDC_SUB_SECRET likewise. To replace a key later use `pawl keys rotate`, or put a key by hand in the next slot only (the one after settings.signing_slot), never in a slot that signs or is still published, and run `pawl keys placed` right after it, which starts the 24 hour rest so `pawl keys rotate` cannot move the pointer to a key published only minutes ago. Keep no other copy.";
 
 pub fn secret() -> String {
     let mut bytes = [0u8; 32];
@@ -30,11 +31,11 @@ fn thumbprint(x: &[u8], y: &[u8]) -> String {
 }
 
 pub fn generate() -> Generated {
-    let key = SecretKey::random(&mut OsRng);
+    let key = SecretKey::generate();
     let der = key
         .to_pkcs8_der()
         .expect("a fresh P-256 key encodes as PKCS#8");
-    let point = key.public_key().to_encoded_point(false);
+    let point = key.public_key().to_sec1_point(false);
     Generated {
         signing_key: STANDARD.encode(der.as_bytes()),
         sub_secret: secret(),
@@ -74,6 +75,12 @@ mod tests {
         assert!(HINT.contains("next slot"));
         assert!(HINT.contains("pawl keys rotate"));
         assert!(!HINT.contains("any slot"));
+    }
+
+    #[test]
+    fn tells_the_owner_to_start_the_rest_right_after_a_key_is_put_by_hand() {
+        assert!(HINT.contains("pawl keys placed"));
+        assert!(HINT.contains("24 hour rest"));
     }
 
     #[test]

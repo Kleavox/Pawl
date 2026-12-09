@@ -25,6 +25,6 @@ describe("safeAudit", () => {
       request: new Request("https://pawl.product.test/"),
     });
 
-    expect(logged.mock.calls).toEqual([["[pass audit]", "TypeError"]]);
+    expect(logged.mock.calls).toEqual([["[audit]", "TypeError"]]);
   });
 });

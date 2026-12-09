@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { hashToken } from "./crypto";
+import { encodeBase64Url } from "@pawl/crypto";
+import { hashSecret, hashToken, hmac } from "./crypto";
 import { fakeOtpDb } from "./otp-db.testkit";
 import { issueOtp, REST_MS, secondsResting, verifyOtp } from "./otp";
 
@@ -306,13 +307,62 @@ describe("otp", () => {
     ).not.toContain("a@example.com");
   });
 
-  it("does not store a hash of the bare code, so one table cannot cover every account", async () => {
+  it("stores a keyed hash of the code under its own key, so no table of digits can be worked out without the server's secret", async () => {
     const { env, sqlite } = fakeEnv();
     const code = await issueOtp(env, "a@example.com");
     const stored = codes(sqlite)[0]!;
+    const keyed = encodeBase64Url(
+      await hmac(hashSecret(env), `otp ${stored.key} ${code}`),
+    );
 
+    expect(stored.code_hash).toBe(keyed);
     expect(stored.code_hash).not.toBe(await hashToken(code));
-    expect(stored.code_hash).toBe(await hashToken(`a@example.com:${code}`));
+    expect(stored.code_hash).not.toBe(await hashToken(`a@example.com:${code}`));
+  });
+
+  it("cannot be matched by trying every six digit code against a stolen table without the secret", async () => {
+    const { env, sqlite } = fakeEnv();
+    env.IP_HASH_SECRET = "the-server-secret";
+    const code = await issueOtp(env, "a@example.com");
+    const stored = codes(sqlite)[0]!;
+
+    const plain: string[] = [];
+    for (let digits = 0; digits < 1000; digits += 1) {
+      const guess = String(digits).padStart(6, "0");
+      plain.push(
+        await hashToken(guess),
+        await hashToken(`a@example.com:${guess}`),
+        await hashToken(`otp ${stored.key} ${guess}`),
+      );
+    }
+    plain.push(
+      await hashToken(code),
+      await hashToken(`otp ${stored.key} ${code}`),
+    );
+    expect(plain).not.toContain(stored.code_hash);
+  });
+
+  it("refuses a correct code under a different server secret", async () => {
+    const { env } = fakeEnv();
+    env.IP_HASH_SECRET = "one";
+    const code = await issueOtp(env, "a@example.com");
+
+    const other = { ...env, IP_HASH_SECRET: "two" } as Env;
+    expect(await verifyOtp(other, "a@example.com", code)).toMatchObject({
+      status: "wrong",
+    });
+    expect(await verifyOtp(env, "a@example.com", code)).toEqual({
+      status: "ok",
+    });
+  });
+
+  it("will not issue a code in production with no secret, rather than hash it under a name anyone can read", async () => {
+    const { env } = fakeEnv();
+    env.ENVIRONMENT = "production";
+
+    await expect(issueOtp(env, "a@example.com")).rejects.toThrow(
+      "IP_HASH_SECRET is required in production",
+    );
   });
 
   it("refuses a record lifted from one email's key onto another's, even with the right code", async () => {

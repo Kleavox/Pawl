@@ -20,6 +20,49 @@ describe("safeReturnTo", () => {
     );
   });
 
+  it("returns a guest to the page that sent them through the human check, with the token or state its query carries", () => {
+    for (const page of ["/reset", "/verify", "/welcome", "/link-oauth"]) {
+      const expected = `https://pawl.example.test${page}`;
+      expect(safeReturnTo(page, live), page).toBe(expected);
+      expect(safeReturnTo(`${expected}?token=abc&x=1`, live), page).toBe(
+        `${expected}?token=abc&x=1`,
+      );
+      expect(safeReturnTo(`${page}?token=abc`, live), page).toBe(
+        `${expected}?token=abc`,
+      );
+      expect(safeReturnTo(`${expected}?token=abc#fragment`, live), page).toBe(
+        `${expected}?token=abc`,
+      );
+      expect(safeReturnTo(`${expected}#fragment`, live), page).toBe(expected);
+      expect(
+        safeReturnTo(`https://other.example.test${page}`, live),
+        page,
+      ).toBeNull();
+    }
+  });
+
+  it("accepts only those exact pages, never one near them or the check itself", () => {
+    for (const value of [
+      "/reset/",
+      "/reset/x",
+      "/resets",
+      "/Reset",
+      "/verify.html",
+      "/welcome/..//x",
+      "/link-oauth/x",
+      "/%72eset",
+      "/reset%2F",
+      "/challenge",
+      "/challenge?scope=fresh",
+      "/api/challenge",
+      "//reset",
+      "//attacker.example/reset",
+      "/\reset",
+    ]) {
+      expect(safeReturnTo(value, live), value).toBeNull();
+    }
+  });
+
   it("keeps the local origin's own port", () => {
     expect(safeReturnTo("/oauth/authorize?x=1", local)).toBe(
       "http://localhost:8787/oauth/authorize?x=1",

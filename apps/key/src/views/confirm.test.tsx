@@ -373,7 +373,7 @@ describe("the safety catch in the account", () => {
     expect(revokes()).toBe(2);
   });
 
-  it("follows an ended pass when the code is checked, instead of locking the code", async () => {
+  it("follows an ended session when the code is checked, instead of locking the code", async () => {
     serve(async () => {
       throw new ApiError("Sign in first.", 401, "unauthorized");
     });
@@ -387,7 +387,7 @@ describe("the safety catch in the account", () => {
     expect(revokes()).toBe(1);
   });
 
-  it("follows an ended pass when the code could not be sent", async () => {
+  it("follows an ended session when the code could not be sent", async () => {
     serve();
     vi.mocked(apiFetch).mockImplementation(async (path: string) => {
       if (path === START)

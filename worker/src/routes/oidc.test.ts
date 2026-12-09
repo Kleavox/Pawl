@@ -27,7 +27,7 @@ import {
   type TestDb,
 } from "../oidc/db.testkit";
 import { sessionSid } from "../oidc/claims";
-import { findGrant } from "../oidc/grants";
+import { findGrant, revokeGrantFor } from "../oidc/grants";
 import { importSigningKey, signJwt, type SigningKey } from "../oidc/jose";
 import { loadSigningKey } from "../oidc/keys";
 import { mintAccessToken } from "../oidc/tokens";
@@ -184,6 +184,48 @@ async function signedInAuthorize(
   );
 }
 
+const FORM = "application/x-www-form-urlencoded";
+
+function postAuthorize(
+  body: string,
+  options: {
+    cookie?: string;
+    contentType?: string;
+    query?: string;
+    override?: Partial<Env>;
+  } = {},
+) {
+  return call(
+    `/oauth/authorize${options.query ?? ""}`,
+    {
+      method: "POST",
+      headers: {
+        "content-type": options.contentType ?? FORM,
+        ...(options.cookie ? { cookie: options.cookie } : {}),
+      },
+      body,
+    },
+    options.override,
+  );
+}
+
+function authorizeBy(way: "GET" | "POST", query: string, cookie?: string) {
+  return way === "GET"
+    ? call(
+        `/oauth/authorize?${query}`,
+        cookie ? { headers: { cookie } } : undefined,
+      )
+    : postAuthorize(query, { cookie });
+}
+
+function codeCount(): number {
+  return (
+    db.sqlite.prepare("SELECT COUNT(*) AS n FROM oauth_codes").get() as {
+      n: number;
+    }
+  ).n;
+}
+
 function location(response: Response): URL {
   return new URL(response.headers.get("location") ?? "about:blank");
 }
@@ -233,6 +275,7 @@ async function exchange(options: {
   verifier?: string;
   redirectUri?: string;
   secret?: string | null;
+  origin?: string;
 }) {
   const client = options.client ?? "notes";
   const code = options.code ?? (await codeFor(client));
@@ -251,6 +294,7 @@ async function exchange(options: {
   };
   if (secret) headers.authorization = basic(client, secret);
   else form.set("client_id", client);
+  if (options.origin !== undefined) headers.origin = options.origin;
   return call("/oauth/token", {
     method: "POST",
     headers,
@@ -261,6 +305,7 @@ async function exchange(options: {
 async function refreshResponse(
   token: string,
   client: ClientId = "docs-access",
+  scope?: string,
 ) {
   return call("/oauth/token", {
     method: "POST",
@@ -274,6 +319,7 @@ async function refreshResponse(
     body: new URLSearchParams({
       grant_type: "refresh_token",
       refresh_token: token,
+      ...(scope === undefined ? {} : { scope }),
     }).toString(),
   });
 }
@@ -347,6 +393,7 @@ describe("discovery", () => {
       backchannel_logout_session_supported: true,
       response_types_supported: ["code"],
       response_modes_supported: ["query"],
+      request_parameter_supported: false,
       request_uri_parameter_supported: false,
       grant_types_supported: ["authorization_code", "refresh_token"],
       subject_types_supported: ["public", "pairwise"],
@@ -358,6 +405,13 @@ describe("discovery", () => {
         "email",
         "email_verified",
         "preferred_username",
+        "auth_time",
+        "sid",
+        "iss",
+        "aud",
+        "exp",
+        "iat",
+        "nonce",
       ],
       token_endpoint_auth_methods_supported: [
         "client_secret_basic",
@@ -365,6 +419,29 @@ describe("discovery", () => {
         "none",
       ],
     });
+  });
+
+  it("names every claim an ID token carries", async () => {
+    const { claims_supported: named } = (await (
+      await call("/.well-known/openid-configuration")
+    ).json()) as { claims_supported: string[] };
+    const body = (await (await exchange({ client: "docs-access" })).json()) as {
+      id_token: string;
+    };
+    const carried = Object.keys(payloadOf(body.id_token));
+    expect(carried).toEqual(
+      expect.arrayContaining(["iss", "aud", "exp", "iat", "nonce", "sid"]),
+    );
+    expect(carried).toEqual(expect.arrayContaining(["auth_time", "sub"]));
+    for (const claim of carried) expect(named, claim).toContain(claim);
+  });
+
+  it("does not take a request object or a request uri", async () => {
+    const config = (await (
+      await call("/.well-known/openid-configuration")
+    ).json()) as Record<string, unknown>;
+    expect(config.request_parameter_supported).toBe(false);
+    expect(config.request_uri_parameter_supported).toBe(false);
   });
 
   it("serves no connect or subjects endpoint, so consent is authorize's alone", async () => {
@@ -401,6 +478,17 @@ describe("jwks", () => {
     expect(((await response.json()) as { code: string }).code).toBe(
       "signing_key_unavailable",
     );
+  });
+
+  it("logs only the name of the failure when no key exists, never its message", async () => {
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    await call("/oauth/jwks.json", undefined, {
+      ENVIRONMENT: "development",
+      OIDC_KEY_A: undefined,
+    });
+    const lines = logged.mock.calls.filter(([tag]) => tag === "[jwks]");
+    logged.mockRestore();
+    expect(lines).toEqual([["[jwks]", "Error"]]);
   });
 });
 
@@ -566,6 +654,436 @@ describe("/oauth/authorize", () => {
     expect(target.origin + target.pathname).toBe(DES_CB);
     expect(target.searchParams.get("code")).toBeTruthy();
     expect(target.searchParams.get("state")).toBe("s-1");
+  });
+});
+
+describe("/oauth/authorize by POST", () => {
+  it("hands a signed-in person's first-party client a code, as GET does, and the code works", async () => {
+    const cookie = await cookieFor();
+    const got = await call(`/oauth/authorize?${authorizeQuery("notes")}`, {
+      headers: { cookie },
+    });
+    const posted = await postAuthorize(authorizeQuery("notes"), { cookie });
+    expect(posted.status).toBe(got.status);
+    const target = location(posted);
+    expect(target.origin + target.pathname).toBe(DES_CB);
+    expect(target.searchParams.get("state")).toBe("s-1");
+    expect(target.searchParams.get("iss")).toBe(ISSUER);
+    const code = target.searchParams.get("code") ?? "";
+    expect(code).toBeTruthy();
+    expect((await exchange({ code })).status).toBe(200);
+  });
+
+  it("gives every other answer the very redirect GET gives", async () => {
+    const cookie = await cookieFor();
+    const cases: [string, ClientId, Record<string, string>, boolean][] = [
+      ["a signed-out person", "notes", {}, false],
+      ["prompt=none, signed out", "notes", { prompt: "none" }, false],
+      ["prompt=none, no consent yet", "docs-access", { prompt: "none" }, true],
+      [
+        "plain PKCE",
+        "notes",
+        { code_challenge_method: "plain", code_challenge: VERIFIER },
+        true,
+      ],
+      ["response_type token", "notes", { response_type: "token" }, true],
+      ["a scope not allowed", "notes", { scope: "openid admin" }, true],
+      ["a bad max_age", "notes", { max_age: "soon" }, true],
+      ["prompt=none login", "notes", { prompt: "none login" }, true],
+    ];
+    for (const [label, client, params, signedIn] of cases) {
+      const query = authorizeQuery(client, params);
+      const who = signedIn ? cookie : undefined;
+      const got = await authorizeBy("GET", query, who);
+      const posted = await authorizeBy("POST", query, who);
+      expect(posted.status, label).toBe(got.status);
+      expect(posted.headers.get("location"), label).toBe(
+        got.headers.get("location"),
+      );
+      expect(posted.headers.get("location"), label).not.toBeNull();
+    }
+  });
+
+  it("shows a third-party client's consent page, the page GET shows", async () => {
+    const cookie = await cookieFor();
+    const got = await call(
+      `/oauth/authorize?${authorizeQuery("docs-access")}`,
+      {
+        headers: { cookie },
+      },
+    );
+    const posted = await postAuthorize(authorizeQuery("docs-access"), {
+      cookie,
+    });
+    expect(posted.status).toBe(200);
+    expect(posted.headers.get("content-security-policy")).toBe(
+      got.headers.get("content-security-policy"),
+    );
+    expect(await posted.text()).toBe(await got.text());
+  });
+
+  it("sends an unregistered redirect and an unknown client to the bad-request page, never a redirect", async () => {
+    const cookie = await cookieFor();
+    await expectBadRequestPage(
+      await postAuthorize(
+        authorizeQuery("notes", { redirect_uri: "https://evil.test/cb" }),
+        { cookie },
+      ),
+      "evil",
+    );
+    await expectBadRequestPage(
+      await postAuthorize(authorizeQuery("notes", { client_id: "nobody" }), {
+        cookie,
+      }),
+      "nobody",
+    );
+    for (const [label, uri] of Object.entries(NEAR_MISSES)) {
+      await expectBadRequestPage(
+        await postAuthorize(authorizeQuery("notes", { redirect_uri: uri }), {
+          cookie,
+        }),
+        label,
+      );
+    }
+  });
+
+  it("reads the body and nothing in the query string", async () => {
+    const cookie = await cookieFor();
+    await expectBadRequestPage(
+      await postAuthorize("", {
+        cookie,
+        query: `?${authorizeQuery("notes")}`,
+      }),
+      "query only",
+    );
+    const widened = await postAuthorize(authorizeQuery("notes"), {
+      cookie,
+      query: "?redirect_uri=https%3A%2F%2Fevil.test%2Fcb&prompt=login",
+    });
+    const target = location(widened);
+    expect(target.origin + target.pathname).toBe(DES_CB);
+    expect(target.searchParams.get("code")).toBeTruthy();
+  });
+
+  it("reads only a form-encoded body, whatever its charset", async () => {
+    const cookie = await cookieFor();
+    const query = authorizeQuery("notes");
+    const json = JSON.stringify(Object.fromEntries(new URLSearchParams(query)));
+    for (const [label, body, contentType] of [
+      ["JSON", json, "application/json"],
+      ["plain text", query, "text/plain"],
+      ["multipart", query, "multipart/form-data; boundary=x"],
+    ] as const) {
+      await expectBadRequestPage(
+        await postAuthorize(body, { cookie, contentType }),
+        label,
+      );
+    }
+    for (const contentType of [
+      "application/x-www-form-urlencodedx",
+      "application/x-www-form-urlencoded-extra",
+      "text/application/x-www-form-urlencoded",
+      "application/x-www-form-urlencoded, text/plain",
+      "",
+    ]) {
+      await expectBadRequestPage(
+        await postAuthorize(query, { cookie, contentType }),
+        contentType,
+      );
+    }
+    for (const contentType of [
+      "Application/X-WWW-Form-Urlencoded; charset=UTF-8",
+      " application/x-www-form-urlencoded ;charset=utf-8",
+      "application/x-www-form-urlencoded",
+    ]) {
+      const response = await postAuthorize(query, { cookie, contentType });
+      expect(
+        location(response).searchParams.get("code"),
+        contentType,
+      ).toBeTruthy();
+    }
+  });
+
+  it("reads a body of up to 16 KiB, and answers a larger one with the bad-request page", async () => {
+    const cookie = await cookieFor();
+    const base = `${authorizeQuery("notes")}&pad=`;
+    const sized = (bytes: number) => base + "a".repeat(bytes - base.length);
+    const full = await postAuthorize(sized(16 * 1024), { cookie });
+    expect(location(full).searchParams.get("code")).toBeTruthy();
+    await expectBadRequestPage(
+      await postAuthorize(sized(16 * 1024 + 1), { cookie }),
+      "one byte over",
+    );
+    await expectBadRequestPage(
+      await postAuthorize(sized(2 * 1024 * 1024), { cookie }),
+      "two megabytes",
+    );
+  });
+
+  it("stops reading a streamed body as soon as it is past the limit", async () => {
+    let pulled = 0;
+    const chunk = new TextEncoder().encode("a".repeat(4096));
+    const body = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        pulled += 1;
+        if (pulled > 1000) controller.close();
+        else controller.enqueue(chunk);
+      },
+    });
+    const response = await call("/oauth/authorize", {
+      method: "POST",
+      headers: { "content-type": FORM, cookie: await cookieFor() },
+      body,
+      duplex: "half",
+    } as RequestInit);
+    await expectBadRequestPage(response, "streamed");
+    expect(pulled).toBeLessThan(20);
+  });
+
+  it("decodes a body as UTF-8", async () => {
+    const response = await postAuthorize(
+      authorizeQuery("notes", { state: "café ☕", prompt: "none" }),
+    );
+    expect(location(response).searchParams.get("state")).toBe("café ☕");
+  });
+
+  it("sends a rate-limited POST back to the app that asked, and answers 429 when it names none", async () => {
+    const spent = {
+      AUTHORIZE_RATE_LIMIT: { limit: async () => ({ success: false }) },
+    } as unknown as Partial<Env>;
+    const back = await postAuthorize(
+      authorizeQuery("notes", { prompt: "none" }),
+      { override: spent },
+    );
+    expect(back.status).toBe(302);
+    const target = location(back);
+    expect(target.origin + target.pathname).toBe(DES_CB);
+    expect(target.searchParams.get("error")).toBe("temporarily_unavailable");
+    expect(target.searchParams.get("state")).toBe("s-1");
+    expect(target.searchParams.get("iss")).toBe(ISSUER);
+    const stranger = await postAuthorize(
+      authorizeQuery("notes", { client_id: "nobody" }),
+      { override: spent },
+    );
+    expect(stranger.status).toBe(429);
+  });
+});
+
+describe("a repeated parameter", () => {
+  const WAYS = ["GET", "POST"] as const;
+
+  function repeated(
+    name: string,
+    values: string[],
+    client: ClientId = "notes",
+  ) {
+    const query = new URLSearchParams(authorizeQuery(client));
+    query.delete(name);
+    for (const value of values) query.append(name, value);
+    return query.toString();
+  }
+
+  it("is refused to the client as invalid_request, with the state kept and no code given", async () => {
+    const cookie = await cookieFor();
+    const twice: Record<string, string> = {
+      state: "s-1",
+      scope: "openid email profile",
+      nonce: "n-1",
+      code_challenge: challenge,
+      code_challenge_method: "S256",
+      response_type: "code",
+      prompt: "none",
+      max_age: "60",
+      pawl_reauth: "1.x",
+      colour: "red",
+    };
+    for (const way of WAYS) {
+      for (const [name, value] of Object.entries(twice)) {
+        const label = `${way} ${name}`;
+        for (const who of [cookie, undefined]) {
+          const response = await authorizeBy(
+            way,
+            repeated(name, [value, value]),
+            who,
+          );
+          expect(response.status, label).toBe(302);
+          const target = location(response);
+          expect(target.origin + target.pathname, label).toBe(DES_CB);
+          expect(target.searchParams.get("error"), label).toBe(
+            "invalid_request",
+          );
+          expect(target.searchParams.get("iss"), label).toBe(ISSUER);
+          expect(target.searchParams.get("state"), label).toBe("s-1");
+          expect(target.searchParams.has("code"), label).toBe(false);
+        }
+      }
+    }
+    expect(codeCount()).toBe(0);
+  });
+
+  it("is refused when the two values differ, whichever comes first", async () => {
+    for (const way of WAYS) {
+      for (const values of [
+        ["openid", "openid email"],
+        ["openid email", "openid"],
+      ]) {
+        const response = await authorizeBy(
+          way,
+          repeated("scope", values),
+          await cookieFor(),
+        );
+        expect(location(response).searchParams.get("error"), way).toBe(
+          "invalid_request",
+        );
+      }
+    }
+    expect(codeCount()).toBe(0);
+  });
+
+  it("is not trusted for the client or the redirect: the bad-request page, never a redirect", async () => {
+    const cookie = await cookieFor();
+    const cases: [string, string][] = [
+      ["client_id twice", repeated("client_id", ["notes", "notes"])],
+      [
+        "another client second",
+        repeated("client_id", ["notes", "docs-access"]),
+      ],
+      ["another client first", repeated("client_id", ["docs-access", "notes"])],
+      ["an unknown client first", repeated("client_id", ["nobody", "notes"])],
+      ["redirect_uri twice", repeated("redirect_uri", [DES_CB, DES_CB])],
+      [
+        "an evil redirect second",
+        repeated("redirect_uri", [DES_CB, "https://evil.test/cb"]),
+      ],
+      [
+        "an evil redirect first",
+        repeated("redirect_uri", ["https://evil.test/cb", DES_CB]),
+      ],
+    ];
+    for (const way of WAYS) {
+      for (const [label, query] of cases) {
+        await expectBadRequestPage(
+          await authorizeBy(way, query, cookie),
+          `${way} ${label}`,
+        );
+      }
+    }
+    expect(codeCount()).toBe(0);
+  });
+
+  it("is refused on the consent a page carries, and grants nothing", async () => {
+    const response = await call("/oauth/consent", {
+      method: "POST",
+      headers: {
+        "content-type": FORM,
+        origin: ISSUER,
+        cookie: await cookieFor(),
+      },
+      body: new URLSearchParams({
+        request: repeated("scope", ["openid", "openid"], "docs-access"),
+        decision: "allow",
+      }).toString(),
+    });
+    expect(response.status).toBe(302);
+    expect(location(response).searchParams.get("error")).toBe(
+      "invalid_request",
+    );
+    expect(await findGrant(env, "user-1", "docs-access")).toBeNull();
+    expect(codeCount()).toBe(0);
+  });
+
+  it("is not a repeat when the names only look alike", async () => {
+    const query = new URLSearchParams(authorizeQuery("notes"));
+    query.append("Scope", "email");
+    query.append("scope ", "email");
+    const response = await authorizeBy(
+      "GET",
+      query.toString(),
+      await cookieFor(),
+    );
+    expect(location(response).searchParams.get("code")).toBeTruthy();
+  });
+});
+
+describe("a request object", () => {
+  const OBJECT = "eyJhbGciOiJub25lIn0.e30.";
+  const ADDRESS = "https://des.product.test/request.jwt";
+
+  it.each([
+    ["request", OBJECT, "request_not_supported"],
+    ["request", "", "request_not_supported"],
+    ["request_uri", ADDRESS, "request_uri_not_supported"],
+    ["request_uri", "", "request_uri_not_supported"],
+  ])(
+    "named by %s=%j is answered %s, by GET and by POST, signed in or not",
+    async (name, value, error) => {
+      const cookie = await cookieFor();
+      for (const way of ["GET", "POST"] as const) {
+        for (const who of [cookie, undefined]) {
+          const response = await authorizeBy(
+            way,
+            authorizeQuery("notes", { [name]: value }),
+            who,
+          );
+          expect(response.status, way).toBe(302);
+          const target = location(response);
+          expect(target.origin + target.pathname, way).toBe(DES_CB);
+          expect(target.searchParams.get("error"), way).toBe(error);
+          expect(target.searchParams.get("state"), way).toBe("s-1");
+          expect(target.searchParams.get("iss"), way).toBe(ISSUER);
+          expect(target.searchParams.has("code"), way).toBe(false);
+        }
+      }
+      expect(codeCount()).toBe(0);
+    },
+  );
+
+  it("is answered request_not_supported when a request uri comes with it", async () => {
+    const response = await authorizeBy(
+      "POST",
+      authorizeQuery("notes", { request: OBJECT, request_uri: ADDRESS }),
+      await cookieFor(),
+    );
+    expect(location(response).searchParams.get("error")).toBe(
+      "request_not_supported",
+    );
+  });
+
+  it("is never answered by a redirect to an address the client did not register", async () => {
+    for (const name of ["request", "request_uri"]) {
+      for (const way of ["GET", "POST"] as const) {
+        await expectBadRequestPage(
+          await authorizeBy(
+            way,
+            authorizeQuery("notes", {
+              [name]: OBJECT,
+              redirect_uri: "https://evil.test/cb",
+            }),
+            await cookieFor(),
+          ),
+          `${way} ${name}`,
+        );
+      }
+    }
+  });
+
+  it("does not let a consent carry one", async () => {
+    const response = await call("/oauth/consent", {
+      method: "POST",
+      headers: {
+        "content-type": FORM,
+        origin: ISSUER,
+        cookie: await cookieFor(),
+      },
+      body: new URLSearchParams({
+        request: authorizeQuery("docs-access", { request: OBJECT }),
+        decision: "allow",
+      }).toString(),
+    });
+    expect(location(response).searchParams.get("error")).toBe(
+      "request_not_supported",
+    );
+    expect(await findGrant(env, "user-1", "docs-access")).toBeNull();
   });
 });
 
@@ -1265,6 +1783,175 @@ describe("refresh", () => {
     expect(await grantRevoked()).toBe(true);
   });
 
+  describe("once the client may have fewer scopes than the grant", () => {
+    function allow(scopes: string[]): void {
+      db.sqlite
+        .prepare("UPDATE oauth_clients SET allowed_scopes = ? WHERE id = ?")
+        .run(JSON.stringify(scopes), "docs-access");
+    }
+
+    it("gives the narrowed scopes in the answer, the ID token and the access token, and keeps the grant as it was", async () => {
+      const first = await signedInExchange(await cookieFor());
+      expect(payloadOf(first.id_token)).toHaveProperty("preferred_username");
+      allow(["openid", "email"]);
+      const response = await refreshResponse(first.refresh_token);
+      expect(response.status).toBe(200);
+      const body = (await response.json()) as {
+        scope: string;
+        id_token: string;
+        access_token: string;
+        refresh_token: string;
+      };
+      expect(body.scope).toBe("openid email");
+      const idToken = payloadOf(body.id_token);
+      expect(idToken.email).toBe("owner@product.test");
+      expect(idToken).not.toHaveProperty("preferred_username");
+      expect(payloadOf(body.access_token).scope).toBe("openid email");
+      expect(await findGrant(env, "user-1", "docs-access")).toMatchObject({
+        scopes: ["openid", "email", "profile"],
+      });
+
+      allow(["openid", "email", "profile"]);
+      const wider = (await (
+        await refreshResponse(body.refresh_token)
+      ).json()) as { scope: string };
+      expect(wider.scope).toBe("openid email profile");
+    });
+
+    it("answers invalid_scope, with no tokens and the refresh token still good, when openid is no longer allowed", async () => {
+      const first = await signedInExchange(await cookieFor());
+      allow(["email", "profile"]);
+      const refused = await refreshResponse(first.refresh_token);
+      expect(refused.status).toBe(400);
+      const body = (await refused.json()) as Record<string, unknown>;
+      expect(body).toEqual({ error: "invalid_scope" });
+      expect(refused.headers.get("cache-control")).toBe("no-store");
+      expect(await grantRevoked()).toBe(false);
+
+      allow(["openid", "email", "profile"]);
+      const again = await refreshResponse(first.refresh_token);
+      expect(again.status).toBe(200);
+    });
+
+    it("answers a narrower scope asked for with exactly that set, in the ID token, the access token and userinfo, and leaves the grant and the next refresh whole", async () => {
+      const first = await signedInExchange(await cookieFor());
+      const response = await refreshResponse(
+        first.refresh_token,
+        "docs-access",
+        "email openid email",
+      );
+      expect(response.status).toBe(200);
+      const body = (await response.json()) as {
+        scope: string;
+        id_token: string;
+        access_token: string;
+        refresh_token: string;
+      };
+      expect(body.scope).toBe("openid email");
+      const idToken = payloadOf(body.id_token);
+      expect(idToken.email).toBe("owner@product.test");
+      expect(idToken).not.toHaveProperty("preferred_username");
+      expect(payloadOf(body.access_token).scope).toBe("openid email");
+      const info = await call("/oauth/userinfo", {
+        headers: { authorization: `Bearer ${body.access_token}` },
+      });
+      const claims = (await info.json()) as Record<string, unknown>;
+      expect(claims.email).toBe("owner@product.test");
+      expect(claims).not.toHaveProperty("preferred_username");
+      expect(await findGrant(env, "user-1", "docs-access")).toMatchObject({
+        scopes: ["openid", "email", "profile"],
+      });
+      const next = (await (
+        await refreshResponse(body.refresh_token)
+      ).json()) as { scope: string };
+      expect(next.scope).toBe("openid email profile");
+    });
+
+    it("takes an empty scope for none asked", async () => {
+      const first = await signedInExchange(await cookieFor());
+      for (const asked of ["", "  "]) {
+        const response = await refreshResponse(
+          first.refresh_token,
+          "docs-access",
+          asked,
+        );
+        expect(response.status, asked).toBe(200);
+        const body = (await response.json()) as {
+          scope: string;
+          refresh_token: string;
+        };
+        expect(body.scope, asked).toBe("openid email profile");
+        first.refresh_token = body.refresh_token;
+      }
+    });
+
+    it("answers invalid_scope, and keeps the token, for a scope the grant never had, one the client lost, or a set with no openid", async () => {
+      const first = await signedInExchange(await cookieFor());
+      for (const asked of [
+        "openid admin",
+        "admin",
+        "email profile",
+        "email",
+        "openid email profile admin",
+      ]) {
+        const refused = await refreshResponse(
+          first.refresh_token,
+          "docs-access",
+          asked,
+        );
+        expect(refused.status, asked).toBe(400);
+        expect(await refused.json(), asked).toEqual({
+          error: "invalid_scope",
+        });
+      }
+      db.sqlite
+        .prepare("UPDATE oauth_clients SET allowed_scopes = ? WHERE id = ?")
+        .run(JSON.stringify(["openid", "email"]), "docs-access");
+      const beyond = await refreshResponse(
+        first.refresh_token,
+        "docs-access",
+        "openid profile",
+      );
+      expect(((await beyond.json()) as { error: string }).error).toBe(
+        "invalid_scope",
+      );
+      const within = await refreshResponse(
+        first.refresh_token,
+        "docs-access",
+        "openid",
+      );
+      expect(within.status).toBe(200);
+      expect(((await within.json()) as { scope: string }).scope).toBe("openid");
+      expect(await grantRevoked()).toBe(false);
+    });
+
+    it("is refused as a replay, not as a scope, for a retired token whatever scope it asks for", async () => {
+      const first = await signedInExchange(await cookieFor());
+      expect((await refreshResponse(first.refresh_token)).status).toBe(200);
+      const replayed = await refreshResponse(
+        first.refresh_token,
+        "docs-access",
+        "admin",
+      );
+      expect(((await replayed.json()) as { error: string }).error).toBe(
+        "invalid_grant",
+      );
+      expect(await grantRevoked()).toBe(true);
+    });
+
+    it("is refused as a replay, not as a lost scope, for a retired token", async () => {
+      const first = await signedInExchange(await cookieFor());
+      expect((await refreshResponse(first.refresh_token)).status).toBe(200);
+      allow(["email"]);
+      const replayed = await refreshResponse(first.refresh_token);
+      expect(replayed.status).toBe(400);
+      expect(((await replayed.json()) as { error: string }).error).toBe(
+        "invalid_grant",
+      );
+      expect(await grantRevoked()).toBe(true);
+    });
+  });
+
   it("is refused to a first-party client", async () => {
     const response = await refreshResponse("anything", "notes");
     expect(response.status).toBe(400);
@@ -1385,6 +2072,752 @@ describe("revocation", () => {
 
   it("answers 200 for an unknown token, to leak nothing", async () => {
     expect((await revoke("not-a-token")).status).toBe(200);
+  });
+});
+
+describe("a browser app on another origin", () => {
+  const SPA_ORIGIN = "https://spa.product.test";
+  const DES_ORIGIN = "https://des.product.test";
+  const ACCESS_ORIGIN = "https://team.cloudflareaccess.com";
+  const OTHER_ORIGIN = "https://other.product.test";
+  const LOOPBACK_ORIGIN = "http://127.0.0.1:8123";
+  const PATHS = ["/oauth/token", "/oauth/revoke", "/oauth/userinfo"] as const;
+
+  function expectNoCors(response: Response, label: string) {
+    for (const [name] of response.headers) {
+      expect(name.startsWith("access-control-"), `${label} ${name}`).toBe(
+        false,
+      );
+    }
+  }
+
+  function expectOrigin(response: Response, origin: string, label: string) {
+    expect(response.headers.get("access-control-allow-origin"), label).toBe(
+      origin,
+    );
+    expect(
+      response.headers.get("access-control-allow-credentials"),
+      label,
+    ).toBeNull();
+    expect(response.headers.get("vary"), label).toBe("Origin");
+  }
+
+  beforeEach(() => {
+    seedClient(db, {
+      id: "other",
+      redirectUris: [`${OTHER_ORIGIN}/cb`],
+      firstParty: false,
+      confidential: false,
+    });
+  });
+
+  function preflight(path: string, origin: string | null, method = "POST") {
+    return call(path, {
+      method: "OPTIONS",
+      headers: {
+        ...(origin === null ? {} : { origin }),
+        "access-control-request-method": method,
+        "access-control-request-headers": "authorization,content-type",
+      },
+    });
+  }
+
+  function seedNative(): void {
+    seedClient(db, {
+      id: "native",
+      redirectUris: ["com.product.native:/cb", `${LOOPBACK_ORIGIN}/cb`],
+      firstParty: false,
+      confidential: false,
+    });
+  }
+
+  describe("calling /oauth/token", () => {
+    it("is answered for the origin of the client's own redirect uri, and only by name, never with credentials", async () => {
+      const response = await exchange({ client: "spa", origin: SPA_ORIGIN });
+      expect(response.status).toBe(200);
+      expectOrigin(response, SPA_ORIGIN, "spa");
+      expect(response.headers.get("access-control-expose-headers")).toBeNull();
+      expect(
+        ((await response.json()) as { id_token: string }).id_token,
+      ).toBeTruthy();
+    });
+
+    it("is answered the same when it fails, so the app can read why", async () => {
+      const response = await exchange({
+        client: "spa",
+        origin: SPA_ORIGIN,
+        verifier: `${VERIFIER}x`,
+      });
+      expect(response.status).toBe(400);
+      expectOrigin(response, SPA_ORIGIN, "failure");
+      expect(((await response.json()) as { error: string }).error).toBe(
+        "invalid_grant",
+      );
+    });
+
+    it("is given no CORS header by a confidential client, from its own origin, though the call itself works", async () => {
+      for (const [client, origin] of [
+        ["notes", DES_ORIGIN],
+        ["docs-access", ACCESS_ORIGIN],
+      ] as const) {
+        const response = await exchange({ client, origin });
+        expect(response.status, client).toBe(200);
+        expectNoCors(response, client);
+        expect(response.headers.get("vary"), client).toBe("Origin");
+      }
+    });
+
+    it("is given no CORS header for any other origin, though Vary says the answer depends on it", async () => {
+      const others: Record<string, string> = {
+        "an unrelated site": "https://evil.test",
+        "a confidential client's origin": DES_ORIGIN,
+        "another public client's origin": OTHER_ORIGIN,
+        "a lookalike host": "https://spa.product.test.evil.test",
+        "a host that ends alike": "https://evilspa.product.test",
+        "another scheme": "http://spa.product.test",
+        "another port": "https://spa.product.test:8443",
+        "an opaque origin": "null",
+        "a trailing slash": `${SPA_ORIGIN}/`,
+        "another case": "https://SPA.product.test",
+      };
+      for (const [label, origin] of Object.entries(others)) {
+        const response = await exchange({ client: "spa", origin });
+        expect(response.status, label).toBe(200);
+        expectNoCors(response, label);
+        expect(response.headers.get("vary"), label).toBe("Origin");
+      }
+    });
+
+    it("is given no CORS header when no origin is sent", async () => {
+      const response = await exchange({ client: "spa" });
+      expectNoCors(response, "no origin");
+    });
+
+    it("is given no CORS header when the client could not be told who it is", async () => {
+      const unknown = await call("/oauth/token", {
+        method: "POST",
+        headers: { "content-type": FORM, origin: SPA_ORIGIN },
+        body: new URLSearchParams({
+          grant_type: "authorization_code",
+          client_id: "nobody",
+        }).toString(),
+      });
+      expect(unknown.status).toBe(401);
+      expectNoCors(unknown, "unknown client");
+      const wrong = await call("/oauth/token", {
+        method: "POST",
+        headers: {
+          "content-type": FORM,
+          origin: DES_ORIGIN,
+          authorization: basic("notes", "not-the-secret"),
+        },
+        body: "grant_type=authorization_code",
+      });
+      expect(wrong.status).toBe(401);
+      expectNoCors(wrong, "wrong secret");
+    });
+
+    it("is given no CORS header for the origin of a client that was disabled or never approved", async () => {
+      const dead: [string, string][] = [
+        ["disabled", "disabled_at = datetime('now')"],
+        ["unapproved", "approved_at = NULL"],
+      ];
+      for (const [label, set] of dead) {
+        db.sqlite
+          .prepare(`UPDATE oauth_clients SET ${set} WHERE id = 'spa'`)
+          .run();
+        const response = await call("/oauth/token", {
+          method: "OPTIONS",
+          headers: {
+            origin: SPA_ORIGIN,
+            "access-control-request-method": "POST",
+          },
+        });
+        expectNoCors(response, label);
+        db.sqlite
+          .prepare(
+            "UPDATE oauth_clients SET disabled_at = NULL, approved_at = '2026-10-08T00:00:00.000Z' WHERE id = 'spa'",
+          )
+          .run();
+      }
+    });
+  });
+
+  describe("a preflight", () => {
+    it("is answered for POST with Authorization and Content-Type, for the origin of a registered redirect uri", async () => {
+      for (const path of PATHS) {
+        const response = await preflight(
+          path,
+          SPA_ORIGIN,
+          path === "/oauth/userinfo" ? "GET" : "POST",
+        );
+        expect(response.status, path).toBe(204);
+        expectOrigin(response, SPA_ORIGIN, path);
+        const methods = response.headers.get("access-control-allow-methods");
+        expect(methods, path).toBe(
+          path === "/oauth/userinfo" ? "GET, POST" : "POST",
+        );
+        const headers = (
+          response.headers.get("access-control-allow-headers") ?? ""
+        ).toLowerCase();
+        expect(headers, path).toContain("authorization");
+        expect(headers, path).toContain("content-type");
+        expect(headers, path).not.toContain("*");
+        expect(
+          Number(response.headers.get("access-control-max-age")),
+          path,
+        ).toBeGreaterThan(0);
+        expect(await response.text(), path).toBe("");
+      }
+    });
+
+    it("is answered for the loopback origin of a native client, and never for the opaque origin its custom scheme has", async () => {
+      seedNative();
+      for (const path of PATHS) {
+        expectOrigin(
+          await preflight(path, LOOPBACK_ORIGIN),
+          LOOPBACK_ORIGIN,
+          path,
+        );
+        expectNoCors(await preflight(path, "null"), `${path} null`);
+      }
+    });
+
+    it("is given no permission by any other origin", async () => {
+      for (const path of PATHS) {
+        for (const origin of [
+          "https://evil.test",
+          "https://spa.product.test.evil.test",
+          "http://spa.product.test",
+          "https://spa.product.test:8443",
+          "null",
+          "",
+        ]) {
+          const response = await preflight(path, origin);
+          expect(response.status, `${path} ${origin}`).toBe(204);
+          expectNoCors(response, `${path} ${origin}`);
+        }
+        expectNoCors(await preflight(path, null), `${path} no origin`);
+      }
+    });
+
+    it("is given no permission by the origin of a confidential client", async () => {
+      for (const path of PATHS) {
+        for (const origin of [DES_ORIGIN, ACCESS_ORIGIN]) {
+          const response = await preflight(path, origin);
+          expect(response.status, `${path} ${origin}`).toBe(204);
+          expectNoCors(response, `${path} ${origin}`);
+          expect(response.headers.get("vary"), `${path} ${origin}`).toBe(
+            "Origin",
+          );
+        }
+      }
+    });
+
+    it("is left to the public clients' origins, so a client's own check comes with the real request", async () => {
+      expectOrigin(
+        await preflight("/oauth/token", OTHER_ORIGIN),
+        OTHER_ORIGIN,
+        "other",
+      );
+      const real = await exchange({ client: "spa", origin: OTHER_ORIGIN });
+      expectNoCors(real, "spa from other");
+    });
+  });
+
+  describe("calling /oauth/userinfo", () => {
+    async function accessToken(client: ClientId): Promise<string> {
+      const body = (await (await exchange({ client })).json()) as {
+        access_token: string;
+      };
+      return body.access_token;
+    }
+
+    it("is answered for the client's own origin only", async () => {
+      const token = await accessToken("spa");
+      const own = await call("/oauth/userinfo", {
+        headers: { authorization: `Bearer ${token}`, origin: SPA_ORIGIN },
+      });
+      expect(own.status).toBe(200);
+      expectOrigin(own, SPA_ORIGIN, "own");
+      for (const origin of ["https://evil.test", DES_ORIGIN, "null"]) {
+        const other = await call("/oauth/userinfo", {
+          headers: { authorization: `Bearer ${token}`, origin },
+        });
+        expect(other.status, origin).toBe(200);
+        expectNoCors(other, origin);
+        expect(other.headers.get("vary"), origin).toBe("Origin");
+      }
+      expectNoCors(
+        await call("/oauth/userinfo", {
+          headers: { authorization: `Bearer ${token}` },
+        }),
+        "no origin",
+      );
+    });
+
+    it("is given no CORS header for a confidential client's token, from its own origin", async () => {
+      const response = await call("/oauth/userinfo", {
+        headers: {
+          authorization: `Bearer ${await accessToken("notes")}`,
+          origin: DES_ORIGIN,
+        },
+      });
+      expect(response.status).toBe(200);
+      expectNoCors(response, "notes");
+      expect(response.headers.get("vary")).toBe("Origin");
+    });
+
+    it("is answered for the client's own origin when the token's grant is gone, and for nobody when the token is not one", async () => {
+      const token = await accessToken("spa");
+      await revokeGrantFor(env, "user-1", "spa");
+      const gone = await call("/oauth/userinfo", {
+        headers: { authorization: `Bearer ${token}`, origin: SPA_ORIGIN },
+      });
+      expect(gone.status).toBe(401);
+      expectOrigin(gone, SPA_ORIGIN, "grant gone");
+      const unproven: Record<string, string>[] = [
+        { authorization: "Bearer not-a-token", origin: SPA_ORIGIN },
+        { origin: SPA_ORIGIN },
+      ];
+      for (const headers of unproven) {
+        const response = await call("/oauth/userinfo", { headers });
+        expect(response.status).toBe(401);
+        expectNoCors(response, "bad token");
+      }
+    });
+  });
+
+  describe("calling /oauth/revoke", () => {
+    function revokeFrom(token: string, origin: string) {
+      return call("/oauth/revoke", {
+        method: "POST",
+        headers: { "content-type": FORM, origin },
+        body: new URLSearchParams({ token, client_id: "spa" }).toString(),
+      });
+    }
+
+    it("is answered for the client's own origin only", async () => {
+      const own = await revokeFrom("anything", SPA_ORIGIN);
+      expect(own.status).toBe(200);
+      expectOrigin(own, SPA_ORIGIN, "own");
+      for (const origin of ["https://evil.test", DES_ORIGIN, "null"]) {
+        const other = await revokeFrom("anything", origin);
+        expect(other.status, origin).toBe(200);
+        expectNoCors(other, origin);
+      }
+    });
+
+    it("is given no CORS header by a confidential client, from its own origin", async () => {
+      const response = await call("/oauth/revoke", {
+        method: "POST",
+        headers: {
+          "content-type": FORM,
+          origin: DES_ORIGIN,
+          authorization: basic("notes", SECRETS.notes),
+        },
+        body: new URLSearchParams({ token: "anything" }).toString(),
+      });
+      expect(response.status).toBe(200);
+      expectNoCors(response, "notes");
+    });
+  });
+
+  describe("Vary", () => {
+    const spent = {
+      TOKEN_RATE_LIMIT: { limit: async () => ({ success: false }) },
+    } as unknown as Partial<Env>;
+
+    it("says the answer depends on Origin on every answer of the three endpoints, with an Origin or without", async () => {
+      const token = await (async () => {
+        const body = (await (await exchange({ client: "spa" })).json()) as {
+          access_token: string;
+        };
+        return body.access_token;
+      })();
+      for (const origin of [SPA_ORIGIN, "https://evil.test", undefined]) {
+        const withOrigin: Record<string, string> =
+          origin === undefined ? {} : { origin };
+        const label = origin ?? "no origin";
+        const answers: [string, Response][] = [
+          [
+            "token ok",
+            await exchange({ client: "spa", ...(origin ? { origin } : {}) }),
+          ],
+          [
+            "token 401",
+            await call("/oauth/token", {
+              method: "POST",
+              headers: { "content-type": FORM, ...withOrigin },
+              body: "client_id=nobody",
+            }),
+          ],
+          [
+            "token 429",
+            await call(
+              "/oauth/token",
+              {
+                method: "POST",
+                headers: { "content-type": FORM, ...withOrigin },
+                body: "client_id=spa",
+              },
+              spent,
+            ),
+          ],
+          [
+            "revoke",
+            await call("/oauth/revoke", {
+              method: "POST",
+              headers: { "content-type": FORM, ...withOrigin },
+              body: "token=x&client_id=spa",
+            }),
+          ],
+          [
+            "revoke 401",
+            await call("/oauth/revoke", {
+              method: "POST",
+              headers: { "content-type": FORM, ...withOrigin },
+              body: "token=x&client_id=nobody",
+            }),
+          ],
+          [
+            "userinfo ok",
+            await call("/oauth/userinfo", {
+              headers: { authorization: `Bearer ${token}`, ...withOrigin },
+            }),
+          ],
+          [
+            "userinfo 401",
+            await call("/oauth/userinfo", { headers: { ...withOrigin } }),
+          ],
+          [
+            "userinfo 503",
+            await call(
+              "/oauth/userinfo",
+              { headers: withOrigin },
+              {
+                OIDC_KEY_A: undefined,
+              },
+            ),
+          ],
+        ];
+        for (const path of PATHS) {
+          answers.push([
+            `preflight ${path}`,
+            await preflight(path, origin ?? null),
+          ]);
+        }
+        for (const [name, response] of answers) {
+          expect(response.headers.get("vary"), `${name} ${label}`).toBe(
+            "Origin",
+          );
+        }
+        expect(answers.map(([, response]) => response.status)).toEqual(
+          expect.arrayContaining([200, 401, 429, 503, 204]),
+        );
+      }
+    });
+  });
+
+  it("leaves discovery and the key set open to every origin, as before, and gives nothing else a header", async () => {
+    for (const path of [
+      "/.well-known/openid-configuration",
+      "/oauth/jwks.json",
+    ]) {
+      const response = await call(path, {
+        headers: { origin: "https://evil.test" },
+      });
+      expect(response.headers.get("access-control-allow-origin")).toBe("*");
+      expect(
+        response.headers.get("access-control-allow-credentials"),
+      ).toBeNull();
+    }
+    for (const path of [
+      "/oauth/authorize",
+      "/oauth/consent",
+      "/oauth/logout",
+    ]) {
+      const response = await call(path, {
+        headers: { origin: SPA_ORIGIN },
+      });
+      expectNoCors(response, path);
+    }
+    const options = await call("/oauth/authorize", {
+      method: "OPTIONS",
+      headers: { origin: SPA_ORIGIN, "access-control-request-method": "GET" },
+    });
+    expectNoCors(options, "authorize preflight");
+  });
+});
+
+describe("the bodies the form endpoints read", () => {
+  const CAP = 16 * 1024;
+
+  function padded(form: URLSearchParams, bytes: number): string {
+    const base = `${form.toString()}&pad=`;
+    return base + "a".repeat(bytes - base.length);
+  }
+
+  function streamed(chunks: number, counted: { pulled: number }) {
+    const chunk = new TextEncoder().encode("a".repeat(4096));
+    return new ReadableStream<Uint8Array>({
+      pull(controller) {
+        counted.pulled += 1;
+        if (counted.pulled > chunks) controller.close();
+        else controller.enqueue(chunk);
+      },
+    });
+  }
+
+  describe("consent", () => {
+    async function post(body: string | ReadableStream<Uint8Array>) {
+      return call("/oauth/consent", {
+        method: "POST",
+        headers: {
+          "content-type": FORM,
+          origin: ISSUER,
+          cookie: await cookieFor(),
+        },
+        body,
+        ...(typeof body === "string" ? {} : { duplex: "half" }),
+      } as RequestInit);
+    }
+
+    const form = () =>
+      new URLSearchParams({
+        request: authorizeQuery("docs-access"),
+        decision: "allow",
+      });
+
+    it("reads up to 16 KiB and answers a larger body with the bad-request page, granting nothing", async () => {
+      const full = await post(padded(form(), CAP));
+      expect(location(full).searchParams.get("code")).toBeTruthy();
+      expect(await grantRevoked()).toBe(false);
+
+      db.sqlite.exec("DELETE FROM oauth_grants");
+      await expectBadRequestPage(
+        await post(padded(form(), CAP + 1)),
+        "one byte over",
+      );
+      await expectBadRequestPage(
+        await post(padded(form(), 2 * 1024 * 1024)),
+        "two megabytes",
+      );
+      expect(await grantRevoked()).toBe(true);
+    });
+
+    it("stops reading a streamed body as soon as it is past the limit", async () => {
+      const counted = { pulled: 0 };
+      const response = await post(streamed(1000, counted));
+      await expectBadRequestPage(response, "streamed");
+      expect(counted.pulled).toBeLessThan(20);
+    });
+  });
+
+  describe("/oauth/token", () => {
+    function post(body: string | ReadableStream<Uint8Array>) {
+      return call("/oauth/token", {
+        method: "POST",
+        headers: {
+          "content-type": FORM,
+          authorization: basic("notes", SECRETS.notes),
+        },
+        body,
+        ...(typeof body === "string" ? {} : { duplex: "half" }),
+      } as RequestInit);
+    }
+
+    async function exchangeForm() {
+      return new URLSearchParams({
+        grant_type: "authorization_code",
+        code: await codeFor("notes"),
+        redirect_uri: callbacks.notes,
+        code_verifier: VERIFIER,
+      });
+    }
+
+    it("reads up to 16 KiB and refuses a larger body as an invalid request before it asks who the client is, spending no code", async () => {
+      const over = await exchangeForm();
+      const refused = await post(padded(over, CAP + 1));
+      expect(refused.status).toBe(400);
+      expect(await refused.json()).toMatchObject({ error: "invalid_request" });
+      expect(refused.headers.get("cache-control")).toBe("no-store");
+      const tooBig = await post(padded(over, 2 * 1024 * 1024));
+      expect(tooBig.status).toBe(400);
+      const unknown = await call("/oauth/token", {
+        method: "POST",
+        headers: { "content-type": FORM },
+        body: padded(new URLSearchParams({ client_id: "nobody" }), CAP + 1),
+      });
+      expect(unknown.status).toBe(400);
+      expect(await unknown.json()).toMatchObject({ error: "invalid_request" });
+
+      const replayed = await post(padded(over, CAP));
+      expect(replayed.status).toBe(200);
+      expect(await replayed.json()).toHaveProperty("access_token");
+    });
+
+    it("stops reading a streamed body as soon as it is past the limit", async () => {
+      const counted = { pulled: 0 };
+      const response = await post(streamed(1000, counted));
+      expect(response.status).toBe(400);
+      expect(await response.json()).toMatchObject({ error: "invalid_request" });
+      expect(counted.pulled).toBeLessThan(20);
+    });
+  });
+
+  describe("/oauth/revoke", () => {
+    function post(body: string | ReadableStream<Uint8Array>) {
+      return call("/oauth/revoke", {
+        method: "POST",
+        headers: {
+          "content-type": FORM,
+          authorization: basic("docs-access", SECRETS["docs-access"]),
+        },
+        body,
+        ...(typeof body === "string" ? {} : { duplex: "half" }),
+      } as RequestInit);
+    }
+
+    it("reads up to 16 KiB and reads none of a larger body, so nothing is revoked", async () => {
+      const issued = (await (
+        await exchange({ client: "docs-access" })
+      ).json()) as { refresh_token: string };
+      const form = new URLSearchParams({ token: issued.refresh_token });
+
+      const refused = await post(padded(form, CAP + 1));
+      expect(refused.status).toBe(200);
+      expect(await grantRevoked()).toBe(false);
+
+      expect((await post(padded(form, CAP))).status).toBe(200);
+      expect(await grantRevoked()).toBe(true);
+    });
+
+    it("stops reading a streamed body as soon as it is past the limit", async () => {
+      const counted = { pulled: 0 };
+      const response = await post(streamed(1000, counted));
+      expect(response.status).toBe(200);
+      expect(counted.pulled).toBeLessThan(20);
+    });
+  });
+
+  describe("the logout POST", () => {
+    function post(
+      body: string | ReadableStream<Uint8Array>,
+      cookie: string,
+      origin: string | null = ISSUER,
+    ) {
+      return call("/oauth/logout", {
+        method: "POST",
+        headers: {
+          "content-type": FORM,
+          cookie,
+          ...(origin === null ? {} : { origin }),
+        },
+        body,
+        ...(typeof body === "string" ? {} : { duplex: "half" }),
+      } as RequestInit);
+    }
+
+    const form = () =>
+      new URLSearchParams({
+        client_id: "notes",
+        post_logout_redirect_uri: DES_BYE,
+        state: "kept",
+      });
+
+    it("reads up to 16 KiB, and reads none of a larger body", async () => {
+      const full = await post(padded(form(), CAP), await cookieFor());
+      expect(refreshOf(await full.text())).toBe(`${DES_BYE}?state=kept`);
+
+      const over = await post(padded(form(), CAP + 1), await cookieFor());
+      expect(over.status).toBe(200);
+      expect(refreshOf(await over.text())).toBeNull();
+    });
+
+    it("sends a cross-site larger body to the confirmation with none of its fields", async () => {
+      const response = await post(
+        padded(form(), CAP + 1),
+        await cookieFor(),
+        "https://evil.test",
+      );
+      expect(response.status).toBe(303);
+      const target = location(response);
+      expect(target.origin + target.pathname).toBe(`${ISSUER}/oauth/logout`);
+      expect([...target.searchParams.keys()]).toEqual([]);
+    });
+
+    it("stops reading a streamed body as soon as it is past the limit", async () => {
+      const counted = { pulled: 0 };
+      const response = await post(streamed(1000, counted), await cookieFor());
+      expect(response.status).toBe(200);
+      expect(counted.pulled).toBeLessThan(20);
+    });
+  });
+});
+
+describe("what the answers do not vary on", () => {
+  it("puts no Vary on discovery, the key set, authorize, consent or logout, with another site's Origin, Pawl's own or none", async () => {
+    const answers: [string, Response][] = [];
+    for (const origin of [undefined, "https://spa.product.test", ISSUER]) {
+      const headers: Record<string, string> =
+        origin === undefined ? {} : { origin };
+      const label = origin ?? "no origin";
+      const post = async (path: string, body: URLSearchParams) =>
+        call(path, {
+          method: "POST",
+          headers: {
+            "content-type": FORM,
+            ...headers,
+            cookie: await cookieFor(),
+          },
+          body: body.toString(),
+        });
+      answers.push(
+        [
+          `discovery ${label}`,
+          await call("/.well-known/openid-configuration", { headers }),
+        ],
+        [`jwks ${label}`, await call("/oauth/jwks.json", { headers })],
+        [
+          `authorize ${label}`,
+          await call(`/oauth/authorize?${authorizeQuery("notes")}`, {
+            headers: { ...headers, cookie: await cookieFor() },
+          }),
+        ],
+        [
+          `authorize POST ${label}`,
+          await post(
+            "/oauth/authorize",
+            new URLSearchParams(authorizeQuery("notes")),
+          ),
+        ],
+        [`consent ${label}`, await call("/oauth/consent", { headers })],
+        [
+          `consent POST ${label}`,
+          await post(
+            "/oauth/consent",
+            new URLSearchParams({
+              request: authorizeQuery("docs-access"),
+              decision: "deny",
+            }),
+          ),
+        ],
+        [`logout ${label}`, await call("/oauth/logout", { headers })],
+        [
+          `logout POST ${label}`,
+          await post(
+            "/oauth/logout",
+            new URLSearchParams({ client_id: "notes" }),
+          ),
+        ],
+      );
+    }
+    const statuses = answers.map(([, response]) => response.status);
+    expect(statuses).toEqual(expect.arrayContaining([200, 302, 303, 403]));
+    for (const [name, response] of answers) {
+      expect(response.headers.get("vary"), name).toBeNull();
+    }
   });
 });
 
@@ -1734,6 +3167,46 @@ describe("when the person last signed in", () => {
       expect(
         db.sqlite.prepare("SELECT COUNT(*) AS n FROM oauth_codes").get(),
       ).toEqual({ n: 1 });
+    });
+
+    it("is the same by POST: the replay is a GET, and a posted replay gives a code once", async () => {
+      const cookie = await cookieFor();
+      at(SECOND);
+      const { replay } = askAgain(
+        await postAuthorize(authorizeQuery("notes", { prompt: "login" }), {
+          cookie,
+        }),
+      );
+      expect(replay.searchParams.get("prompt")).toBe("login");
+      at(5 * SECOND);
+      await reauthenticate(env, await sessionIdOf(cookie), "password");
+      const posted = replay.searchParams.toString();
+      gotCode(await postAuthorize(posted, { cookie }));
+      askAgain(await postAuthorize(posted, { cookie }));
+      expect(
+        db.sqlite.prepare("SELECT COUNT(*) AS n FROM oauth_codes").get(),
+      ).toEqual({ n: 1 });
+    });
+
+    it("is held up by POST for another request no better than by GET", async () => {
+      const cookie = await cookieFor();
+      at(SECOND);
+      const { replay } = askAgain(
+        await postAuthorize(authorizeQuery("notes", { prompt: "login" }), {
+          cookie,
+        }),
+      );
+      at(5 * SECOND);
+      await reauthenticate(env, await sessionIdOf(cookie), "password");
+      for (const other of [
+        withParam(replay, "state", "other"),
+        withParam(replay, "nonce", null),
+      ]) {
+        askAgain(
+          await postAuthorize(other.searchParams.toString(), { cookie }),
+        );
+      }
+      gotCode(await postAuthorize(replay.searchParams.toString(), { cookie }));
     });
 
     it("holds the marker for one request only, while it waits on a consent page", async () => {

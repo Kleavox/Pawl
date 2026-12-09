@@ -34,6 +34,48 @@ describe("OAuth return destinations", () => {
     );
   });
 
+  it("returns a guest to the page that sent them through the human check, with the token or state its query carries", () => {
+    for (const page of ["/reset", "/verify", "/welcome", "/link-oauth"]) {
+      const expected = `https://pawl.product.test${page}`;
+      expect(safeReturnTo(page, env), page).toBe(expected);
+      expect(safeReturnTo(`${expected}?token=abc&x=1`, env), page).toBe(
+        `${expected}?token=abc&x=1`,
+      );
+      expect(safeReturnTo(`${page}?token=abc`, env), page).toBe(
+        `${expected}?token=abc`,
+      );
+      expect(safeReturnTo(`${expected}?token=abc#fragment`, env), page).toBe(
+        `${expected}?token=abc`,
+      );
+      expect(safeReturnTo(`${expected}#fragment`, env), page).toBe(expected);
+      expect(safeReturnTo(`https://link.product.test${page}`, env), page).toBe(
+        env.PUBLIC_ORIGIN,
+      );
+    }
+  });
+
+  it("accepts only those exact pages, never one near them or the check itself", () => {
+    for (const value of [
+      "/reset/",
+      "/reset/x",
+      "/resets",
+      "/Reset",
+      "/verify.html",
+      "/welcome/..//x",
+      "/link-oauth/x",
+      "/%72eset",
+      "/reset%2F",
+      "/challenge",
+      "/challenge?scope=fresh",
+      "/api/challenge",
+      "//reset",
+      "//attacker.example/reset",
+      "/\reset",
+    ]) {
+      expect(safeReturnTo(value, env), value).toBe(env.PUBLIC_ORIGIN);
+    }
+  });
+
   it("keeps the local origin's own port", () => {
     const local = { PUBLIC_ORIGIN: "http://localhost:8787" } as Env;
     expect(safeReturnTo("http://localhost:8787/oauth/authorize", local)).toBe(
@@ -102,7 +144,7 @@ describe("OAuth state cookie binding", () => {
     expect(state).toBeTruthy();
 
     const cookie = response.headers.get("set-cookie") ?? "";
-    expect(cookie).toContain(`__Secure-pawl_oauth=${state}`);
+    expect(cookie).toContain(`__Secure-oauth=${state}`);
     expect(cookie).toContain("HttpOnly");
     expect(cookie).toContain("Secure");
     expect(cookie).toContain("SameSite=Lax");
@@ -142,7 +184,7 @@ describe("OAuth state cookie binding", () => {
     const result = await finishOAuth(
       new Request(
         "https://pawl.product.test/api/oauth/callback/google?state=abc&code=xyz",
-        { headers: { cookie: "__Secure-pawl_oauth=different" } },
+        { headers: { cookie: "__Secure-oauth=different" } },
       ),
       finishEnv,
       "google",
@@ -161,7 +203,7 @@ describe("OAuth state cookie binding", () => {
     const result = await finishOAuth(
       new Request(
         "https://pawl.product.test/api/oauth/callback/google?state=abc&code=xyz",
-        { headers: { cookie: "__Secure-pawl_oauth=abc" } },
+        { headers: { cookie: "__Secure-oauth=abc" } },
       ),
       finishEnv,
       "google",
@@ -180,7 +222,7 @@ describe("OAuth state cookie binding", () => {
       finishOAuth(
         new Request(
           `https://pawl.product.test/api/oauth/callback/google?state=${state}&code=xyz`,
-          { headers: { cookie: `__Secure-pawl_oauth=${state}` } },
+          { headers: { cookie: `__Secure-oauth=${state}` } },
         ),
         finishEnv,
         "google",

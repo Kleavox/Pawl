@@ -3,6 +3,7 @@ import { Hono } from "hono";
 
 import { ownHeaders } from "./headers";
 import { writeAuditEvent } from "./lib/audit";
+import { logFailure } from "./lib/log";
 import { STATIC_PAGE_POLICY } from "./lib/page-policy";
 import { siteOf } from "./lib/site";
 import { registerAccountRoutes } from "./routes/account";
@@ -55,7 +56,7 @@ function newReference(): string {
 app.onError(async (cause, context) => {
   const { name } = cause;
   if (/no such table/i.test(String(cause))) {
-    console.error("[pass] migrations missing", name);
+    console.error("[migrations] missing", name);
     return context.json(
       {
         code: "service_not_ready",
@@ -66,7 +67,7 @@ app.onError(async (cause, context) => {
   }
 
   const reference = newReference();
-  console.error("[pass]", reference, name);
+  console.error("[error]", reference, name);
   try {
     await writeAuditEvent(context.env, {
       type: "error",
@@ -74,11 +75,7 @@ app.onError(async (cause, context) => {
       metadata: { reference, name },
     });
   } catch (failure) {
-    console.error(
-      "[pass audit]",
-      reference,
-      failure instanceof Error ? failure.name : typeof failure,
-    );
+    logFailure(`[audit] ${reference}`, failure);
   }
 
   const page =

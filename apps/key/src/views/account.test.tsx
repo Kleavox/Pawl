@@ -78,6 +78,7 @@ function device(index: number, current = false) {
 }
 
 interface Served {
+  providers?: string[];
   devices?: number;
   current?: boolean;
   apps?: number;
@@ -88,7 +89,9 @@ interface Served {
 
 function served(options: Served = {}): void {
   vi.mocked(api).mockImplementation(async (path: string) => {
-    if (path === "/api/account") return { user: USER, providers: ["password"] };
+    if (path === "/api/account") {
+      return { user: USER, providers: options.providers ?? ["password"] };
+    }
     if (path === "/api/sessions") {
       return {
         sessions: Array.from({ length: options.devices ?? 0 }, (_, at) =>
@@ -646,6 +649,125 @@ describe("K5 · delete account", () => {
     const chip = document.querySelector('[data-part="chip"]')!;
     expect(animate.mock.contexts).toContain(chip);
     expect(document.documentElement.dataset.framing).toBe("WHOLE");
+  });
+});
+
+describe("a list is read again when its section opens", () => {
+  function reads(path: string): number {
+    return vi.mocked(api).mock.calls.filter(([each]) => each === path).length;
+  }
+
+  function failFirst(path: string): void {
+    const inner = vi.mocked(api).getMockImplementation()!;
+    let refused = false;
+    vi.mocked(api).mockImplementation((async (
+      each: string,
+      ...rest: unknown[]
+    ) => {
+      if (each === path && !refused) {
+        refused = true;
+        throw new ApiError("No connection. Try again.", 0, "offline");
+      }
+      return (inner as (...args: unknown[]) => unknown)(each, ...rest);
+    }) as typeof api);
+  }
+
+  it("shows the devices that signed in after this page loaded", async () => {
+    served({ devices: 1, current: true });
+    renderPass({ view: "profile" }, { user: USER });
+    await waitFor(() => expect(reads("/api/sessions")).toBe(1));
+    served({ devices: 3, current: true });
+    await userEvent.click(screen.getByRole("tab", { name: "02 DEVICES" }));
+    await waitFor(() => expect(rows("devices")).toHaveLength(3));
+    expect(reads("/api/sessions")).toBe(2);
+  });
+
+  it("shows the apps connected after this page loaded", async () => {
+    served({ apps: 0 });
+    renderPass({ view: "profile" }, { user: USER });
+    await waitFor(() => expect(reads("/api/account/grants")).toBe(1));
+    served({ apps: 2 });
+    await userEvent.click(screen.getByRole("tab", { name: "03 APPS" }));
+    await waitFor(() => expect(rows("apps")).toHaveLength(2));
+    expect(reads("/api/account/grants")).toBe(2);
+  });
+
+  it("shows the passkeys and the sign-ins made after this page loaded", async () => {
+    served();
+    renderPass({ view: "profile" }, { user: USER });
+    await waitFor(() => expect(reads("/api/passkeys")).toBe(1));
+    served({
+      passkeys: [passkey("p1", "iCloud Keychain")],
+      signIns: [{ rev: "A", place: "Jakarta", method: "passkey", at: NOW }],
+    });
+    await userEvent.click(screen.getByRole("tab", { name: "04 SECURITY" }));
+    expect(await screen.findByText("Passkey · iCloud Keychain")).toBeVisible();
+    expect(
+      await within(
+        document.querySelector("[data-view-panel='security']")!,
+      ).findByText(/Jakarta · passkey/u),
+    ).toBeVisible();
+  });
+
+  it("shows the linked sign-ins made after this page loaded", async () => {
+    served({ providers: ["password"] });
+    renderPass({ view: "devices" }, { user: USER });
+    await waitFor(() => expect(reads("/api/account")).toBe(1));
+    served({ providers: ["password", "google"] });
+    await userEvent.click(screen.getByRole("tab", { name: "01 PROFILE" }));
+    expect(
+      await within(
+        document.querySelector("[data-view-panel='profile']")!,
+      ).findByText("Google"),
+    ).toBeVisible();
+    expect(reads("/api/account")).toBe(2);
+  });
+
+  it("tries the account again when it opens after a first read that failed", async () => {
+    served({ providers: ["password", "github"] });
+    failFirst("/api/account");
+    renderPass({ view: "devices" }, { user: USER });
+    await waitFor(() => expect(reads("/api/account")).toBe(1));
+    await userEvent.click(screen.getByRole("tab", { name: "01 PROFILE" }));
+    expect(
+      await within(
+        document.querySelector("[data-view-panel='profile']")!,
+      ).findByText("GitHub"),
+    ).toBeVisible();
+    expect(reads("/api/account")).toBe(2);
+  });
+
+  it("tries a list again when the first read failed", async () => {
+    served({ devices: 2, current: true });
+    failFirst("/api/sessions");
+    renderPass({ view: "profile" }, { user: USER });
+    await waitFor(() => expect(reads("/api/sessions")).toBe(1));
+    await userEvent.click(screen.getByRole("tab", { name: "02 DEVICES" }));
+    await waitFor(() => expect(rows("devices")).toHaveLength(2));
+    expect(reads("/api/sessions")).toBe(2);
+  });
+
+  it("reads a list once when the page opens on its section", async () => {
+    served({ devices: 2, passkeys: [passkey("p1", "iCloud Keychain")] });
+    const onDevices = renderPass({ view: "devices" }, { user: USER });
+    await waitFor(() => expect(rows("devices")).toHaveLength(2));
+    expect(reads("/api/sessions")).toBe(1);
+    onDevices.unmount();
+
+    vi.mocked(api).mockClear();
+    const onProfile = renderPass({ view: "profile" }, { user: USER });
+    expect(
+      await within(
+        document.querySelector("[data-view-panel='profile']")!,
+      ).findByText("Set · hashed on your device"),
+    ).toBeVisible();
+    expect(reads("/api/account")).toBe(1);
+    onProfile.unmount();
+
+    vi.mocked(api).mockClear();
+    renderPass({ view: "security" }, { user: USER });
+    expect(await screen.findByText("Passkey · iCloud Keychain")).toBeVisible();
+    expect(reads("/api/passkeys")).toBe(1);
   });
 });
 

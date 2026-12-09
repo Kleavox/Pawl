@@ -1,5 +1,7 @@
+import { encodeBase64Url, timingSafeEqual } from "@pawl/crypto";
+
 import type { Env } from "../env";
-import { hashToken, verifyAuthVerifier } from "./crypto";
+import { hashSecret, hashToken, hmac } from "./crypto";
 
 const TTL_MS = 600_000;
 const WRONG_LIMIT = 3;
@@ -19,8 +21,10 @@ function normalize(email: string): string {
   return email.trim().toLowerCase();
 }
 
-function secretFor(email: string, code: string): string {
-  return `${normalize(email)}:${code}`;
+const encoder = new TextEncoder();
+
+async function codeHash(env: Env, key: string, code: string): Promise<string> {
+  return encodeBase64Url(await hmac(hashSecret(env), `otp ${key} ${code}`));
 }
 
 export type OtpPurpose = "otp" | "confirm";
@@ -41,6 +45,8 @@ export async function issueOtp(
   const digits = crypto.getRandomValues(new Uint32Array(1))[0]! % 1000000;
   const code = String(digits).padStart(6, "0");
   const now = Date.now();
+  const key = await keyFor(email, purpose);
+  const hash = await codeHash(env, key, code);
   await env.DB.prepare(`DELETE FROM otp_codes WHERE expires_at <= ?`)
     .bind(now)
     .run();
@@ -54,11 +60,7 @@ export async function issueOtp(
        code_hash = excluded.code_hash,
        expires_at = excluded.expires_at`,
   )
-    .bind(
-      await keyFor(email, purpose),
-      await hashToken(secretFor(email, code)),
-      now + TTL_MS,
-    )
+    .bind(key, hash, now + TTL_MS)
     .run();
   return code;
 }
@@ -148,7 +150,10 @@ export async function verifyOtp(
     return { status: "expired" };
   }
 
-  if (await verifyAuthVerifier(secretFor(email, code), row.code_hash)) {
+  const candidate = await codeHash(env, key, code);
+  if (
+    timingSafeEqual(encoder.encode(candidate), encoder.encode(row.code_hash))
+  ) {
     const consumed = await env.DB.prepare(
       `DELETE FROM otp_codes WHERE key = ? AND code_hash = ?`,
     )

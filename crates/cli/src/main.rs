@@ -15,11 +15,14 @@ const USAGE: &str = "usage:
   pawl render --local [--out <dir>]
   pawl keygen
   pawl keys rotate
+  pawl keys placed
   pawl client register --name <name> --redirect-uri <uri> [--redirect-uri <uri> ...]
                        [--id <slug>] [--trust first_party|outside] [--post-logout <uri> ...]
                        [--backchannel <uri>] [--scope <scope> ...] [--public] [--local]
   pawl admin promote --email <address> [--local]
-  pawl admin promote --list [--local]";
+  pawl admin promote --list [--local]
+  pawl admin disable <email> [--local]
+  pawl admin enable <email> [--local]";
 
 fn value<'a>(args: &'a [String], flag: &str) -> Option<&'a str> {
     args.iter()
@@ -113,10 +116,17 @@ fn run(args: &[String]) -> Result<(), String> {
             Ok(())
         }
         ["keys", "rotate", ..] => rotate::run(),
+        ["keys", "placed", ..] => rotate::run_placed(),
         ["client", "register", ..] => register(args, local),
         ["admin", "promote", ..] => {
             admin::promote(value(args, "--email"), has(args, "--list"), local)
         }
+        ["admin", verb @ ("disable" | "enable"), rest @ ..] => admin::set_disabled(
+            value(args, "--email")
+                .or_else(|| rest.iter().copied().find(|word| !word.starts_with("--"))),
+            *verb == "disable",
+            local,
+        ),
         _ => Err(USAGE.to_owned()),
     }
 }

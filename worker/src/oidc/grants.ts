@@ -22,7 +22,14 @@ interface GrantRow {
 }
 
 export type RotatedRefresh =
-  | { kind: "rotated"; raw: string; grant: Grant; sessionId: string }
+  | {
+      kind: "rotated";
+      raw: string;
+      grant: Grant;
+      scopes: string[];
+      sessionId: string;
+    }
+  | { kind: "scope_refused" }
   | { kind: "rejected" };
 
 const GRANT_COLUMNS = "id, user_id, client_id, subject, scopes, revoked_at";
@@ -182,6 +189,8 @@ export async function rotateRefreshToken(
   env: Env,
   raw: string,
   clientId: string,
+  allowedScopes: string[],
+  requestedScopes: string[] = [],
   now: number = Date.now(),
 ): Promise<RotatedRefresh> {
   const hash = await hashToken(raw);
@@ -212,6 +221,18 @@ export async function rotateRefreshToken(
   if (!(await sessionOpen(env, row.session_id, now))) {
     return { kind: "rejected" };
   }
+  const grant = toGrant(row);
+  const granted = grant.scopes.filter((scope) => allowedScopes.includes(scope));
+  const scopes =
+    requestedScopes.length === 0
+      ? granted
+      : granted.filter((scope) => requestedScopes.includes(scope));
+  if (
+    !requestedScopes.every((scope) => granted.includes(scope)) ||
+    !scopes.includes("openid")
+  ) {
+    return { kind: "scope_refused" };
+  }
 
   const next = randomToken();
   const nextHash = await hashToken(next);
@@ -241,7 +262,8 @@ export async function rotateRefreshToken(
   return {
     kind: "rotated",
     raw: next,
-    grant: toGrant(row),
+    grant,
+    scopes,
     sessionId: row.session_id,
   };
 }

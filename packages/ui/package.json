@@ -6,6 +6,7 @@
   "exports": {
     ".": "./src/index.ts",
     "./theme.css": "./src/theme.css",
+    "./camera": "./src/camera.ts",
     "./motion": "./src/motion.ts",
     "./fit-script": "./src/world/fit-script.ts",
     "./pages": "./src/pages/index.ts"

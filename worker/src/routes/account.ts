@@ -21,6 +21,7 @@ import {
   prepareBackchannelLogout,
 } from "../oidc/logout";
 import { sendPasswordResetEmail, sendVerificationEmail } from "../lib/mail";
+import { logFailure } from "../lib/log";
 import { rateLimit } from "../lib/rate-limit";
 import {
   accountDeleteSchema,
@@ -206,9 +207,7 @@ export function registerAccountRoutes(app: PassApp): void {
     const userId = existing?.id ?? crypto.randomUUID();
     const identityId = existing?.identity_id ?? crypto.randomUUID();
     const credential = body.data.credential;
-    const passwordHash = null;
     const verification = await createVerificationToken(
-      "EMAIL",
       EMAIL_VERIFICATION_TTL_MS,
     );
 
@@ -218,18 +217,17 @@ export function registerAccountRoutes(app: PassApp): void {
         statements.push(
           context.env.DB.prepare(
             `UPDATE identities
-           SET password_hash = ?, provider_subject = ?,
-               updated_at = datetime('now')
+           SET provider_subject = ?, updated_at = datetime('now')
            WHERE id = ?`,
-          ).bind(passwordHash, body.data.email, identityId),
+          ).bind(body.data.email, identityId),
         );
       } else {
         statements.push(
           context.env.DB.prepare(
             `INSERT INTO identities (
-             id, user_id, provider, provider_subject, password_hash
-           ) VALUES (?, ?, 'password', ?, ?)`,
-          ).bind(identityId, userId, body.data.email, passwordHash),
+             id, user_id, provider, provider_subject
+           ) VALUES (?, ?, 'password', ?)`,
+          ).bind(identityId, userId, body.data.email),
         );
       }
     } else if (named) {
@@ -255,9 +253,9 @@ export function registerAccountRoutes(app: PassApp): void {
         ).bind(userId, body.data.email, body.data.username, named.id),
         context.env.DB.prepare(
           `INSERT INTO identities (
-             id, user_id, provider, provider_subject, password_hash
-           ) VALUES (?, ?, 'password', ?, ?)`,
-        ).bind(identityId, userId, body.data.email, passwordHash),
+             id, user_id, provider, provider_subject
+           ) VALUES (?, ?, 'password', ?)`,
+        ).bind(identityId, userId, body.data.email),
       );
     } else {
       statements.push(
@@ -267,9 +265,9 @@ export function registerAccountRoutes(app: PassApp): void {
         ).bind(userId, body.data.email, body.data.username),
         context.env.DB.prepare(
           `INSERT INTO identities (
-           id, user_id, provider, provider_subject, password_hash
-         ) VALUES (?, ?, 'password', ?, ?)`,
-        ).bind(identityId, userId, body.data.email, passwordHash),
+           id, user_id, provider, provider_subject
+         ) VALUES (?, ?, 'password', ?)`,
+        ).bind(identityId, userId, body.data.email),
       );
     }
 
@@ -322,11 +320,11 @@ export function registerAccountRoutes(app: PassApp): void {
       await sendVerificationEmail(
         context.env,
         body.data.email,
-        existing ? (existing.username ?? "there") : body.data.username,
+        body.data.username,
         verification.raw,
       );
     } catch (cause) {
-      console.error("[pass email]", cause);
+      logFailure("[email]", cause);
       return apiError(
         context,
         503,
@@ -391,7 +389,6 @@ export function registerAccountRoutes(app: PassApp): void {
     const user = await findUserByEmail(context.env, body.data.email);
     if (user && !user.email_verified_at && user.identity_id) {
       const verification = await createVerificationToken(
-        "EMAIL",
         EMAIL_VERIFICATION_TTL_MS,
       );
       await context.env.DB.batch([
@@ -827,10 +824,7 @@ export function registerAccountRoutes(app: PassApp): void {
       user?.email_verified_at &&
       (user.identity_id || (await findPassword(context.env, user.id)));
     if (user && canReset) {
-      const reset = await createVerificationToken(
-        "PASSWORD_RESET",
-        PASSWORD_RESET_TTL_MS,
-      );
+      const reset = await createVerificationToken(PASSWORD_RESET_TTL_MS);
       await context.env.DB.batch([
         context.env.DB.prepare(
           `DELETE FROM verification_tokens

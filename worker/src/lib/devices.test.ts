@@ -273,7 +273,7 @@ describe("noting the device of a sign-in", () => {
       noteDevice(env, ctx, request(), "u1", "password"),
     ).resolves.toMatch(/^__Host-device=/u);
     await expect(arrived()).resolves.toBeUndefined();
-    expect(failure).toHaveBeenCalledOnce();
+    expect(failure.mock.calls).toEqual([["[device email]", "Error"]]);
     expect(devices("u1")).toHaveLength(2);
   });
 });

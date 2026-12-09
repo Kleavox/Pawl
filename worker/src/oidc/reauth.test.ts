@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { Env } from "../env";
-import { mintMarker, readMarker } from "./reauth";
+import { migratedDb } from "./db.testkit";
+import { markerSpent, mintMarker, readMarker, spendMarker } from "./reauth";
 
 const START = Date.parse("2026-12-07T00:00:00.000Z");
 const MINUTE = 60 * 1000;
@@ -100,5 +101,81 @@ describe("a re-authentication marker", () => {
     await expect(
       readMarker(bare, `${START}.${"A".repeat(43)}`, QUERY),
     ).rejects.toThrow();
+  });
+});
+
+describe("spending a re-authentication marker", () => {
+  function withDb(): Env {
+    return { ...env, DB: migratedDb().DB } as unknown as Env;
+  }
+
+  it("lets the first spend through and refuses every other, so one marker yields one code", async () => {
+    const live = withDb();
+    const marker = await mintMarker(live, START, QUERY);
+
+    expect(await markerSpent(live, marker)).toBe(false);
+    expect(await spendMarker(live, marker, QUERY)).toBe(true);
+    expect(await markerSpent(live, marker)).toBe(true);
+    expect(await spendMarker(live, marker, QUERY)).toBe(false);
+  });
+
+  it("lets exactly one of many simultaneous spends through", async () => {
+    const live = withDb();
+    const marker = await mintMarker(live, START, QUERY);
+
+    const spent = await Promise.all(
+      Array.from({ length: 8 }, () => spendMarker(live, marker, QUERY)),
+    );
+
+    expect(spent.filter(Boolean)).toHaveLength(1);
+  });
+
+  it("claims a marker whose ten minutes ran out between the check and the spend, once only", async () => {
+    const live = withDb();
+    const marker = await mintMarker(live, START, QUERY);
+    expect(await readMarker(live, marker, QUERY)).toBe(START);
+
+    vi.setSystemTime(START + 10 * MINUTE + 1);
+    expect(await readMarker(live, marker, QUERY)).toBeNull();
+    const spent = await Promise.all([
+      spendMarker(live, marker, QUERY),
+      spendMarker(live, marker, QUERY),
+    ]);
+
+    expect(spent.filter(Boolean)).toHaveLength(1);
+    expect(await markerSpent(live, marker)).toBe(true);
+    expect(await spendMarker(live, marker, QUERY)).toBe(false);
+  });
+
+  it("never yields a code for a marker that is not one, and claims nothing for it", async () => {
+    const live = withDb();
+    const marker = await mintMarker(live, START, QUERY);
+    const tag = marker.split(".")[1]!;
+
+    for (const bad of [
+      "",
+      "abc",
+      tag,
+      `${START}.${tag.slice(1)}`,
+      `${START + 1}.${tag}`,
+      `${START}.${"A".repeat(43)}`,
+    ]) {
+      expect(await spendMarker(live, bad, QUERY), JSON.stringify(bad)).toBe(
+        false,
+      );
+    }
+    expect(await spendMarker(live, marker, `${QUERY}&x=1`)).toBe(false);
+    expect(await spendMarker(live, marker, QUERY)).toBe(true);
+  });
+
+  it("refuses a marker made under another secret", async () => {
+    const live = withDb();
+    const foreign = await mintMarker(
+      { ...live, IP_HASH_SECRET: "another" } as unknown as Env,
+      START,
+      QUERY,
+    );
+
+    expect(await spendMarker(live, foreign, QUERY)).toBe(false);
   });
 });

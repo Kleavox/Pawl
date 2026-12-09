@@ -2,6 +2,7 @@ import { claimUnverified } from "../account/lifecycle";
 import { hashToken, randomToken } from "../lib/crypto";
 import { putEphemeral, takeEphemeral } from "../lib/ephemeral";
 import { sendOAuthLinkEmail } from "../lib/mail";
+import { logFailure } from "../lib/log";
 import {
   beginOAuth,
   clearedStateCookie,
@@ -79,7 +80,7 @@ export function registerOAuthRoutes(app: PassApp): void {
           linkToken,
         );
       } catch (cause) {
-        console.error("[pass email]", cause);
+        logFailure("[email]", cause);
         return oauthFailure(context.env, "oauth_failed");
       }
       await safeAudit(context.env, {
@@ -185,8 +186,8 @@ export function registerOAuthRoutes(app: PassApp): void {
 
     await context.env.DB.prepare(
       `INSERT INTO identities (
-       id, user_id, provider, provider_subject, password_hash
-     ) VALUES (?, ?, ?, ?, NULL)`,
+       id, user_id, provider, provider_subject
+     ) VALUES (?, ?, ?, ?)`,
     )
       .bind(
         crypto.randomUUID(),

@@ -1,7 +1,12 @@
 import { describe, expect, it } from "vitest";
 
 import type { Env } from "../env";
-import { claimsFor, findClaimsUser, type ClaimsUser } from "./claims";
+import {
+  CLAIMS_SUPPORTED,
+  claimsFor,
+  findClaimsUser,
+  type ClaimsUser,
+} from "./claims";
 import { migratedDb, seedUser } from "./db.testkit";
 
 function userWith(overrides: Partial<ClaimsUser>): ClaimsUser {
@@ -57,6 +62,32 @@ describe("claimsFor", () => {
     expect(
       claimsFor(userWith({ username: null }), ["openid", "profile"]),
     ).toEqual({});
+  });
+});
+
+describe("CLAIMS_SUPPORTED", () => {
+  it("names every claim claimsFor can give, and the ones a token always carries", () => {
+    for (const name of Object.keys(
+      claimsFor(userWith({}), ["openid", "email", "profile"]),
+    )) {
+      expect(CLAIMS_SUPPORTED).toContain(name);
+    }
+    for (const name of [
+      "sub",
+      "iss",
+      "aud",
+      "exp",
+      "iat",
+      "auth_time",
+      "nonce",
+      "sid",
+    ]) {
+      expect(CLAIMS_SUPPORTED).toContain(name);
+    }
+  });
+
+  it("names each claim once", () => {
+    expect(new Set(CLAIMS_SUPPORTED).size).toBe(CLAIMS_SUPPORTED.length);
   });
 });
 

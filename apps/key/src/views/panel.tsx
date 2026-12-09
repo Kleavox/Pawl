@@ -164,7 +164,7 @@ export function Field(
     label: string;
     id: string;
     action?: ReactNode;
-  } & Omit<ComponentPropsWithoutRef<"input">, "className" | "id">,
+  } & Omit<ComponentPropsWithoutRef<"input">, "className" | "id" | "disabled">,
 ): ReactNode {
   const { label, id, action, ...input } = props;
   return (

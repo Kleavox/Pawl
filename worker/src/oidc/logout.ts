@@ -1,4 +1,5 @@
 import type { Env } from "../env";
+import { logFailure } from "../lib/log";
 import { sessionSid } from "./claims";
 import { readJwt, signJwt, type SigningKey } from "./jose";
 import { loadSigningKey, publicJwks } from "./keys";
@@ -114,7 +115,7 @@ export async function prepareBackchannelLogout(
       }
     }
   } catch (cause) {
-    console.error("[pawl logout]", cause);
+    logFailure("[logout]", cause);
   }
   return deliveries;
 }
@@ -161,7 +162,7 @@ async function recordFailure(
       )
       .run();
   } catch (cause) {
-    console.error("[pawl logout]", cause);
+    logFailure("[logout]", cause);
   }
 }
 

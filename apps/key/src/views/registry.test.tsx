@@ -1,4 +1,4 @@
-import { act, screen } from "@testing-library/react";
+import { act, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -77,6 +77,12 @@ function served(apps: unknown[] = [DNS], user: unknown = ADMIN): void {
     if (path === "/api/registry/clients") return { clients: apps };
     return { ok: true };
   });
+}
+
+function reads(): number {
+  return vi
+    .mocked(api)
+    .mock.calls.filter(([path]) => path === "/api/registry/clients").length;
 }
 
 function go(): Promise<void> {
@@ -158,6 +164,50 @@ describe("the registry", () => {
     expect(screen.getAllByRole("tab")).toHaveLength(4);
     expect(screen.queryByRole("tab", { name: "05 REGISTRY" })).toBeNull();
     expect(document.querySelector("[data-view-panel='registry']")).toBeNull();
+  });
+
+  it("reads the registry again when it opens, so an app registered meanwhile is listed", async () => {
+    served([DNS]);
+    renderPass({ view: "profile" }, { user: ADMIN });
+    await waitFor(() => expect(reads()).toBe(1));
+    served([DNS, NOTES]);
+    await userEvent.click(screen.getByRole("tab", { name: "05 REGISTRY" }));
+    expect(
+      await screen.findByRole("button", { name: "Edit Notes" }),
+    ).toBeVisible();
+    expect(reads()).toBe(2);
+  });
+
+  it("tries the registry again when it opens after a first read that failed", async () => {
+    served([DNS]);
+    const inner = vi.mocked(api).getMockImplementation()!;
+    let refused = false;
+    vi.mocked(api).mockImplementation((async (
+      path: string,
+      ...rest: unknown[]
+    ) => {
+      if (path === "/api/registry/clients" && !refused) {
+        refused = true;
+        throw new ApiError("No connection. Try again.", 0, "offline");
+      }
+      return (inner as (...args: unknown[]) => unknown)(path, ...rest);
+    }) as typeof api);
+    renderPass({ view: "profile" }, { user: ADMIN });
+    await waitFor(() => expect(reads()).toBe(1));
+    await userEvent.click(screen.getByRole("tab", { name: "05 REGISTRY" }));
+    expect(
+      await screen.findByRole("button", { name: "Edit DNS" }),
+    ).toBeVisible();
+    expect(reads()).toBe(2);
+  });
+
+  it("reads the registry once when the page opens on it", async () => {
+    served([DNS]);
+    renderPass({ view: "registry" }, { user: ADMIN });
+    expect(
+      await screen.findByRole("button", { name: "Edit DNS" }),
+    ).toBeVisible();
+    expect(reads()).toBe(1);
   });
 
   it("lists each app with where it returns and how far it is trusted, and an Edit", async () => {
@@ -509,6 +559,7 @@ describe("editing an app", () => {
     ).toBeVisible();
     expect(screen.getByText(DNS.id)).toBeVisible();
     expect(screen.queryByRole("button", { name: "Copy secret" })).toBeNull();
+    served([{ ...DNS, name: "DNS 2" }]);
     await userEvent.click(screen.getByRole("button", { name: "Done" }));
     expect(await screen.findByText("DNS 2")).toBeVisible();
   });

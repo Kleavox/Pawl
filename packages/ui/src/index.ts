@@ -1,4 +1,3 @@
-export { PASS_ORIGIN } from "./origins";
 export {
   cardTop,
   moveTo,

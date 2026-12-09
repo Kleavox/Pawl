@@ -14,6 +14,7 @@ import type { Context } from "hono";
 import type { Env } from "../env";
 import { clearSessionCookie } from "../lib/cookies";
 import { hashToken } from "../lib/crypto";
+import { logFailure } from "../lib/log";
 import { pagePolicy, STATIC_PAGE_POLICY } from "../lib/page-policy";
 import { siteOf } from "../lib/site";
 import {
@@ -23,6 +24,7 @@ import {
   sessionStartedAt,
 } from "../lib/session";
 import {
+  CLAIMS_SUPPORTED,
   claimsFor,
   findClaimsUser,
   firstPartyClaims,
@@ -30,6 +32,8 @@ import {
   type ClaimsUser,
 } from "../oidc/claims";
 import {
+  crossOriginAllowed,
+  crossOriginRegistered,
   findClient,
   postLogoutUriAllowed,
   redirectUriAllowed,
@@ -126,7 +130,11 @@ async function readAuthorize(
   env: Env,
   query: URLSearchParams,
 ): Promise<ReadAuthorize> {
-  const client = await findClient(env, query.get("client_id") ?? "");
+  const once = (name: string) => query.getAll(name).length <= 1;
+  const client =
+    once("client_id") && once("redirect_uri")
+      ? await findClient(env, query.get("client_id") ?? "")
+      : null;
   const redirectUri = query.get("redirect_uri") ?? "";
   if (!client || !redirectUriAllowed(client, redirectUri)) {
     return { kind: "untrusted" };
@@ -138,6 +146,10 @@ async function readAuthorize(
     redirect: backToClient(env, redirectUri, { error, state }),
   });
 
+  const names = [...query.keys()];
+  if (new Set(names).size !== names.length) return refuse("invalid_request");
+  if (query.has("request")) return refuse("request_not_supported");
+  if (query.has("request_uri")) return refuse("request_uri_not_supported");
   if (query.get("response_type") !== "code") {
     return refuse("unsupported_response_type");
   }
@@ -199,6 +211,60 @@ const LOGOUT_FIELDS = [
 
 const OWN_FORM_POLICY = pagePolicy("'self'");
 
+const FORM_BODY = "application/x-www-form-urlencoded";
+const MAX_FORM_BYTES = 16 * 1024;
+
+const CROSS_ORIGIN_METHODS = {
+  "/oauth/token": "POST",
+  "/oauth/revoke": "POST",
+  "/oauth/userinfo": "GET, POST",
+};
+
+async function formText(request: Request): Promise<string | null> {
+  if (request.body === null) return "";
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) return new Blob(chunks).text();
+    size += value.byteLength;
+    if (size > MAX_FORM_BYTES) {
+      await reader.cancel();
+      return null;
+    }
+    chunks.push(value);
+  }
+}
+
+async function formOf(context: OidcContext): Promise<URLSearchParams> {
+  return new URLSearchParams((await formText(context.req.raw)) ?? "");
+}
+
+async function authorizeParams(context: OidcContext): Promise<URLSearchParams> {
+  if (context.req.method !== "POST") {
+    return new URL(context.req.url).searchParams;
+  }
+  const type = (context.req.header("content-type") ?? "")
+    .toLowerCase()
+    .split(";", 1)[0]
+    ?.trim();
+  return new URLSearchParams(
+    type === FORM_BODY ? ((await formText(context.req.raw)) ?? "") : "",
+  );
+}
+
+function allowOrigin(context: OidcContext, client: OidcClient | null): void {
+  const origin = context.req.header("origin");
+  if (
+    origin !== undefined &&
+    client !== null &&
+    crossOriginAllowed(client, origin)
+  ) {
+    context.header("Access-Control-Allow-Origin", origin);
+  }
+}
+
 function publicToAnyOrigin(context: OidcContext): void {
   context.header("Access-Control-Allow-Origin", "*");
   context.header("Cross-Origin-Resource-Policy", "cross-origin");
@@ -237,6 +303,7 @@ async function redirectWithCode(
   status: 302 | 303,
 ) {
   if (
+    wantsFresh(request) &&
     request.marker !== null &&
     !(await spendMarker(context.env, request.marker, request.query))
   ) {
@@ -522,7 +589,12 @@ async function exchangeRefresh(
     env,
     form.get("refresh_token") ?? "",
     client.id,
+    client.allowedScopes,
+    (form.get("scope") ?? "").split(" ").filter(Boolean),
   );
+  if (rotated.kind === "scope_refused") {
+    return tokenError(context, 400, "invalid_scope");
+  }
   if (rotated.kind !== "rotated")
     return tokenError(context, 400, "invalid_grant");
 
@@ -538,7 +610,7 @@ async function exchangeRefresh(
     client,
     user,
     rotated.grant.subject,
-    rotated.grant.scopes,
+    rotated.scopes,
     null,
     await sessionSid(rotated.sessionId, client.id),
     authTime,
@@ -557,6 +629,11 @@ async function userinfo(context: OidcContext) {
   const claims = token
     ? await verifyAccessToken(env, token, env.PUBLIC_ORIGIN)
     : null;
+  const caller =
+    claims?.client_id && context.req.header("origin") !== undefined
+      ? await findClient(env, claims.client_id)
+      : null;
+  allowOrigin(context, caller);
   const grant = claims?.client_id
     ? await findGrantBySubject(env, claims.client_id, claims.sub)
     : null;
@@ -648,6 +725,10 @@ async function hintIsForSession(
 
 export function registerOidcRoutes(app: PassApp): void {
   app.use("/oauth/*", async (context, next) => {
+    const path = new URL(context.req.url).pathname;
+    if (Object.hasOwn(CROSS_ORIGIN_METHODS, path)) {
+      context.header("Vary", "Origin");
+    }
     if (
       context.env.ENVIRONMENT === "production" &&
       !hasSigningKey(context.env)
@@ -659,7 +740,6 @@ export function registerOidcRoutes(app: PassApp): void {
         "Pawl has no signing key.",
       );
     }
-    const path = new URL(context.req.url).pathname;
     const limiter =
       path === "/oauth/authorize"
         ? context.env.AUTHORIZE_RATE_LIMIT
@@ -673,7 +753,7 @@ export function registerOidcRoutes(app: PassApp): void {
       if (path === "/oauth/authorize") {
         const read = await readAuthorize(
           context.env,
-          new URL(context.req.url).searchParams,
+          await authorizeParams(context),
         );
         if (read.kind === "ok") {
           return context.redirect(
@@ -704,18 +784,14 @@ export function registerOidcRoutes(app: PassApp): void {
       backchannel_logout_session_supported: true,
       response_types_supported: ["code"],
       response_modes_supported: ["query"],
+      request_parameter_supported: false,
       request_uri_parameter_supported: false,
       grant_types_supported: ["authorization_code", "refresh_token"],
       subject_types_supported: ["public", "pairwise"],
       id_token_signing_alg_values_supported: ["ES256"],
       code_challenge_methods_supported: ["S256"],
       scopes_supported: SUPPORTED_SCOPES,
-      claims_supported: [
-        "sub",
-        "email",
-        "email_verified",
-        "preferred_username",
-      ],
+      claims_supported: CLAIMS_SUPPORTED,
       token_endpoint_auth_methods_supported: [
         "client_secret_basic",
         "client_secret_post",
@@ -731,7 +807,7 @@ export function registerOidcRoutes(app: PassApp): void {
       context.header("Cache-Control", "public, max-age=3600");
       return context.json(jwks);
     } catch (cause) {
-      console.error("[pawl jwks]", cause);
+      logFailure("[jwks]", cause);
       return apiError(
         context,
         503,
@@ -741,14 +817,10 @@ export function registerOidcRoutes(app: PassApp): void {
     }
   });
 
-  app.get("/oauth/authorize", async (context) => {
-    const read = await readAuthorize(
-      context.env,
-      new URL(context.req.url).searchParams,
-    );
-    if (read.kind === "untrusted") {
-      return untrusted(context, new URL(context.req.url).searchParams);
-    }
+  app.on(["GET", "POST"], "/oauth/authorize", async (context) => {
+    const asked = await authorizeParams(context);
+    const read = await readAuthorize(context.env, asked);
+    if (read.kind === "untrusted") return untrusted(context, asked);
     if (read.kind === "refused") return context.redirect(read.redirect, 302);
     const { request } = read;
 
@@ -800,7 +872,7 @@ export function registerOidcRoutes(app: PassApp): void {
     if (!session) {
       return apiError(context, 401, "login_required", "Sign in to continue.");
     }
-    const form = new URLSearchParams(await context.req.text());
+    const form = await formOf(context);
     const asked = new URLSearchParams(form.get("request") ?? "");
     const read = await readAuthorize(context.env, asked);
     if (read.kind === "untrusted") return untrusted(context, asked);
@@ -837,8 +909,11 @@ export function registerOidcRoutes(app: PassApp): void {
   app.post("/oauth/token", async (context) => {
     context.header("Cache-Control", "no-store");
     context.header("Pragma", "no-cache");
-    const form = new URLSearchParams(await context.req.text());
+    const text = await formText(context.req.raw);
+    if (text === null) return tokenError(context, 400, "invalid_request");
+    const form = new URLSearchParams(text);
     const client = await authenticateClient(context, form);
+    allowOrigin(context, client);
     if (!client) return tokenError(context, 401, "invalid_client");
     const grantType = form.get("grant_type");
     if (grantType === "authorization_code") {
@@ -852,9 +927,29 @@ export function registerOidcRoutes(app: PassApp): void {
 
   app.on(["GET", "POST"], "/oauth/userinfo", userinfo);
 
+  for (const [path, methods] of Object.entries(CROSS_ORIGIN_METHODS)) {
+    app.options(path, async (context) => {
+      const origin = context.req.header("origin");
+      if (
+        origin !== undefined &&
+        (await crossOriginRegistered(context.env, origin))
+      ) {
+        context.header("Access-Control-Allow-Origin", origin);
+        context.header("Access-Control-Allow-Methods", methods);
+        context.header(
+          "Access-Control-Allow-Headers",
+          "Authorization, Content-Type",
+        );
+        context.header("Access-Control-Max-Age", "600");
+      }
+      return context.body(null, 204);
+    });
+  }
+
   app.post("/oauth/revoke", async (context) => {
-    const form = new URLSearchParams(await context.req.text());
+    const form = await formOf(context);
     const client = await authenticateClient(context, form);
+    allowOrigin(context, client);
     if (!client) return tokenError(context, 401, "invalid_client");
     await revokeToken(context.env, client, form.get("token") ?? "");
     return context.body(null, 200);
@@ -929,7 +1024,7 @@ export function registerOidcRoutes(app: PassApp): void {
 
   app.post("/oauth/logout", async (context) => {
     context.header("Cache-Control", "no-store");
-    const body = new URLSearchParams(await context.req.text());
+    const body = await formOf(context);
     if (!trustedOrigin(context)) {
       const target = new URL("/oauth/logout", context.env.PUBLIC_ORIGIN);
       for (const name of LOGOUT_FIELDS) {

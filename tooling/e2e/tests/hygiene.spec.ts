@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+
 import { expect, test } from "@playwright/test";
 
 import {
@@ -8,6 +10,18 @@ import {
   setCode,
   typeCode,
 } from "./pass-account";
+import { passwordHere, person, seed } from "./support/accounts";
+import { signedInAs } from "./support/client";
+import {
+  BAD,
+  breakClient,
+  consentAddress,
+  FAULT,
+  mendClient,
+  OUTSIDE_LOGIN,
+  stateOf,
+  type Storage,
+} from "./support/pages";
 
 const OPEN_DOCUMENTS = [
   "/.well-known/openid-configuration",
@@ -43,6 +57,7 @@ test("every answer carries Pawl's safe headers and stays compressible", async ({
       OPEN_DOCUMENTS.includes(path) ? "cross-origin" : "same-origin",
     );
     expect(headers["cache-control"] ?? "", path).not.toContain("no-transform");
+    expect(headers["x-clacks-overhead"], path).toBe("GNU Terry Pratchett");
   }
 });
 
@@ -226,4 +241,196 @@ test("a sign-in by code breaks no Content Security Policy and no Trusted Types r
         !/TrustedHTML/u.test(what),
     ),
   ).toEqual([]);
+});
+
+const everyone = {
+  member: person("headers"),
+  full: person("fullsign"),
+};
+
+let member: Storage;
+let consent = "";
+
+test.describe("every page, the app's and the Worker's", () => {
+  test.beforeAll(async ({ browser }) => {
+    test.setTimeout(240_000);
+    await seed(Object.values(everyone));
+    breakClient();
+    member = await stateOf(browser, everyone.member);
+    consent = await consentAddress(browser, member);
+  });
+
+  test.afterAll(() => {
+    mendClient();
+  });
+
+  const APP = [
+    "/",
+    "/verify",
+    "/reset",
+    "/challenge",
+    "/link-oauth",
+    "/welcome",
+    "/key/profile",
+    "/key/devices",
+    "/key/apps",
+    "/key/security",
+    "/key/registry",
+  ];
+
+  const SHEETS: {
+    path: () => string;
+    status: number;
+    as: "guest" | "member";
+  }[] = [
+    { path: () => "/no/such/page", status: 404, as: "guest" },
+    { path: () => "/notes/privacy", status: 200, as: "guest" },
+    { path: () => "/notes/terms", status: 200, as: "guest" },
+    { path: () => BAD, status: 400, as: "guest" },
+    { path: () => FAULT, status: 500, as: "guest" },
+    { path: () => "/oauth/logout", status: 200, as: "guest" },
+    { path: () => consent, status: 200, as: "member" },
+    {
+      path: () => "/oauth/logout?client_id=fixture-app",
+      status: 200,
+      as: "member",
+    },
+  ];
+
+  const tokensOf = (policy: string, name: string): string[] => {
+    const found = policy
+      .split(";")
+      .map((part) => part.trim().split(/\s+/u))
+      .find((parts) => parts[0] === name);
+    return found === undefined ? [] : found.slice(1);
+  };
+
+  function expectHeaders(
+    headers: Record<string, string>,
+    where: string,
+  ): string {
+    expect(headers["strict-transport-security"], where).toBe(
+      "max-age=31536000",
+    );
+    expect(headers["x-content-type-options"], where).toBe("nosniff");
+    expect(headers["referrer-policy"], where).toBe("same-origin");
+    expect(headers["x-frame-options"], where).toBe("DENY");
+    expect(headers["permissions-policy"], where).toBe(
+      "camera=(), microphone=(), geolocation=()",
+    );
+    expect(headers["cross-origin-opener-policy"], where).toBe("same-origin");
+    expect(headers["cross-origin-resource-policy"], where).toBe("same-origin");
+    expect(headers["x-clacks-overhead"], where).toBe("GNU Terry Pratchett");
+    const policy = headers["content-security-policy"];
+    expect(policy, `${where}: a policy`).toBeDefined();
+    expect(tokensOf(policy!, "frame-ancestors"), where).toEqual(["'none'"]);
+    expect(tokensOf(policy!, "require-trusted-types-for"), where).toEqual([
+      "'script'",
+    ]);
+    return policy!;
+  }
+
+  function expectOnlyHashes(
+    policy: string,
+    body: string,
+    where: string,
+    own: boolean,
+  ): void {
+    const sources = tokensOf(policy, "script-src");
+    const lawful = (token: string): boolean =>
+      /^'sha256-[A-Za-z0-9+/]+=*'$/u.test(token) ||
+      /^'nonce-[A-Za-z0-9+/]+=*'$/u.test(token) ||
+      (own &&
+        [
+          "'self'",
+          "'wasm-unsafe-eval'",
+          "https://challenges.cloudflare.com",
+        ].includes(token));
+    expect(
+      sources.filter((token) => !lawful(token)),
+      `${where}: script-src names nothing but hashes (and the app's own bundle)`,
+    ).toEqual([]);
+    expect(sources, where).not.toContain("'unsafe-inline'");
+    expect(sources, where).not.toContain("'unsafe-eval'");
+    const inline = [
+      ...body.matchAll(/<script(?![^>]*\ssrc=)[^>]*>([\s\S]*?)<\/script>/gu),
+    ].map((match) => match[1]!);
+    for (const script of inline) {
+      const hash = `'sha256-${createHash("sha256").update(script).digest("base64")}'`;
+      expect(
+        sources,
+        `${where}: an inline script is allowed by its hash`,
+      ).toContain(hash);
+    }
+    expect(body, `${where}: no inline event handler`).not.toMatch(
+      /\son[a-z]+\s*=\s*["']/iu,
+    );
+    if (!own) {
+      expect(
+        [...body.matchAll(/<script[^>]*\ssrc=/gu)],
+        `${where}: no external script`,
+      ).toEqual([]);
+    }
+  }
+
+  test("each carries the safe headers, forbids framing, demands Trusted Types and admits only hashed scripts", async ({
+    browser,
+  }) => {
+    const guest = await browser.newContext();
+    const signed = await browser.newContext({ storageState: member });
+    const ask = { headers: { accept: "text/html" }, maxRedirects: 0 };
+    for (const path of APP) {
+      const response = await guest.request.get(`${PROVIDER}${path}`, ask);
+      expect(response.status(), path).toBe(200);
+      const policy = expectHeaders(response.headers(), path);
+      expectOnlyHashes(policy, await response.text(), path, true);
+    }
+    for (const sheet of SHEETS) {
+      const path = sheet.path();
+      const asked = (sheet.as === "guest" ? guest : signed).request;
+      const response = await asked.get(`${PROVIDER}${path}`, ask);
+      expect(response.status(), path).toBe(sheet.status);
+      const policy = expectHeaders(response.headers(), path);
+      expectOnlyHashes(policy, await response.text(), path, false);
+    }
+    await guest.close();
+    await signed.close();
+  });
+
+  test("a whole sign-in through the app and a consent page breaks no policy and no Trusted Types rule", async ({
+    page,
+  }) => {
+    test.setTimeout(120_000);
+    const refused: string[] = [];
+    await page.exposeFunction("refusedBy", (what: string) => {
+      refused.push(what);
+    });
+    await page.addInitScript(() => {
+      document.addEventListener("securitypolicyviolation", (event) => {
+        void (
+          window as unknown as { refusedBy: (what: string) => void }
+        ).refusedBy(
+          `${location.origin} ${event.violatedDirective}: ${event.blockedURI}`,
+        );
+      });
+    });
+    page.on("console", (message) => {
+      if (/Content Security Policy|Trusted ?Type/iu.test(message.text())) {
+        refused.push(message.text());
+      }
+    });
+    page.on("pageerror", (error) => refused.push(error.message));
+
+    await page.goto(OUTSIDE_LOGIN);
+    await passwordHere(page, everyone.full);
+    await expect(
+      page.getByRole("button", { name: "Allow", exact: true }),
+    ).toBeVisible({ timeout: 30_000 });
+    await page.waitForLoadState("networkidle");
+    await page.getByRole("button", { name: "Allow", exact: true }).click();
+    await expect(signedInAs(page, everyone.full.user)).toBeVisible({
+      timeout: 30_000,
+    });
+    expect(refused).toEqual([]);
+  });
 });

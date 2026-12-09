@@ -1,5 +1,5 @@
 const rootDomain = requiredEnvironment("ROOT_DOMAIN");
-const origin = process.env.PASS_ORIGIN ?? `https://pawl.${rootDomain}`;
+const origin = process.env.HEALTH_ORIGIN ?? `https://pawl.${rootDomain}`;
 
 const checks = [
   {

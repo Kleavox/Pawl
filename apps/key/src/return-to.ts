@@ -1,4 +1,5 @@
 const OURS = /^\/(oauth|key)\//;
+const GUEST_PAGES = ["/reset", "/verify", "/welcome", "/link-oauth"];
 
 export function safeReturnTo(
   value: string | null,
@@ -7,8 +8,10 @@ export function safeReturnTo(
   if (!value) return null;
   try {
     const url = new URL(value, here.origin);
-    return url.origin === here.origin && OURS.test(url.pathname)
-      ? url.toString()
+    if (url.origin !== here.origin) return null;
+    if (OURS.test(url.pathname)) return url.toString();
+    return GUEST_PAGES.includes(url.pathname)
+      ? `${new URL(url.pathname, here.origin)}${url.search}`
       : null;
   } catch {
     return null;

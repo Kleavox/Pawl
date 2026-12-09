@@ -68,7 +68,7 @@ function viaProvider(provider: "google" | "github"): SignIn {
     return request(
       `/api/oauth/callback/${provider}?state=${state}&code=granted`,
       {},
-      [`__Secure-pawl_oauth=${state}`, cookie].filter(Boolean).join("; "),
+      [`__Secure-oauth=${state}`, cookie].filter(Boolean).join("; "),
     );
   };
 }

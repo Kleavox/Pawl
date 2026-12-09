@@ -591,7 +591,7 @@ scopes granted; it lasts one minute. Check all of it. Answer `200` with:
 - Signing in is counted at the edge (`SIGNIN_RATE_LIMIT`, per route per IP and
   per address), never in KV or D1, so a flood of attempts cannot spend the
   quota real sign-ins need. A browser that signed an account in before
-  (`__Host-pawl_device`) is never held for that account. An unknown browser
+  (`__Host-tags`) is never held for that account. An unknown browser
   whose TLS fingerprint tries too often (`SIGNIN_TRY_LIMIT`) or fails too often
   (`SIGNIN_FAILURE_LIMIT`, then held for 15 minutes) must pass the human check
   first; until it does it gets `challenge_required` before any database read

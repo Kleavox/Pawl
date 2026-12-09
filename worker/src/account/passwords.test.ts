@@ -1,4 +1,4 @@
-import type { PasswordCredential } from "@pawl/crypto";
+import type { AccountCredential } from "@pawl/protocol";
 import { beforeEach, describe, expect, it } from "vitest";
 
 import type { Env } from "../env";
@@ -9,11 +9,11 @@ import { findPassword, preparePasswordUpsert } from "./passwords";
 let db: TestDb;
 let env: Env;
 
-const first: PasswordCredential = {
+const first: AccountCredential = {
   salt: "s".repeat(22),
   authVerifier: "v".repeat(43),
 };
-const second: PasswordCredential = {
+const second: AccountCredential = {
   salt: "t".repeat(22),
   authVerifier: "w".repeat(43),
 };

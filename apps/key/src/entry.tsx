@@ -1,5 +1,5 @@
 import "@pawl/ui/theme.css";
-import { greetConsole, PASS_ORIGIN } from "@pawl/ui";
+import { greetConsole } from "@pawl/ui";
 import { hydrateRoot } from "react-dom/client";
 
 import { readLetter } from "./eggs/rev";
@@ -13,7 +13,7 @@ hydrateRoot(
   <KeyPage siteName={PASS.siteName} />,
 );
 greetConsole({
-  issuer: PASS_ORIGIN,
+  issuer: PASS.issuer,
   letter: readLetter(),
   build: PASS.build,
 });

@@ -1,4 +1,4 @@
-import type { PasswordCredential } from "@pawl/crypto";
+import type { AccountCredential } from "@pawl/protocol";
 
 import type { Env } from "../env";
 import { hashAuthVerifier } from "../lib/crypto";
@@ -25,7 +25,7 @@ export async function findPassword(
 export async function preparePasswordUpsert(
   env: Env,
   userId: string,
-  credential: PasswordCredential,
+  credential: AccountCredential,
 ): Promise<D1PreparedStatement> {
   return env.DB.prepare(
     `INSERT INTO passwords (user_id, kdf_salt, verifier_hash)

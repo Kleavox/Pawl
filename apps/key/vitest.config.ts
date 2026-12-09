@@ -4,6 +4,7 @@ export default defineConfig({
   define: {
     __PASS__: JSON.stringify({
       siteName: "Fixture",
+      issuer: "https://pawl.example.com",
       build: "3ff810f",
     }),
   },

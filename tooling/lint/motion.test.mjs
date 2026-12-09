@@ -284,6 +284,85 @@ test("finds a native disabled attribute or a disabled: variant, token files incl
   );
 });
 
+test("finds a disabled written as shorthand, a quoted key, an assignment or an attribute call", () => {
+  assert.deepEqual(
+    rulesOf({
+      "apps/key/src/a.tsx": `const a = <button {...{ disabled }}>Go</button>;`,
+      "apps/key/src/b.tsx": `const props = { type: "button", disabled, onClick };`,
+      "apps/key/src/c.ts": `const props = { "disabled": busy };`,
+      "apps/key/src/d.ts": `const props = { 'disabled' : busy };`,
+      "apps/key/src/e.ts": `button.disabled = true;`,
+      "apps/key/src/f.ts": `button.disabled=busy;`,
+      "apps/key/src/g.ts": `button.setAttribute("disabled", "");`,
+      "apps/key/src/h.ts": `button.setAttribute('disabled', '');`,
+      "apps/key/src/i.ts": `button.setAttribute( \`disabled\`, "");`,
+      "apps/key/src/j.ts": `const { disabled } = props;`,
+    }),
+    [
+      `apps/key/src/a.tsx: ${DISABLED}`,
+      `apps/key/src/b.tsx: ${DISABLED}`,
+      `apps/key/src/c.ts: ${DISABLED}`,
+      `apps/key/src/d.ts: ${DISABLED}`,
+      `apps/key/src/e.ts: ${DISABLED}`,
+      `apps/key/src/f.ts: ${DISABLED}`,
+      `apps/key/src/g.ts: ${DISABLED}`,
+      `apps/key/src/h.ts: ${DISABLED}`,
+      `apps/key/src/i.ts: ${DISABLED}`,
+      `apps/key/src/j.ts: ${DISABLED}`,
+    ],
+  );
+});
+
+test("lets a disabled that is only read or compared through", () => {
+  assert.deepEqual(
+    rulesOf({
+      "apps/key/src/a.ts": [
+        `if (button.disabled) return;`,
+        `const off = button.disabled === true;`,
+        `const same = other.disabled !== button.disabled;`,
+        `const on = !account.disabled;`,
+        `const message = { disabledAt: null, account_disabled: true };`,
+        `const { disabledAt } = account;`,
+        `const items = ["disabled", "enabled"];`,
+        `const labels = { Disabled: "Off" };`,
+        `button.removeAttribute("disabled");`,
+      ].join("\n"),
+    }),
+    [],
+  );
+});
+
+test("lets an identifier used as an index through, though it ends in an underscore, a digit and an s", () => {
+  assert.deepEqual(
+    rulesOf({
+      "apps/key/src/a.ts": [
+        `const first = items[item_2s];`,
+        `const second = rows[row_10s].label;`,
+        `const third = lookup(table)[key_1.5s];`,
+        `const fourth = [row_2s];`,
+      ].join("\n"),
+    }),
+    [],
+  );
+});
+
+test("still finds a duration inside an arbitrary value, a variant or a property", () => {
+  assert.deepEqual(
+    rulesOf({
+      "apps/key/src/a.tsx": `const cls = "transition-[transform_200ms]";`,
+      "apps/key/src/b.tsx": `const cls = "hover:animate-[fade_0.3s_linear]";`,
+      "apps/key/src/c.tsx": `const cls = "[transition:opacity_150ms]";`,
+      "apps/key/src/d.tsx": `const cls = "hover:[animation:slide_2s_ease]";`,
+    }),
+    [
+      `apps/key/src/a.tsx: ${DURATION}`,
+      `apps/key/src/b.tsx: ${DURATION}`,
+      `apps/key/src/c.tsx: ${DURATION}`,
+      `apps/key/src/d.tsx: ${DURATION}`,
+    ],
+  );
+});
+
 test("lets aria-disabled, the disabled word in prose and a [disabled] selector through", () => {
   assert.deepEqual(
     rulesOf({

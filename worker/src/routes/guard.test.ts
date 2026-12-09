@@ -81,7 +81,7 @@ async function humanCookie(): Promise<string> {
 function deviceCookie(response: Response): string {
   const line = response.headers
     .getSetCookie()
-    .find((entry) => entry.startsWith("__Host-pawl_device="));
+    .find((entry) => entry.startsWith("__Host-tags="));
   if (!line) throw new Error("no device cookie");
   return line.split(";")[0]!;
 }

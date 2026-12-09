@@ -130,9 +130,9 @@ describe("the apps a person has connected", () => {
     const response = await revoke(await cookieFor("user-1"), "docs");
     expect(response.status).toBe(204);
     expect((await listed("user-1")).body.grants).toEqual([]);
-    expect((await rotateRefreshToken(env, refresh, "docs")).kind).toBe(
-      "rejected",
-    );
+    expect(
+      (await rotateRefreshToken(env, refresh, "docs", ["openid"])).kind,
+    ).toBe("rejected");
   });
 
   it("never revokes another person's grant", async () => {

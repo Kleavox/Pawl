@@ -16,6 +16,7 @@ import {
 
 const CLIENT = "docs-access";
 const SUBJECT = "pairwise-1";
+const ALL = ["openid", "email", "profile"];
 
 let db: TestDb;
 let env: Env;
@@ -120,7 +121,7 @@ describe("refresh tokens", () => {
   it("rotate on use, and hand back the grant they belong to", async () => {
     const grant = await grantFor(["openid", "email"]);
     const first = await issueRefreshToken(env, grant.id, sessionId);
-    const rotated = await rotateRefreshToken(env, first, CLIENT);
+    const rotated = await rotateRefreshToken(env, first, CLIENT, ALL);
     expect(rotated.kind).toBe("rotated");
     if (rotated.kind !== "rotated") return;
     expect(rotated.raw).not.toBe(first);
@@ -131,16 +132,142 @@ describe("refresh tokens", () => {
     });
   });
 
+  it("hand back every scope of the grant when the client allows them all", async () => {
+    const grant = await grantFor(["openid", "email", "profile"]);
+    const raw = await issueRefreshToken(env, grant.id, sessionId);
+    expect(await rotateRefreshToken(env, raw, CLIENT, ALL)).toMatchObject({
+      kind: "rotated",
+      scopes: ["openid", "email", "profile"],
+    });
+  });
+
+  it("hand back only the grant's scopes the client may still have, in the grant's order", async () => {
+    const grant = await grantFor(["openid", "email", "profile"]);
+    const raw = await issueRefreshToken(env, grant.id, sessionId);
+    expect(
+      await rotateRefreshToken(env, raw, CLIENT, ["profile", "openid", "x"]),
+    ).toMatchObject({ kind: "rotated", scopes: ["openid", "profile"] });
+    expect(await findGrant(env, "user-1", CLIENT)).toMatchObject({
+      scopes: ["openid", "email", "profile"],
+    });
+  });
+
+  it("hand back only the scopes asked for, in the grant's order, when each is granted and allowed", async () => {
+    const grant = await grantFor(["openid", "email", "profile"]);
+    const raw = await issueRefreshToken(env, grant.id, sessionId);
+    const rotated = await rotateRefreshToken(env, raw, CLIENT, ALL, [
+      "profile",
+      "openid",
+      "profile",
+    ]);
+    expect(rotated).toMatchObject({
+      kind: "rotated",
+      scopes: ["openid", "profile"],
+    });
+    expect(await findGrant(env, "user-1", CLIENT)).toMatchObject({
+      scopes: ["openid", "email", "profile"],
+    });
+  });
+
+  it("refuse a scope asked for that is not granted, not allowed, or leaves openid out, and are not used up", async () => {
+    const grant = await grantFor(["openid", "email"]);
+    const raw = await issueRefreshToken(env, grant.id, sessionId);
+    for (const [label, allowed, asked] of [
+      ["not granted", ALL, ["openid", "profile"]],
+      ["unknown", ALL, ["openid", "admin"]],
+      ["no openid", ALL, ["email"]],
+      ["no longer allowed", ["openid"], ["openid", "email"]],
+    ] as const) {
+      expect(
+        (await rotateRefreshToken(env, raw, CLIENT, [...allowed], [...asked]))
+          .kind,
+        label,
+      ).toBe("scope_refused");
+    }
+    expect(
+      db.sqlite.prepare("SELECT replaced_by FROM oauth_refresh_tokens").all(),
+    ).toEqual([{ replaced_by: null }]);
+    expect(
+      await rotateRefreshToken(env, raw, CLIENT, ALL, ["openid"]),
+    ).toMatchObject({ kind: "rotated", scopes: ["openid"] });
+  });
+
+  it("revoke the whole grant when a retired token is replayed asking for a scope it does not have", async () => {
+    const grant = await grantFor(["openid", "email"]);
+    const first = await issueRefreshToken(env, grant.id, sessionId);
+    expect((await rotateRefreshToken(env, first, CLIENT, ALL)).kind).toBe(
+      "rotated",
+    );
+    expect(
+      (await rotateRefreshToken(env, first, CLIENT, ALL, ["admin"])).kind,
+    ).toBe("rejected");
+    expect(await findGrant(env, "user-1", CLIENT)).toBeNull();
+  });
+
+  it("say the scope is lost, and are not used up, when openid is no longer allowed", async () => {
+    const grant = await grantFor(["openid", "email"]);
+    const raw = await issueRefreshToken(env, grant.id, sessionId);
+    expect(
+      (await rotateRefreshToken(env, raw, CLIENT, ["email", "profile"])).kind,
+    ).toBe("scope_refused");
+    expect(
+      db.sqlite.prepare("SELECT replaced_by FROM oauth_refresh_tokens").all(),
+    ).toEqual([{ replaced_by: null }]);
+    expect(await findGrant(env, "user-1", CLIENT)).not.toBeNull();
+    expect(
+      (await rotateRefreshToken(env, raw, CLIENT, ["openid", "email"])).kind,
+    ).toBe("rotated");
+  });
+
+  it("are still refused outright, never as a lost scope, for every reason they were refused before", async () => {
+    const lost = ["email"];
+    const grant = await grantFor(["openid", "email"]);
+    const raw = await issueRefreshToken(env, grant.id, sessionId);
+    expect((await rotateRefreshToken(env, raw, "other", lost)).kind).toBe(
+      "rejected",
+    );
+    expect((await rotateRefreshToken(env, "invented", CLIENT, lost)).kind).toBe(
+      "rejected",
+    );
+    const later = Date.now() + 31 * 24 * 60 * 60 * 1000;
+    expect(
+      (await rotateRefreshToken(env, raw, CLIENT, lost, [], later)).kind,
+    ).toBe("rejected");
+    db.sqlite
+      .prepare("UPDATE sessions SET revoked_at = datetime('now') WHERE id = ?")
+      .run(sessionId);
+    expect((await rotateRefreshToken(env, raw, CLIENT, lost)).kind).toBe(
+      "rejected",
+    );
+    db.sqlite.prepare("UPDATE sessions SET revoked_at = NULL").run();
+    await revokeGrant(env, grant.id);
+    expect((await rotateRefreshToken(env, raw, CLIENT, lost)).kind).toBe(
+      "rejected",
+    );
+  });
+
+  it("revoke the whole grant when a retired token is replayed, even once openid is no longer allowed", async () => {
+    const grant = await grantFor(["openid", "email"]);
+    const first = await issueRefreshToken(env, grant.id, sessionId);
+    expect((await rotateRefreshToken(env, first, CLIENT, ALL)).kind).toBe(
+      "rotated",
+    );
+    expect((await rotateRefreshToken(env, first, CLIENT, ["email"])).kind).toBe(
+      "rejected",
+    );
+    expect(await findGrant(env, "user-1", CLIENT)).toBeNull();
+  });
+
   it("revoke the whole grant when a retired token is replayed", async () => {
     const grant = await grantFor(["openid", "email"]);
     const first = await issueRefreshToken(env, grant.id, sessionId);
-    const rotated = await rotateRefreshToken(env, first, CLIENT);
-    expect((await rotateRefreshToken(env, first, CLIENT)).kind).toBe(
+    const rotated = await rotateRefreshToken(env, first, CLIENT, ALL);
+    expect((await rotateRefreshToken(env, first, CLIENT, ALL)).kind).toBe(
       "rejected",
     );
     expect(await findGrant(env, "user-1", CLIENT)).toBeNull();
     if (rotated.kind !== "rotated") throw new Error("did not rotate");
-    expect((await rotateRefreshToken(env, rotated.raw, CLIENT)).kind).toBe(
+    expect((await rotateRefreshToken(env, rotated.raw, CLIENT, ALL)).kind).toBe(
       "rejected",
     );
   });
@@ -151,7 +278,9 @@ describe("refresh tokens", () => {
       (await grantFor(["openid"])).id,
       sessionId,
     );
-    expect((await rotateRefreshToken(env, raw, "other")).kind).toBe("rejected");
+    expect((await rotateRefreshToken(env, raw, "other", ALL)).kind).toBe(
+      "rejected",
+    );
   });
 
   it("refuse an expired token", async () => {
@@ -161,16 +290,18 @@ describe("refresh tokens", () => {
       sessionId,
     );
     const later = Date.now() + 31 * 24 * 60 * 60 * 1000;
-    expect((await rotateRefreshToken(env, raw, CLIENT, later)).kind).toBe(
-      "rejected",
-    );
+    expect(
+      (await rotateRefreshToken(env, raw, CLIENT, ALL, [], later)).kind,
+    ).toBe("rejected");
   });
 
   it("die with the grant they belong to", async () => {
     const grant = await grantFor(["openid"]);
     const raw = await issueRefreshToken(env, grant.id, sessionId);
     await revokeGrant(env, grant.id);
-    expect((await rotateRefreshToken(env, raw, CLIENT)).kind).toBe("rejected");
+    expect((await rotateRefreshToken(env, raw, CLIENT, ALL)).kind).toBe(
+      "rejected",
+    );
   });
 
   it("name the grant they belong to, but only to the client holding them", async () => {
@@ -184,10 +315,10 @@ describe("refresh tokens", () => {
   it("keep the session they were first issued in, through every rotation", async () => {
     const grant = await grantFor(["openid"]);
     const first = await issueRefreshToken(env, grant.id, sessionId);
-    const second = await rotateRefreshToken(env, first, CLIENT);
+    const second = await rotateRefreshToken(env, first, CLIENT, ALL);
     if (second.kind !== "rotated") throw new Error("did not rotate");
     expect(second.sessionId).toBe(sessionId);
-    const third = await rotateRefreshToken(env, second.raw, CLIENT);
+    const third = await rotateRefreshToken(env, second.raw, CLIENT, ALL);
     if (third.kind !== "rotated") throw new Error("did not rotate");
     expect(third.sessionId).toBe(sessionId);
     expect(
@@ -203,7 +334,9 @@ describe("refresh tokens", () => {
     db.sqlite
       .prepare("UPDATE sessions SET revoked_at = datetime('now') WHERE id = ?")
       .run(sessionId);
-    expect((await rotateRefreshToken(env, raw, CLIENT)).kind).toBe("rejected");
+    expect((await rotateRefreshToken(env, raw, CLIENT, ALL)).kind).toBe(
+      "rejected",
+    );
     expect(
       db.sqlite.prepare("SELECT replaced_by FROM oauth_refresh_tokens").all(),
     ).toEqual([{ replaced_by: null }]);
@@ -216,11 +349,11 @@ describe("refresh tokens", () => {
     db.sqlite
       .prepare("UPDATE sessions SET expires_at = '2000-01-01T00:00:00.000Z'")
       .run();
-    const rotated = await rotateRefreshToken(env, raw, CLIENT);
+    const rotated = await rotateRefreshToken(env, raw, CLIENT, ALL);
     expect(rotated.kind).toBe("rotated");
     if (rotated.kind !== "rotated") return;
     expect(rotated.sessionId).toBe(sessionId);
-    expect((await rotateRefreshToken(env, rotated.raw, CLIENT)).kind).toBe(
+    expect((await rotateRefreshToken(env, rotated.raw, CLIENT, ALL)).kind).toBe(
       "rotated",
     );
   });
@@ -231,21 +364,27 @@ describe("refresh tokens", () => {
     db.sqlite
       .prepare("UPDATE sessions SET ends_at = '2000-01-01T00:00:00.000Z'")
       .run();
-    expect((await rotateRefreshToken(env, raw, CLIENT)).kind).toBe("rejected");
+    expect((await rotateRefreshToken(env, raw, CLIENT, ALL)).kind).toBe(
+      "rejected",
+    );
   });
 
   it("are refused when the person's sessions were all invalidated, or the person is disabled", async () => {
     const grant = await grantFor(["openid"]);
     const raw = await issueRefreshToken(env, grant.id, sessionId);
     db.sqlite.prepare("UPDATE users SET auth_version = 2").run();
-    expect((await rotateRefreshToken(env, raw, CLIENT)).kind).toBe("rejected");
+    expect((await rotateRefreshToken(env, raw, CLIENT, ALL)).kind).toBe(
+      "rejected",
+    );
 
     db.sqlite.prepare("UPDATE users SET auth_version = 1").run();
-    expect((await rotateRefreshToken(env, raw, CLIENT)).kind).toBe("rotated");
+    expect((await rotateRefreshToken(env, raw, CLIENT, ALL)).kind).toBe(
+      "rotated",
+    );
 
     const again = await issueRefreshToken(env, grant.id, sessionId);
     db.sqlite.prepare("UPDATE users SET disabled_at = datetime('now')").run();
-    expect((await rotateRefreshToken(env, again, CLIENT)).kind).toBe(
+    expect((await rotateRefreshToken(env, again, CLIENT, ALL)).kind).toBe(
       "rejected",
     );
   });
@@ -254,7 +393,7 @@ describe("refresh tokens", () => {
     const grant = await grantFor(["openid"]);
     const raw = await issueRefreshToken(env, grant.id, sessionId);
     const before = db.sqlite.prepare("SELECT * FROM sessions").get();
-    await rotateRefreshToken(env, raw, CLIENT);
+    await rotateRefreshToken(env, raw, CLIENT, ALL);
     expect(db.sqlite.prepare("SELECT * FROM sessions").get()).toEqual(before);
   });
 
@@ -268,7 +407,7 @@ describe("refresh tokens", () => {
   });
 
   it("refuse a token nobody issued", async () => {
-    expect((await rotateRefreshToken(env, "invented", CLIENT)).kind).toBe(
+    expect((await rotateRefreshToken(env, "invented", CLIENT, ALL)).kind).toBe(
       "rejected",
     );
   });

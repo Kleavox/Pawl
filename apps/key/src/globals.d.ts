@@ -1,5 +1,6 @@
 declare const __PASS__: {
   siteName: string;
+  issuer: string;
   build: string;
 };
 

@@ -16,7 +16,7 @@ const STATE: Record<FieldState, string> = {
 
 export interface FieldProps extends Omit<
   ComponentProps<"input">,
-  "children" | "id"
+  "children" | "id" | "disabled"
 > {
   label: string;
   state?: FieldState;

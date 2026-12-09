@@ -1,4 +1,5 @@
 import { sendEmail } from "../lib/http";
+import { logFailure } from "../lib/log";
 import { otpEmail } from "../lib/mail";
 import { issueOtp, secondsResting, verifyOtp } from "../lib/otp";
 import { rateLimit } from "../lib/rate-limit";
@@ -33,13 +34,13 @@ export function registerConfirmRoutes(app: PassApp): void {
 
     const code = await issueOtp(context.env, address, "confirm");
     try {
-      await sendEmail(context.env, "[pass otp]", {
+      await sendEmail(context.env, "[otp]", {
         to: session.identity.email,
         subject: "Your Pawl confirmation code",
         html: otpEmail(code, "Confirm it is you"),
       });
     } catch (cause) {
-      console.error("[pass otp email]", cause);
+      logFailure("[otp email]", cause);
       return apiError(
         context,
         503,

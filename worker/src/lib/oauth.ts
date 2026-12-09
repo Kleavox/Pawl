@@ -1,3 +1,4 @@
+import { OAUTH_STATE_COOKIE } from "./config";
 import { readCookie } from "./cookie-read";
 import type { Env } from "../env";
 import { hashToken, randomToken } from "./crypto";
@@ -23,7 +24,6 @@ interface OAuthConfig {
 }
 
 const STATE_TTL_SECONDS = 600;
-const OAUTH_STATE_COOKIE = "__Secure-pawl_oauth";
 
 function redirectWithCookie(location: string, cookie: string): Response {
   const headers = new Headers({ Location: location });
@@ -130,6 +130,8 @@ export function oauthFailure(env: Env, code: string): Response {
   return redirectWithCookie(url.toString(), clearedStateCookie());
 }
 
+const GUEST_PAGES = ["/reset", "/verify", "/welcome", "/link-oauth"];
+
 export function safeReturnTo(value: string | null, env: Env): string {
   if (!value) return env.PUBLIC_ORIGIN;
   try {
@@ -137,6 +139,9 @@ export function safeReturnTo(value: string | null, env: Env): string {
     const url = new URL(value, here);
     if (url.origin === here && /^\/(oauth|key)\//.test(url.pathname)) {
       return url.toString();
+    }
+    if (url.origin === here && GUEST_PAGES.includes(url.pathname)) {
+      return `${new URL(url.pathname, here)}${url.search}`;
     }
   } catch {
     return env.PUBLIC_ORIGIN;

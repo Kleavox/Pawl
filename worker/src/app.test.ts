@@ -337,10 +337,10 @@ describe("POST /api/auth/otp/start", () => {
     expect(known.status).toBe(503);
     expect(unknown.status).toBe(known.status);
     expect(await unknown.text()).toBe(knownText);
-    expect(errorSpy).toHaveBeenCalledWith(
-      "[pass otp email]",
-      expect.any(Error),
-    );
+    expect(errorSpy.mock.calls).toEqual([
+      ["[otp email]", "Error"],
+      ["[otp email]", "Error"],
+    ]);
 
     errorSpy.mockRestore();
   });
@@ -609,7 +609,6 @@ describe("POST /api/auth/otp/verify", () => {
       auth_version: 1,
       disabled_at: null,
       identity_id: null,
-      password_hash: null,
     });
     const env = { ...baseEnv, DB: db } as unknown as Env;
     const code = await issueOtp(env, email);
@@ -657,7 +656,6 @@ describe("POST /api/auth/otp/verify", () => {
       auth_version: 1,
       disabled_at: null,
       identity_id: null,
-      password_hash: null,
     });
     const env = { ...baseEnv, DB: db } as unknown as Env;
     const code = await issueOtp(env, email);
@@ -688,7 +686,6 @@ describe("POST /api/auth/otp/verify", () => {
       auth_version: 1,
       disabled_at: null,
       identity_id: null,
-      password_hash: null,
     });
     const env = { ...baseEnv, DB: db } as unknown as Env;
     const code = await issueOtp(env, email);
@@ -882,7 +879,6 @@ describe("POST /api/auth/otp/verify", () => {
       auth_version: 1,
       disabled_at: null,
       identity_id: null,
-      password_hash: null,
     });
     const env = { ...baseEnv, DB: db } as unknown as Env;
     const code = await issueOtp(env, email);
@@ -941,7 +937,6 @@ describe("POST /api/auth/otp/verify", () => {
       auth_version: 1,
       disabled_at: null,
       identity_id: null,
-      password_hash: null,
     });
     const env = { ...baseEnv, DB: db } as unknown as Env;
     const code = await issueOtp(env, email);

@@ -330,6 +330,18 @@ describe("FocusMarks", () => {
 });
 
 describe("Field", () => {
+  it("takes no disabled prop, since a control that cannot be reached cannot say why", () => {
+    render(
+      <Field
+        label="EMAIL"
+        // @ts-expect-error
+        disabled
+        defaultValue=""
+      />,
+    );
+    expect(screen.getByLabelText("EMAIL")).toBeInTheDocument();
+  });
+
   it("sets the label in type-label and the hint in type-body-s", () => {
     render(
       <Field

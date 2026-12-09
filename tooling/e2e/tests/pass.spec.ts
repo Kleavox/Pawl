@@ -14,6 +14,7 @@ import {
   RELYING_PARTY,
   setCode,
   signIn,
+  stamp,
   triesLeft,
   typeCode,
   view,
@@ -126,7 +127,7 @@ test.describe("codes typed on the keypad", () => {
     await expect(view(page, "welcome")).toBeVisible({ timeout: 20_000 });
     await expect(page).toHaveURL(/^http:\/\/localhost:8787\/\?returnTo=/u);
 
-    const username = `probewelcome${Date.now().toString().slice(-6)}`;
+    const username = `probewelcome${stamp()}`;
     await view(page, "welcome")
       .locator('input[name="username"]')
       .fill(username);
@@ -140,7 +141,7 @@ test.describe("codes typed on the keypad", () => {
     await expect(skip.or(arrived)).toBeVisible({ timeout: 20_000 });
     if (await skip.isVisible()) await skip.click();
     await expect(arrived).toBeVisible({ timeout: 20_000 });
-    await expect(page).toHaveURL(/^http:\/\/localhost:8790\/callback\?/u);
+    await expect(page).toHaveURL(/^http:\/\/127\.0\.0\.1:8790\/callback\?/u);
   });
 
   test("a lost answer to a checked code is settled against the session", async ({

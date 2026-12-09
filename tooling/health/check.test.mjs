@@ -33,7 +33,7 @@ test("passes when the one Worker is healthy and ready", async (context) => {
     env: {
       ...process.env,
       ROOT_DOMAIN: "example.com",
-      PASS_ORIGIN: `${origin}/pawl`,
+      HEALTH_ORIGIN: `${origin}/pawl`,
       HEALTH_ATTEMPTS: "1",
       HEALTH_DELAY_MS: "0",
     },
@@ -63,7 +63,7 @@ test("looks for the one Worker on the pawl host of the root domain when no origi
     HEALTH_ATTEMPTS: "1",
     HEALTH_DELAY_MS: "0",
   };
-  delete env.PASS_ORIGIN;
+  delete env.HEALTH_ORIGIN;
   const child = spawn(process.execPath, ["check.mjs"], {
     cwd: import.meta.dirname,
     env,

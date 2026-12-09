@@ -1,7 +1,6 @@
 CREATE TABLE users (
   id TEXT PRIMARY KEY,
   email TEXT NOT NULL UNIQUE,
-  name TEXT,
   role TEXT NOT NULL DEFAULT 'USER' CHECK (role IN ('ADMIN', 'USER')),
   email_verified_at TEXT,
   created_at TEXT NOT NULL DEFAULT (datetime('now')),
@@ -26,7 +25,6 @@ CREATE TABLE identities (
   user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   provider TEXT NOT NULL,
   provider_subject TEXT NOT NULL,
-  password_hash TEXT,
   created_at TEXT NOT NULL DEFAULT (datetime('now')),
   updated_at TEXT NOT NULL DEFAULT (datetime('now')),
   UNIQUE (provider, provider_subject)

@@ -22,7 +22,7 @@ export async function mintMarker(
   return `${after}.${await tag(env, after, query)}`;
 }
 
-export async function readMarker(
+async function madeHere(
   env: Env,
   marker: string,
   query: string,
@@ -31,10 +31,18 @@ export async function readMarker(
   if (!shape) return null;
   const after = Number(shape[1]);
   const expected = await tag(env, after, query);
-  if (!timingSafeEqual(encoder.encode(expected), encoder.encode(shape[2]!))) {
-    return null;
-  }
-  return Date.now() - after <= WINDOW_MS ? after : null;
+  return timingSafeEqual(encoder.encode(expected), encoder.encode(shape[2]!))
+    ? after
+    : null;
+}
+
+export async function readMarker(
+  env: Env,
+  marker: string,
+  query: string,
+): Promise<number | null> {
+  const after = await madeHere(env, marker, query);
+  return after !== null && Date.now() - after <= WINDOW_MS ? after : null;
 }
 
 function spentKey(marker: string): string {
@@ -50,6 +58,6 @@ export async function spendMarker(
   marker: string,
   query: string,
 ): Promise<boolean> {
-  if ((await readMarker(env, marker, query)) === null) return true;
+  if ((await madeHere(env, marker, query)) === null) return false;
   return claimEphemeral(env, spentKey(marker), WINDOW_MS / 1000);
 }

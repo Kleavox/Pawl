@@ -330,6 +330,24 @@ mod tests {
     }
 
     #[test]
+    fn renders_the_origin_the_app_is_built_with_for_every_row_of_the_shared_table() {
+        let file = root().join("tooling/e2e/fixture/issuers.json");
+        let table: Vec<Value> = serde_json::from_str(&fs::read_to_string(file).unwrap()).unwrap();
+        assert!(table.len() >= 3);
+        for row in table {
+            let rendered = match row["root"].as_str().filter(|text| !text.is_empty()) {
+                None => local(&root(), "key", "key").unwrap(),
+                Some(root_domain) => production(&Production {
+                    root_domain,
+                    ..input()
+                })
+                .unwrap(),
+            };
+            assert_eq!(rendered["vars"]["PUBLIC_ORIGIN"], row["origin"], "{row}");
+        }
+    }
+
+    #[test]
     fn renders_on_the_compatibility_date_of_the_workers_own_config() {
         let date = compatibility_date(&root()).unwrap();
         assert_eq!(

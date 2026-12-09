@@ -2,6 +2,7 @@ import type { AccountCredential, Identity } from "@pawl/protocol";
 
 import type { Env } from "../env";
 import { writeAuditEvent } from "../lib/audit";
+import { logFailure } from "../lib/log";
 import { purgeUserSessions } from "../lib/session";
 import { endedSessions, type EndedSession } from "../oidc/logout";
 import { findPassword, preparePasswordUpsert } from "./passwords";
@@ -184,10 +185,7 @@ export async function claimUnverified(
 }
 
 function auditFailed(cause: unknown): void {
-  console.error(
-    "[pass audit]",
-    cause instanceof Error ? cause.name : "unknown",
-  );
+  logFailure("[audit]", cause);
 }
 
 async function audit(

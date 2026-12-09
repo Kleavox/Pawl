@@ -1,6 +1,6 @@
 {
   "$schema": "https://unpkg.com/knip@6/schema.json",
-  "ignoreBinaries": ["wasm-pack"],
+  "ignoreBinaries": ["wasm-pack", "pkill"],
   "workspaces": {
     "packages/ui": {
       "ignore": ["scripts/page-css.d.mts"],
@@ -12,12 +12,7 @@
       "includeEntryExports": true
     },
     "apps/key": {
-      "entry": [
-        "index.html",
-        "src/entry.tsx",
-        "src/prerender.tsx",
-        "vite.config.ts"
-      ],
+      "entry": ["index.html", "src/prerender.tsx", "vite.config.ts"],
       "vite": false
     },
     "packages/crypto": {
@@ -26,9 +21,10 @@
     "tooling/e2e": {
       "entry": [
         "playwright.config.ts",
-        "prepare.mjs",
         "tests/**/*.ts",
-        "fixture/app.ts"
+        "fixture/app.ts",
+        "fixture/provider.mjs",
+        "issuer.test.mjs"
       ],
       "playwright": false
     },

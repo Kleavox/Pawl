@@ -46,7 +46,7 @@ const RULES = [
   {
     name: "duration literal outside motion.ts and theme.css",
     lines: byLine(
-      /(?<![\w.-])(?:\d+\.?\d*|\.\d+)m?s(?![A-Za-z0-9])|(?<=\[[^\]\s"'`]*_)(?:\d+\.?\d*|\.\d+)m?s(?![A-Za-z0-9])|(?<![\w-])(?:duration|delay)\s*:\s*\.?\d|(?<![\w-])(?:duration|delay)-\.?\d/u,
+      /(?<![\w.-])(?:\d+\.?\d*|\.\d+)m?s(?![A-Za-z0-9])|(?<=(?:-\[|\[[\w-]+:)[^\]\s"'`]*_)(?:\d+\.?\d*|\.\d+)m?s(?![A-Za-z0-9])|(?<![\w-])(?:duration|delay)\s*:\s*\.?\d|(?<![\w-])(?:duration|delay)-\.?\d/u,
     ),
     inTokens: false,
   },
@@ -63,7 +63,7 @@ const RULES = [
   {
     name: "native disabled attribute or variant (use aria-disabled)",
     lines: byLine(
-      /(?<![\w"'.:-])disabled=|(?<![\w-])disabled:|^\s*disabled\s*\/?>?\s*$|<[A-Za-z][^>]*\sdisabled[\s/>]/u,
+      /(?<![\w"'.:-])disabled=|(?<![\w-])disabled:|^\s*disabled\s*[,/>]*\s*$|<[A-Za-z][^>]*\sdisabled[\s/>]|[{,]\s*disabled\s*[,}]|["']disabled["']\s*\??:|\.disabled\s*=(?!=)|(?:setAttribute|toggleAttribute)\(\s*["'`]disabled["'`]/u,
     ),
     inTokens: true,
   },

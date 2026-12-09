@@ -121,9 +121,10 @@ fn host(uri: &str) -> Result<String, String> {
 fn backchannel(uri: &str) -> Result<(), String> {
     let (scheme, host) = split(uri)?;
     match (scheme.as_str(), host.as_str()) {
-        ("https", _) | ("http", "localhost") => Ok(()),
+        ("https", _) => Ok(()),
+        ("http", host) if LOOPBACK.contains(&host) => Ok(()),
         _ => Err(format!(
-            "The back-channel URI must be https (or http://localhost): {uri}"
+            "The back-channel URI must be https (or http on localhost or 127.0.0.1): {uri}"
         )),
     }
 }
@@ -277,10 +278,11 @@ mod tests {
     }
 
     #[test]
-    fn takes_a_back_channel_address_on_https_or_http_localhost_only() {
+    fn takes_a_back_channel_address_on_https_or_http_loopback_only() {
         for uri in [
             "http://app.test/bc",
-            "http://127.0.0.1/bc",
+            "http://[::1]:9000/bc",
+            "http://127.1/bc",
             "https://app.test/bc#x",
             "bc",
         ] {
@@ -289,8 +291,13 @@ mod tests {
             assert!(prepare(&bad, Some("s")).is_err(), "{uri}");
         }
         let mut local = access();
-        local.backchannel_logout_uri = Some("http://localhost:9000/bc".into());
-        assert!(prepare(&local, Some("s")).is_ok());
+        for loopback in [
+            "http://localhost:9000/bc",
+            "http://127.0.0.1:8790/backchannel",
+        ] {
+            local.backchannel_logout_uri = Some(loopback.into());
+            assert!(prepare(&local, Some("s")).is_ok(), "{loopback}");
+        }
     }
 
     #[test]

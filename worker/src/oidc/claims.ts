@@ -10,6 +10,20 @@ export interface ClaimsUser {
   role: "ADMIN" | "USER";
 }
 
+export const CLAIMS_SUPPORTED = [
+  "sub",
+  "email",
+  "email_verified",
+  "preferred_username",
+  "auth_time",
+  "sid",
+  "iss",
+  "aud",
+  "exp",
+  "iat",
+  "nonce",
+];
+
 export function claimsFor(
   user: ClaimsUser,
   scopes: string[],

@@ -6,6 +6,7 @@ import { readCookie } from "./cookie-read";
 import { makeDeviceCookie } from "./cookies";
 import { hashToken, randomToken } from "./crypto";
 import { deviceLabel, placeLabel } from "./device-label";
+import { logFailure } from "./log";
 import { sendNewDeviceEmail } from "./mail";
 
 const SHAPE = /^[A-Za-z0-9_-]{43}$/u;
@@ -37,7 +38,7 @@ async function announce(
       how,
     });
   } catch (cause) {
-    console.error("[pass device email]", cause);
+    logFailure("[device email]", cause);
   }
 }
 

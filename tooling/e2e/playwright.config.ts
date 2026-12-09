@@ -1,8 +1,7 @@
 import { defineConfig } from "@playwright/test";
 
 const PROVIDER = "http://localhost:8787";
-
-const reuse = !process.env.CI;
+const RELYING_PARTY = "http://127.0.0.1:8790";
 
 export default defineConfig({
   testDir: "./tests",
@@ -17,15 +16,15 @@ export default defineConfig({
   },
   webServer: [
     {
-      command: `pnpm exec wrangler dev --config ../../.wrangler/local/pawl.json --port 8787 --persist-to ../../worker/.wrangler/state`,
+      command: `pnpm exec wrangler dev --config ../../.wrangler/local/e2e.json --port 8787 --persist-to ../../worker/.wrangler/state`,
       url: `${PROVIDER}/health`,
-      reuseExistingServer: reuse,
+      reuseExistingServer: false,
       timeout: 90_000,
     },
     {
-      command: `pnpm exec wrangler dev --config fixture/app.jsonc --port 8790`,
-      url: "http://127.0.0.1:8790/health",
-      reuseExistingServer: reuse,
+      command: `pnpm exec wrangler dev --config fixture/app.jsonc --port 8790 --ip 127.0.0.1 --persist-to .wrangler/state`,
+      url: `${RELYING_PARTY}/health`,
+      reuseExistingServer: false,
       timeout: 90_000,
     },
   ],

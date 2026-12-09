@@ -19,6 +19,13 @@ function buildOf(): string {
   }
 }
 
+function issuerOf(): string {
+  const root = process.env.ROOT_DOMAIN?.trim()
+    .toLowerCase()
+    .replace(/\.$/u, "");
+  return root ? `https://pawl.${root}` : "http://localhost:8787";
+}
+
 export default reactApp({
   plugins: [
     prerenderPages({
@@ -29,6 +36,7 @@ export default reactApp({
   define: {
     __PASS__: JSON.stringify({
       siteName: "Pawl",
+      issuer: issuerOf(),
       build: buildOf(),
     }),
   },

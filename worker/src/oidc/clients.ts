@@ -38,6 +38,42 @@ export function postLogoutUriAllowed(client: OidcClient, uri: string): boolean {
   return uri.length > 0 && client.postLogoutRedirectUris.includes(uri);
 }
 
+export function redirectOrigin(uri: string): string | null {
+  try {
+    const url = new URL(uri);
+    return url.protocol === "https:" || url.protocol === "http:"
+      ? url.origin
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+export function crossOriginAllowed(
+  client: OidcClient,
+  origin: string,
+): boolean {
+  return (
+    !client.confidential &&
+    client.redirectUris.some((uri) => redirectOrigin(uri) === origin)
+  );
+}
+
+export async function crossOriginRegistered(
+  env: Env,
+  origin: string,
+): Promise<boolean> {
+  const { results } = await env.DB.prepare(
+    `SELECT redirect_uris FROM oauth_clients
+     WHERE ${SERVABLE} AND confidential = 0`,
+  ).all<{ redirect_uris: string }>();
+  return results.some((row) =>
+    (JSON.parse(row.redirect_uris) as string[]).some(
+      (uri) => redirectOrigin(uri) === origin,
+    ),
+  );
+}
+
 export async function findClient(
   env: Env,
   id: string,

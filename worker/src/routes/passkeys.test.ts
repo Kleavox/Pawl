@@ -368,7 +368,7 @@ describe("signing in with a passkey", () => {
     expect(
       response.headers
         .getSetCookie()
-        .some((line) => line.startsWith("__Host-pawl_device=")),
+        .some((line) => line.startsWith("__Host-tags=")),
     ).toBe(true);
   });
 

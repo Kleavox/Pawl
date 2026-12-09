@@ -174,7 +174,7 @@ export function Privacy(props: NotesFacts): ReactNode {
             lasts="1 year"
           />
           <Cookie
-            name="__Host-pawl_device"
+            name="__Host-tags"
             what="Up to three keys that signed in on this browser, so they skip the human check while someone elsewhere guesses."
             lasts="1 year"
           />
@@ -184,7 +184,7 @@ export function Privacy(props: NotesFacts): ReactNode {
             lasts="30 minutes"
           />
           <Cookie
-            name="__Secure-pawl_oauth"
+            name="__Secure-oauth"
             what="Ties a Google or GitHub sign-in to this browser."
             lasts="10 minutes"
           />

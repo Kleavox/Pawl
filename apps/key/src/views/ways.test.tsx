@@ -1153,6 +1153,37 @@ describe("X5 · add a passkey, once", () => {
     expect(departTo).not.toHaveBeenCalled();
   });
 
+  it("lists the passkey it made when Security is opened afterwards", async () => {
+    flags.returnTo = null;
+    const held: {
+      id: string;
+      name: string;
+      createdAt: string;
+      lastUsedAt: null;
+    }[] = [];
+    serve({ "/api/passkeys": () => ({ passkeys: [...held] }) });
+    vi.mocked(addPasskey).mockImplementation(async () => {
+      held.push({
+        id: "k1",
+        name: "Laptop",
+        createdAt: "2026-12-01T00:00:00.000Z",
+        lastUsedAt: null,
+      });
+    });
+    await signInByCode();
+    await waitFor(() => expect(view("offer")).toBeVisible());
+    await userEvent.click(
+      within(view("offer")).getByRole("button", { name: /Add a passkey/ }),
+    );
+    await waitFor(() => expect(stampIn).toHaveBeenCalledOnce());
+    act(() => ran("stamp").at(-1)!.fake.finish());
+    await waitFor(() => expect(view("profile")).toBeVisible());
+    await userEvent.click(screen.getByRole("tab", { name: "04 SECURITY" }));
+    expect(
+      await within(view("security")).findByText("Passkey · Laptop"),
+    ).toBeVisible();
+  });
+
   it("says what went wrong and stays when the passkey could not be made, never handing off", async () => {
     vi.mocked(addPasskey).mockRejectedValue(
       new ApiError("This passkey is already registered.", 409),

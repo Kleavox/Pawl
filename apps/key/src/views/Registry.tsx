@@ -20,7 +20,7 @@ import {
   withConfirmation,
   type Pass,
 } from "./context";
-import { Paged, Unread } from "./Lists";
+import { Paged, Unread, useReadAgain } from "./Lists";
 import {
   Actions,
   Form,
@@ -360,6 +360,10 @@ export function RegistrySteps(): ReactNode {
       });
   }, [follow]);
   useEffect(reload, [reload]);
+  useReadAgain(
+    { items: apps, failed: loadFailed, reload },
+    pass.state.view === "registry",
+  );
 
   useEffect(() => {
     if (!secretShown) setMade(null);

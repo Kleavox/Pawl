@@ -407,7 +407,7 @@ describe("an address registered by its owner", () => {
     expect(JSON.stringify(stored)).not.toContain(value);
   });
 
-  it("greets a repeated registration with the name it kept, and does not refuse a name it will not store", async () => {
+  it("greets a restarted registration with the name it was restarted with, never the one stored first, and does not refuse a name it will not store", async () => {
     seedUser(db, {
       id: "u9",
       email: "other@product.test",
@@ -418,8 +418,8 @@ describe("an address registered by its owner", () => {
 
     const again = await register("taken_one", owner);
 
-    expect(mail[0]!.html).toContain("Hi mallory");
-    expect(mail[0]!.html).not.toContain("taken_one");
+    expect(mail[0]!.html).toContain("Hi taken_one");
+    expect(mail[0]!.html).not.toContain("mallory");
     expect(again.token).toBeTruthy();
     expect(userRow().username).toBe("mallory");
   });

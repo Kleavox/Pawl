@@ -1,12 +1,18 @@
 import type { Identity } from "@pawl/protocol";
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 
 import { errorMessage } from "../api";
 import { TABS } from "../flow";
 import { api } from "../helpers";
 import type { ConnectedApp, DeviceSession, Passkey, SignIn } from "../types";
 import { failed, useFollowEnd, usePass } from "./context";
-import { AppsStep, DevicesStep } from "./Lists";
+import { AppsStep, DevicesStep, useReadAgain } from "./Lists";
 import { ProfileKeyStep, ProfileNameStep, ProfileStep } from "./Profile";
 import { RegistrySteps } from "./Registry";
 import { DeleteStep, SecurityStep } from "./Security";
@@ -44,19 +50,37 @@ export function SignedIn(props: { user: Identity }): ReactNode {
   const pass = usePass();
   const { setSignIns } = pass;
   const [providers, setProviders] = useState<string[]>();
+  const [accountFailed, setAccountFailed] = useState<string | null>(null);
+  const latest = useRef(pass);
+  latest.current = pass;
   const devices = useListed<DeviceSession>("/api/sessions", "sessions");
   const apps = useListed<ConnectedApp>("/api/account/grants", "grants");
   const passkeys = useListed<Passkey>("/api/passkeys", "passkeys");
   const signIns = useListed<SignIn>("/api/account/sign-ins?page=1", "signIns");
 
-  useEffect(() => {
+  const readAccount = useCallback((): void => {
+    setAccountFailed(null);
     void api<{ user: Identity; providers: string[] }>("/api/account")
       .then((account) => {
-        pass.setUser(account.user);
+        latest.current.setUser(account.user);
         setProviders(account.providers);
       })
-      .catch((cause) => failed(pass, cause));
+      .catch((cause) => {
+        setAccountFailed(errorMessage(cause));
+        failed(latest.current, cause);
+      });
   }, []);
+  useEffect(readAccount, [readAccount]);
+
+  useReadAgain(
+    { items: providers, failed: accountFailed, reload: readAccount },
+    pass.state.view === "profile",
+  );
+
+  useReadAgain(devices, pass.state.view === "devices");
+  useReadAgain(apps, pass.state.view === "apps");
+  useReadAgain(passkeys, pass.state.view === "security");
+  useReadAgain(signIns, pass.state.view === "security");
 
   useEffect(() => {
     setSignIns(signIns.items);

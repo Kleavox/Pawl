@@ -2,6 +2,7 @@ import { claimUnverified } from "../account/lifecycle";
 import { sendEmail } from "../lib/http";
 
 import { otpEmail } from "../lib/mail";
+import { logFailure } from "../lib/log";
 import { issueOtp, secondsResting, verifyOtp } from "../lib/otp";
 import { rateLimit } from "../lib/rate-limit";
 import {
@@ -43,13 +44,13 @@ export function registerOtpRoutes(app: PassApp): void {
 
     const code = await issueOtp(context.env, body.data.email);
     try {
-      await sendEmail(context.env, "[pass otp]", {
+      await sendEmail(context.env, "[otp]", {
         to: body.data.email,
         subject: "Your Pawl sign-in code",
         html: otpEmail(code, "Your sign-in code"),
       });
     } catch (cause) {
-      console.error("[pass otp email]", cause);
+      logFailure("[otp email]", cause);
       return apiError(
         context,
         503,
@@ -108,7 +109,6 @@ export function registerOtpRoutes(app: PassApp): void {
         auth_version: 1,
         disabled_at: null,
         identity_id: null,
-        password_hash: null,
       };
     } else if (!user.email_verified_at) {
       const ended = await claimUnverified(context.env, user.id, user.email);
@@ -127,7 +127,6 @@ export function registerOtpRoutes(app: PassApp): void {
         username: null,
         auth_version: user.auth_version + 1,
         identity_id: null,
-        password_hash: null,
       };
     }
 

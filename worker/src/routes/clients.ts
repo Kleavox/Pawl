@@ -1,4 +1,4 @@
-import { findClient } from "../oidc/clients";
+import { findClient, redirectOrigin } from "../oidc/clients";
 import { apiError, type PassApp } from "./shared";
 
 function parsed(address: string | undefined): URL | null {
@@ -7,12 +7,6 @@ function parsed(address: string | undefined): URL | null {
   } catch {
     return null;
   }
-}
-
-function webOrigin(address: URL | null): string | null {
-  return address?.protocol === "https:" || address?.protocol === "http:"
-    ? address.origin
-    : null;
 }
 
 export function registerClientRoutes(app: PassApp): void {
@@ -24,11 +18,11 @@ export function registerClientRoutes(app: PassApp): void {
     if (!client) {
       return apiError(context, 404, "unknown_client", "Unknown client.");
     }
-    const first = parsed(client.redirectUris[0]);
+    const first = client.redirectUris[0];
     return context.json({
       name: client.name,
-      host: first?.hostname || null,
-      origin: webOrigin(first),
+      host: parsed(first)?.hostname || null,
+      origin: first === undefined ? null : redirectOrigin(first),
     });
   });
 }

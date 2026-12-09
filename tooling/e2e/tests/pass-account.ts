@@ -1,5 +1,5 @@
 import { execSync } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, createHmac } from "node:crypto";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, type Locator, type Page } from "@playwright/test";
@@ -14,11 +14,20 @@ const repoRoot = path.resolve(
 const passDir = path.join(repoRoot, "worker");
 
 export const PROVIDER = "http://localhost:8787";
-export const RELYING_PARTY = "http://localhost:8790";
+export const RELYING_PARTY = "http://127.0.0.1:8790";
 
 export const PROBE_PASSWORD = "probe-password-1";
 
+const LOCAL_HASH_SECRET = "local-development";
+
 export type PassAccount = { user: string; email: string };
+
+let issued = 0;
+
+export function stamp(): string {
+  issued += 1;
+  return `${Date.now().toString(36).slice(-6)}${issued.toString(36)}`;
+}
 
 export function passSql(command: string): void {
   execSync(
@@ -37,11 +46,13 @@ export function setCode(
   code = "123456",
 ): string {
   const address = email.trim().toLowerCase();
-  const sha = (text: string) =>
-    createHash("sha256").update(text).digest("base64url");
+  const key = `${purpose}:${createHash("sha256").update(address).digest("base64url")}`;
+  const hash = createHmac("sha256", LOCAL_HASH_SECRET)
+    .update(`otp ${key} ${code}`)
+    .digest("base64url");
   passSql(
     `INSERT INTO otp_codes (key, code_hash, expires_at) ` +
-      `VALUES ('${purpose}:${sha(address)}', '${sha(`${address}:${code}`)}', ${Date.now() + 600_000}) ` +
+      `VALUES ('${key}', '${hash}', ${Date.now() + 600_000}) ` +
       `ON CONFLICT(key) DO UPDATE SET code_hash = excluded.code_hash, ` +
       `expires_at = excluded.expires_at`,
   );
@@ -119,7 +130,7 @@ export function triesLeft(target: Page): Locator {
 
 export async function reachCode(
   target: Page,
-  email = `otpprobe-${Date.now().toString().slice(-6)}@example.com`,
+  email = `otpprobe-${stamp()}@example.com`,
 ): Promise<string> {
   await skipOffer(target);
   if (!(await view(target, "methods").isVisible())) {
@@ -170,10 +181,10 @@ export async function freshAccount(
   role: "USER" | "ADMIN" = "USER",
 ): Promise<PassAccount> {
   clearRateLimits();
-  const stamp = Date.now().toString().slice(-6);
+  const mark = stamp();
   const account = {
-    user: `${label}${stamp}`.slice(0, 20),
-    email: `${label}-${stamp}@example.com`,
+    user: `${label.slice(0, 20 - mark.length)}${mark}`,
+    email: `${label}-${mark}@example.com`,
   };
   await target.goto(`${PROVIDER}/`);
   await view(target, "methods")

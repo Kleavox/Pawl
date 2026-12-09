@@ -347,7 +347,7 @@ describe("a sign-out tells the clients", () => {
     ]);
     const first = await issueRefreshToken(env, grant.id, lapsed.sessionId);
     idle(lapsed.sessionId);
-    const rotated = await rotateRefreshToken(env, first, "docs");
+    const rotated = await rotateRefreshToken(env, first, "docs", ["openid"]);
     expect(rotated.kind).toBe("rotated");
     if (rotated.kind !== "rotated") return;
 
@@ -355,9 +355,9 @@ describe("a sign-out tells the clients", () => {
 
     expect(revokedAt(lapsed.sessionId)).not.toBeNull();
     expect(await delivered()).toEqual(await expected(lapsed.sessionId));
-    expect((await rotateRefreshToken(env, rotated.raw, "docs")).kind).toBe(
-      "rejected",
-    );
+    expect(
+      (await rotateRefreshToken(env, rotated.raw, "docs", ["openid"])).kind,
+    ).toBe("rejected");
   });
 
   it("ends every other session and keeps this one when asked to, telling only the ended ones' clients", async () => {
@@ -419,10 +419,12 @@ describe("a sign-out tells the clients", () => {
         })
       ).status,
     ).toBe(200);
-    expect((await rotateRefreshToken(env, theirs, "docs")).kind).toBe(
-      "rejected",
+    expect(
+      (await rotateRefreshToken(env, theirs, "docs", ["openid"])).kind,
+    ).toBe("rejected");
+    expect((await rotateRefreshToken(env, mine, "docs", ["openid"])).kind).toBe(
+      "rotated",
     );
-    expect((await rotateRefreshToken(env, mine, "docs")).kind).toBe("rotated");
   });
 
   it("tells nobody and ends nothing when this is the only session", async () => {

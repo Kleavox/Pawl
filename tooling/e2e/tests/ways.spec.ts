@@ -10,6 +10,7 @@ import {
   PROBE_PASSWORD,
   PROVIDER,
   skipOffer,
+  stamp,
   view,
 } from "./pass-account";
 
@@ -19,9 +20,9 @@ test("a new key: the name is checked once typing stops, twelve teeth fill, then 
 }) => {
   test.setTimeout(120_000);
   clearRateLimits();
-  const stamp = Date.now().toString().slice(-6);
-  const username = `probeway${stamp}`;
-  const email = `probeway-${stamp}@example.com`;
+  const mark = stamp();
+  const username = `probeway${mark}`;
+  const email = `probeway-${mark}@example.com`;
   const names: string[] = [];
   page.on("request", (request) => {
     if (request.url().includes("/api/username")) names.push(request.url());
@@ -89,10 +90,10 @@ test("the wrong address is corrected from the same browser: the name stays free,
   test.setTimeout(180_000);
   clearRateLimits();
   await skipOffer(page);
-  const stamp = Date.now().toString().slice(-6);
-  const username = `probewrong${stamp}`;
-  const typo = `typo-${stamp}@example.com`;
-  const email = `probewrong-${stamp}@example.com`;
+  const mark = stamp();
+  const username = `probewrong${mark}`;
+  const typo = `typo-${mark}@example.com`;
+  const email = `probewrong-${mark}@example.com`;
 
   await page.goto(`${PROVIDER}/`);
   await view(page, "methods")

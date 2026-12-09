@@ -25,6 +25,7 @@ import { hashToken, randomToken } from "../lib/crypto";
 import { deviceLabel, placeLabel } from "../lib/device-label";
 import { noteDevice } from "../lib/devices";
 import { getEphemeral } from "../lib/ephemeral";
+import { logFailure } from "../lib/log";
 import type { OtpVerification } from "../lib/otp";
 import type { OAuthProfile, OAuthProvider } from "../lib/oauth";
 import { sendBackchannelLogout, type EndedSession } from "../oidc/logout";
@@ -50,7 +51,6 @@ interface UserRow {
   auth_version: number;
   disabled_at: string | null;
   identity_id: string | null;
-  password_hash: string | null;
 }
 
 export interface VerificationRecord {
@@ -168,7 +168,7 @@ export async function trackDevice(
     );
     if (cookie) context.header("Set-Cookie", cookie, { append: true });
   } catch (cause) {
-    console.error("[pass device]", cause);
+    logFailure("[device]", cause);
   }
 }
 
@@ -267,8 +267,7 @@ export async function findUserByEmail(
 ): Promise<UserRow | null> {
   return env.DB.prepare(
     `SELECT u.id, u.email, u.username, u.role, u.email_verified_at,
-            u.auth_version, u.disabled_at, i.id AS identity_id,
-            i.password_hash
+            u.auth_version, u.disabled_at, i.id AS identity_id
      FROM users u
      LEFT JOIN identities i
        ON i.user_id = u.id AND i.provider = 'password'
@@ -285,8 +284,7 @@ export async function findUserById(
 ): Promise<UserRow | null> {
   return env.DB.prepare(
     `SELECT u.id, u.email, u.username, u.role, u.email_verified_at,
-            u.auth_version, u.disabled_at, i.id AS identity_id,
-            i.password_hash
+            u.auth_version, u.disabled_at, i.id AS identity_id
      FROM users u
      LEFT JOIN identities i
        ON i.user_id = u.id AND i.provider = 'password'
@@ -307,8 +305,7 @@ export async function resolveOAuthUser(
 ): Promise<OAuthResolution> {
   const linked = await env.DB.prepare(
     `SELECT u.id, u.email, u.username, u.role, u.email_verified_at,
-            u.auth_version, u.disabled_at, i.id AS identity_id,
-            i.password_hash
+            u.auth_version, u.disabled_at, i.id AS identity_id
      FROM identities i
      JOIN users u ON u.id = i.user_id
      WHERE i.provider = ? AND i.provider_subject = ?
@@ -332,8 +329,8 @@ export async function resolveOAuthUser(
     ).bind(userId, profile.email),
     env.DB.prepare(
       `INSERT INTO identities
-       (id, user_id, provider, provider_subject, password_hash)
-       VALUES (?, ?, ?, ?, NULL)`,
+       (id, user_id, provider, provider_subject)
+       VALUES (?, ?, ?, ?)`,
     ).bind(identityId, userId, profile.provider, profile.subject),
   ]);
 
@@ -348,7 +345,6 @@ export async function resolveOAuthUser(
       auth_version: 1,
       disabled_at: null,
       identity_id: identityId,
-      password_hash: null,
     },
   };
 }
@@ -358,7 +354,6 @@ export function oauthProvider(value: string): OAuthProvider | null {
 }
 
 export async function createVerificationToken(
-  _purpose: "EMAIL" | "PASSWORD_RESET",
   ttlMs: number,
 ): Promise<{ id: string; raw: string; hash: string; expiresAt: string }> {
   const raw = randomToken();
@@ -398,9 +393,6 @@ export async function safeAudit(
   try {
     await writeAuditEvent(env, event);
   } catch (cause) {
-    console.error(
-      "[pass audit]",
-      cause instanceof Error ? cause.name : "unknown",
-    );
+    logFailure("[audit]", cause);
   }
 }
