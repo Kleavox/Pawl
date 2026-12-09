@@ -13,7 +13,7 @@
     "@pawl/crypto": "workspace:*",
     "@pawl/typescript": "workspace:*",
     "@pawl/ui": "workspace:*",
-    "@playwright/test": "^1.61.1",
+    "@playwright/test": "^1.65.2",
     "@types/node": "catalog:",
     "jose": "catalog:",
     "typescript": "catalog:",
