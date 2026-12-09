@@ -30,6 +30,8 @@ jobs:
               - "worker/**"
               - "packages/**"
               - "crates/**"
+              - "Cargo.toml"
+              - "Cargo.lock"
               - "tooling/**"
               - "package.json"
               - "pnpm-lock.yaml"
