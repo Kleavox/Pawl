@@ -311,15 +311,22 @@ const PAGES: {
         ease: "out",
       },
       {
-        name: "stretch",
+        name: "raise",
         target: "spring",
-        delay: BAR.release.spring[0],
-        duration: BAR.release.spring[1],
-        ease: "linear",
+        delay: BAR.release.pawl[0],
+        duration: BAR.release.pawl[1],
+        ease: "out",
       },
       {
         name: "coast",
         target: "wheel",
+        delay: BAR.release.wheel[0],
+        duration: BAR.release.wheel[1],
+        ease: "free",
+      },
+      {
+        name: "coast",
+        target: "train",
         delay: BAR.release.wheel[0],
         duration: BAR.release.wheel[1],
         ease: "free",
@@ -334,6 +341,13 @@ const PAGES: {
       {
         name: "test-hold",
         target: "pawl",
+        delay: BAR.fault.test[0],
+        duration: BAR.fault.test[1],
+        ease: "out",
+      },
+      {
+        name: "test-hold",
+        target: "spring",
         delay: BAR.fault.test[0],
         duration: BAR.fault.test[1],
         ease: "out",
@@ -390,10 +404,24 @@ const PAGES: {
     ],
   },
   {
-    name: "notes",
-    address: () => "/notes/privacy",
+    name: "privacy sheet",
+    address: () => "/privacy",
     as: "guest",
     wanted: [
+      {
+        name: "lay-down",
+        target: "sheet",
+        delay: BAR.sheet.land[0],
+        duration: BAR.sheet.land[1],
+        ease: "out",
+      },
+      {
+        name: "nudge",
+        target: "under",
+        delay: BAR.sheet.nudge[0],
+        duration: BAR.sheet.nudge[1],
+        ease: "out",
+      },
       {
         name: "grow",
         target: "marker",

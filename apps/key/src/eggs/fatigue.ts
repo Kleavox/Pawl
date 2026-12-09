@@ -1,30 +1,11 @@
 import { BAR } from "@pawl/ui/motion";
 
-import {
-  bar,
-  calm,
-  restAngle,
-  rotor,
-  sound,
-  type MotionParts,
-} from "../motion/parts";
+import { restAngle, rotor, sound, type MotionParts } from "../motion/parts";
 import { armedBy, onTarget, type Env } from "./gate";
 
 const FLICK = 8;
 
 const LOOSE = 5;
-
-const SAGGED = 0.7;
-
-const OVERSHOOT = 1.1;
-
-const OVERSHOOT_AT = 0.6;
-
-const scaleY = (by: number): string => `scaleY(${by})`;
-
-function springOf(parts: MotionParts): Element | null {
-  return parts.pawl.querySelector('[data-part="spring"]');
-}
 
 export function installFatigue(
   env: Env,
@@ -38,17 +19,6 @@ export function installFatigue(
   function sag(parts: MotionParts): void {
     tired = true;
     home = restAngle(parts.pawl);
-    const spring = springOf(parts);
-    if (spring !== null) {
-      calm(spring);
-      bar(
-        spring,
-        [{ transform: scaleY(1) }, { transform: scaleY(SAGGED) }],
-        BAR.fatigue.sag,
-        "out",
-        { id: "egg-spring" },
-      );
-    }
     rotor(parts.pawl).by(LOOSE, BAR.fatigue.loose, "out", "egg-pawl");
     notice(true);
     timer = setTimeout(mend, BAR.fatigue.rest);
@@ -63,21 +33,6 @@ export function installFatigue(
     notice(false);
     const parts = env.parts();
     if (parts === null) return;
-    const spring = springOf(parts);
-    if (spring !== null) {
-      calm(spring);
-      bar(
-        spring,
-        [
-          { transform: scaleY(SAGGED) },
-          { transform: scaleY(OVERSHOOT), offset: OVERSHOOT_AT },
-          { transform: scaleY(1) },
-        ],
-        BAR.fatigue.snap,
-        "out",
-        { id: "egg-spring" },
-      );
-    }
     const pawl = rotor(parts.pawl);
     pawl.by(home - pawl.rest, BAR.fatigue.loose, "out", "egg-pawl");
     sound(parts.pawl, "boing");

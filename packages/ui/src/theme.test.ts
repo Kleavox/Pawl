@@ -48,6 +48,27 @@ describe("the theme, Tailwind's one configuration file", () => {
   it("runs no animation forever", () => {
     expect(theme).not.toMatch(/infinite/);
   });
+
+  it("moves what follows the pawl and the wheel with them on the Worker's pages, by their ratio", () => {
+    expect(flat).not.toContain("stretch");
+    const pawl = ':is([data-part="pawl"], [data-follows="pawl"])';
+    const wheel = ':is([data-part="wheel"], [data-follows="wheel"])';
+    expect(flat).toContain(
+      `html[data-page="ask"] ${pawl} { animation: test-hold`,
+    );
+    expect(flat).toContain(
+      `html[data-page="released"] ${pawl} { animation: raise`,
+    );
+    expect(flat).toContain(
+      `html[data-page="released"] ${wheel} { animation: coast`,
+    );
+    expect(flat).toContain(
+      "@keyframes coast { from { transform: rotate(calc(var(--ratio, 1) * 45deg)); } }",
+    );
+    expect(flat).toContain(
+      "50% { transform: rotate(calc(var(--ratio, 1) * 6deg)); }",
+    );
+  });
 });
 
 describe("motion the compositor can run alone", () => {
@@ -221,6 +242,19 @@ describe("the Worker pages' entrance animations", () => {
     [...theme.matchAll(/@keyframes ([\w-]+)\s*\{/g)].map((found) => found[1]!),
   );
 
+  it("lays a sheet on the table with its text readable from the first frame, and nudges the sheet beneath once", () => {
+    expect(flat).toContain(
+      'html[data-page="sheet"] [data-enter="sheet"] { animation: lay-down var(--dur-slip) var(--ease-out) backwards; }',
+    );
+    expect(flat).toContain(
+      'html[data-page="sheet"] [data-enter="under"] { animation: nudge var(--dur-out) var(--ease-out) var(--enter-nudge) backwards; }',
+    );
+    const from = /@keyframes lay-down \{ from \{([^}]*)\}/.exec(flat)![1]!;
+    const opacity = Number(/opacity: ([\d.]+);/.exec(from)![1]);
+    expect(opacity).toBeGreaterThanOrEqual(0.7);
+    expect(from).toMatch(/transform: translate\(-?\d+px, -?\d+px\);/);
+  });
+
   it("hides a stamp only on the consent page", () => {
     expect(theme).toContain(
       `html[data-page="consent"] [data-stamp] {
@@ -237,7 +271,7 @@ describe("the Worker pages' entrance animations", () => {
       "bad",
       "lost",
       "fault",
-      "notes",
+      "sheet",
     ]) {
       expect(block, page).toContain(`html[data-page="${page}"]`);
     }
@@ -288,5 +322,8 @@ describe("the Worker pages' entrance animations", () => {
     expect(token("--dur-pawl")).toBe(BAR.consent.retract[1]);
     expect(token("--dur-out")).toBe(BAR.consent.sent[1]);
     expect(token("--dur-tick")).toBe(BAR.rows.gap);
+    expect(token("--dur-slip")).toBe(BAR.sheet.land[1]);
+    expect(token("--enter-nudge")).toBe(BAR.sheet.nudge[0]);
+    expect(token("--dur-out")).toBe(BAR.sheet.nudge[1]);
   });
 });

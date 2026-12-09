@@ -83,7 +83,28 @@ test("security.txt names the contact", async ({ request }) => {
   const text = await response.text();
   expect(text).toMatch(/^Contact: mailto:privacy@/m);
   expect(text).toMatch(/^Expires: \d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/m);
+  expect(text).not.toMatch(/^Policy:/m);
   expect(text).toContain(`Canonical: ${PROVIDER}/.well-known/security.txt`);
+});
+
+test("the old notes addresses answer 301 to their sheets, from the Worker and without the query", async ({
+  request,
+}) => {
+  for (const which of ["privacy", "terms"]) {
+    for (const method of ["get", "head"] as const) {
+      const response = await request[method](`${PROVIDER}/notes/${which}?x=1`, {
+        headers: { accept: "text/html" },
+        maxRedirects: 0,
+      });
+      expect(response.status(), `${method} ${which}`).toBe(301);
+      expect(response.headers().location, `${method} ${which}`).toBe(
+        `/${which}`,
+      );
+      expect(response.headers()["x-clacks-overhead"], which).toBe(
+        "GNU Terry Pratchett",
+      );
+    }
+  }
 });
 
 test("the app's pages forbid framing, demand Trusted Types and carry a fresh nonce every time", async ({
@@ -112,19 +133,16 @@ test("the Worker's own pages carry a fresh nonce beside their hashed scripts, fo
 }) => {
   const nonceOf = (policy: string | undefined) =>
     /'nonce-([A-Za-z0-9+/]+=*)'/.exec(policy ?? "")?.[1];
-  for (const path of [
-    "/no/such/page",
-    "/key",
-    "/notes/privacy",
-    "/notes/terms",
-  ]) {
+  for (const path of ["/no/such/page", "/key", "/privacy", "/terms"]) {
     const asked = { headers: { accept: "text/html" } };
     const first = await request.get(`${PROVIDER}${path}`, asked);
     const policy = first.headers()["content-security-policy"];
     const second = (await request.get(`${PROVIDER}${path}`, asked)).headers()[
       "content-security-policy"
     ];
-    expect(first.status(), path).toBe(path.startsWith("/notes/") ? 200 : 404);
+    expect(first.status(), path).toBe(
+      path === "/privacy" || path === "/terms" ? 200 : 404,
+    );
     expect(nonceOf(policy), path).toBeDefined();
     expect(nonceOf(policy), path).not.toBe(nonceOf(second));
     expect(policy, path).toMatch(/script-src 'sha256-[^;]*'nonce-/);
@@ -163,7 +181,7 @@ test("an unknown path is the 404 sheet, escaped, and the way back is home", asyn
   await expect(page).toHaveURL(`${PROVIDER}/`);
 });
 
-test("the notes read as a page down the notes column, scroll, and refuse nothing", async ({
+test("the sheets lie on the table, read as a page, scroll, and refuse nothing", async ({
   page,
 }) => {
   const refused: string[] = [];
@@ -172,7 +190,7 @@ test("the notes read as a page down the notes column, scroll, and refuse nothing
       refused.push(message.text());
     }
   });
-  await page.goto(`${PROVIDER}/notes/privacy`);
+  await page.goto(`${PROVIDER}/privacy`);
   await expect(
     page.getByRole("heading", { name: "Privacy", level: 1 }),
   ).toBeVisible();
@@ -184,10 +202,12 @@ test("the notes read as a page down the notes column, scroll, and refuse nothing
     .poll(() => page.evaluate(() => window.scrollY))
     .toBeGreaterThan(1000);
   await expect(
-    page.getByRole("heading", { name: /^6. Cookies/ }),
+    page.getByRole("heading", { name: /^6 cookies and browser storage$/i }),
   ).toBeVisible();
-  await page.getByRole("link", { name: /Also: Terms of use/ }).click();
-  await expect(page).toHaveURL(`${PROVIDER}/notes/terms`);
+  await page
+    .getByRole("link", { name: /^see sheet 3 · terms of use/i })
+    .click();
+  await expect(page).toHaveURL(`${PROVIDER}/terms`);
   await expect(
     page.getByRole("heading", { name: "Terms of use", level: 1 }),
   ).toBeVisible();
@@ -304,8 +324,8 @@ test.describe("every page, the app's and the Worker's", () => {
     as: "guest" | "member";
   }[] = [
     { path: () => "/no/such/page", status: 404, as: "guest" },
-    { path: () => "/notes/privacy", status: 200, as: "guest" },
-    { path: () => "/notes/terms", status: 200, as: "guest" },
+    { path: () => "/privacy", status: 200, as: "guest" },
+    { path: () => "/terms", status: 200, as: "guest" },
     { path: () => BAD, status: 400, as: "guest" },
     { path: () => FAULT, status: 500, as: "guest" },
     { path: () => "/oauth/logout", status: 200, as: "guest" },
