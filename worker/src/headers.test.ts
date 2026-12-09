@@ -3,15 +3,9 @@ import { describe, expect, it } from "vitest";
 
 import { ownHeaders } from "./headers";
 
-function app(skip?: (path: string) => boolean) {
+function app() {
   const served = new Hono();
-  served.use(
-    "*",
-    ownHeaders({
-      referrerPolicy: "same-origin",
-      skip: skip && ((context) => skip(context.req.path)),
-    }),
-  );
+  served.use("*", ownHeaders({ referrerPolicy: "same-origin" }));
   served.get(
     "/page",
     () =>
@@ -41,20 +35,35 @@ function app(skip?: (path: string) => boolean) {
         headers: {
           "content-type": "text/html",
           "content-security-policy":
-            "default-src 'self'; script-src 'self' 'sha256-abc'; connect-src 'self' https://paw.example.test",
+            "default-src 'self'; script-src 'self' 'sha256-abc'; connect-src 'self' https://pawl.example.test",
+        },
+      }),
+  );
+  served.get(
+    "/public",
+    () =>
+      new Response("{}", {
+        headers: {
+          "content-type": "application/json",
+          "access-control-allow-origin": "*",
+          "cross-origin-resource-policy": "cross-origin",
+        },
+      }),
+  );
+  served.get(
+    "/framed",
+    () =>
+      new Response("<p>framed</p>", {
+        headers: {
+          "content-type": "text/html",
+          "content-security-policy":
+            "default-src 'none'; frame-ancestors https://other.example.test",
         },
       }),
   );
   served.get("/json", (context) => context.json({ ok: true }));
   served.get("/moved", (context) => context.redirect("/page", 302));
   served.get("/same", () => new Response(null, { status: 304 }));
-  served.get(
-    "/app",
-    () =>
-      new Response("<p>app</p>", {
-        headers: { "content-type": "text/html", "x-app": "1" },
-      }),
-  );
   return served;
 }
 
@@ -64,6 +73,9 @@ const SAFE = {
   "referrer-policy": "same-origin",
   "x-frame-options": "DENY",
   "permissions-policy": "camera=(), microphone=(), geolocation=()",
+  "x-clacks-overhead": "GNU Terry Pratchett",
+  "cross-origin-opener-policy": "same-origin",
+  "cross-origin-resource-policy": "same-origin",
 };
 
 function safe(response: Response): Record<string, string | null> {
@@ -99,7 +111,7 @@ describe("Pawl's own answers", () => {
     expect(nonce(first)).toBeDefined();
     expect(nonce(first)).not.toBe(nonce(second));
     expect(first.replace(/'nonce-[^']+'/u, "'nonce-N'")).toBe(
-      "default-src 'self'; script-src 'self' 'sha256-abc' 'nonce-N'; connect-src 'self' https://paw.example.test",
+      "default-src 'self'; script-src 'self' 'sha256-abc' 'nonce-N'; connect-src 'self' https://pawl.example.test; frame-ancestors 'none'",
     );
   });
 
@@ -118,7 +130,31 @@ describe("Pawl's own answers", () => {
         .get("content-security-policy")!
         .replace(/'nonce-[^']+'/u, "'nonce-N'"),
     ).toBe(
-      "default-src 'none'; script-src 'self' 'nonce-N'; connect-src 'self'",
+      "default-src 'none'; script-src 'self' 'nonce-N'; connect-src 'self'; frame-ancestors 'none'",
+    );
+  });
+
+  it("let no policy name another framer, adding the ban where a policy has none and replacing a wider one", async () => {
+    const strip = (policy: string) =>
+      policy.replace(/'nonce-[^']+'/u, "'nonce-N'");
+    const added = await app().request("/hashed");
+    expect(strip(added.headers.get("content-security-policy")!)).toBe(
+      "default-src 'self'; script-src 'self' 'sha256-abc' 'nonce-N'; connect-src 'self' https://pawl.example.test; frame-ancestors 'none'",
+    );
+    const replaced = await app().request("/framed");
+    expect(strip(replaced.headers.get("content-security-policy")!)).toBe(
+      "default-src 'none'; frame-ancestors 'none'; script-src 'self' 'nonce-N'; connect-src 'self'",
+    );
+  });
+
+  it("keep a cross-origin resource policy a public answer chose for itself, and keep its CORS header", async () => {
+    const response = await app().request("/public");
+    expect(response.headers.get("cross-origin-resource-policy")).toBe(
+      "cross-origin",
+    );
+    expect(response.headers.get("access-control-allow-origin")).toBe("*");
+    expect(response.headers.get("cross-origin-opener-policy")).toBe(
+      "same-origin",
     );
   });
 
@@ -138,15 +174,5 @@ describe("Pawl's own answers", () => {
     const same = await app().request("/same");
     expect(same.status).toBe(304);
     expect(same.body).toBeNull();
-  });
-
-  it("leave an answer it is told to skip exactly as it came", async () => {
-    const response = await app((path) => path === "/app").request("/app");
-    expect(safe(response)).toEqual(
-      Object.fromEntries(Object.keys(SAFE).map((name) => [name, null])),
-    );
-    expect(response.headers.get("cache-control")).toBeNull();
-    expect(response.headers.get("content-security-policy")).toBeNull();
-    expect(response.headers.get("x-app")).toBe("1");
   });
 });

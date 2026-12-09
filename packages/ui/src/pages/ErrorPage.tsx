@@ -1,113 +1,199 @@
-import {
-  ACTIONS,
-  BUTTON_PRIMARY,
-  EYEBROW_DANGER,
-  HEADING,
-  renderMachinePage,
-  TEXT,
-} from "./MachinePage";
+import type { ReactNode } from "react";
 
-export interface ErrorPageOptions {
-  code?: string;
-  service?: string;
-  title?: string;
-  message?: string;
-  homeHref?: string;
-  homeLabel?: string;
+import { Banner } from "../parts/Banner";
+import { Button, ButtonLink } from "../parts/Button";
+import { Rack } from "../parts/Rack";
+import { RevisionCloud } from "../parts/RevisionCloud";
+import { StickyNote } from "../parts/StickyNote";
+import { Detail } from "../world/Detail";
+import { COPY_SCRIPT } from "./scripts";
+import { Panel, renderWorldPage } from "./WorldPage";
+
+interface BadRequestOptions {
+  issuer: string;
+  build?: string;
+  clientId: string | null;
+  address: string | null;
 }
 
-const GENERIC_COPY = {
-  title: "Something went wrong",
-  message: "An unexpected error occurred.",
-};
-
-const ERROR_CODE_COPY: Record<string, { title: string; message: string }> = {
-  "400": {
-    title: "Bad request",
-    message:
-      "The request could not be understood. Check the address and retry.",
-  },
-  "401": {
-    title: "Sign in required",
-    message: "You need to sign in to access this page.",
-  },
-  "403": {
-    title: "Access denied",
-    message: "You do not have permission to view this page.",
-  },
-  "404": {
-    title: "Page not found",
-    message: "This page does not exist, or it has moved or expired.",
-  },
-  "410": {
-    title: "Gone",
-    message: "This resource is no longer available.",
-  },
-  "429": {
-    title: "Too many requests",
-    message: "Slow down and try again in a moment.",
-  },
-  "500": {
-    title: "Something broke",
-    message:
-      "Something went wrong on our side. Give it a moment and try again.",
-  },
-  "503": {
-    title: "Service unavailable",
-    message: "This service is temporarily unavailable. Try again shortly.",
-  },
-};
-
-const LED =
-  "page-led text-pw-ice [font:800_--spacing(64)/1_var(--pw-mono)] tracking-[0.08em] [text-shadow:0_0_--spacing(18)_var(--pw-cobalt)] max-desk:[font-size:--spacing(48)]";
-
-export function errorCodeCopy(code?: string): {
-  title: string;
-  message: string;
-} {
-  return (code && ERROR_CODE_COPY[code]) || GENERIC_COPY;
+interface NotFoundOptions {
+  issuer: string;
+  build?: string;
+  host: string;
+  path: string;
 }
 
-function homeOf(given: string): string {
-  return given.startsWith("/") && !given.startsWith("//")
-    ? `${given.split("#")[0]}#cam=screen`
-    : given;
+interface FaultOptions {
+  issuer: string;
+  build?: string;
+  reference: string | null;
+  retry: string;
 }
 
-export function renderErrorPage(options: ErrorPageOptions): string {
-  const fallback = errorCodeCopy(options.code);
-  const service = options.service ?? "Pawl";
-  const title = options.title ?? fallback.title;
-  const message = options.message ?? fallback.message;
-  const home = homeOf(options.homeHref ?? "/");
-  const code = options.code;
-  const broken = code !== undefined && Number(code) >= 500;
-  const fault = code ? `FAULT ${code}` : "FAULT";
-  return renderMachinePage({
-    title: `${title} · ${service}`,
-    status: code === "404" ? "EMPTY BAY" : broken ? "OUT OF ORDER" : fault,
-    sub: code ? `CODE ${code}` : undefined,
-    keys: { go: { kind: "link", href: home } },
-    caption: "GO to the machine",
-    sign: broken ? "OUT OF ORDER" : undefined,
-    credit: code !== undefined && /^\d{1,4}$/u.test(code) ? code : "----",
-    siteName: service,
-    children: (
-      <>
-        <p className={EYEBROW_DANGER}>{service}</p>
-        {code ? (
-          <div className={LED} data-code={code}>
-            {code}
-          </div>
+export const PATH_LIMIT = 80;
+const SHOWN_LIMIT = 100;
+const KEPT_LIMIT = 2048;
+const CHARACTER = 7.8;
+
+const TORN =
+  "150,0 420,0 420,300 368,262 350,236 318,244 296,204 262,214 240,170 204,176 188,128 152,132 150,84 120,70 132,32";
+
+const HEADING =
+  "type-heading-m m-0 min-w-0 text-ink-strong [overflow-wrap:anywhere]";
+
+const TEXT = "type-body-s m-0 min-w-0 text-ink-body [overflow-wrap:anywhere]";
+
+function cut(text: string, limit: number): string {
+  const letters = [...text];
+  return letters.length > limit ? `${letters.slice(0, limit).join("")}…` : text;
+}
+
+function Fact(props: {
+  name: string;
+  value: string | null;
+  cloud?: boolean;
+}): ReactNode {
+  const text = props.value === null ? "—" : cut(props.value, SHOWN_LIMIT);
+  const width = Math.ceil([...text].length * CHARACTER) + 52;
+  return (
+    <div
+      className={
+        props.cloud === true
+          ? "flex min-w-0 flex-col gap-[24px] max-[700px]:gap-[2px]"
+          : "flex min-w-0 flex-col gap-[2px]"
+      }
+    >
+      <dt className="type-label min-w-0 text-ink-muted">{props.name}</dt>
+      <dd className="relative m-0 min-w-0">
+        <span
+          className="type-data inline-block min-w-0 py-[6px] text-ink-strong [overflow-wrap:anywhere]"
+          title={props.value ?? undefined}
+        >
+          {text}
+        </span>
+        {props.cloud === true && props.value !== null ? (
+          <RevisionCloud
+            delta={1}
+            width={width}
+            height={54}
+            className="absolute -top-[18px] -left-[26px] max-[700px]:hidden"
+          />
         ) : null}
-        <h1 className={HEADING}>{title}</h1>
-        <p className={TEXT}>{message}</p>
-        <div className={ACTIONS}>
-          <a className={BUTTON_PRIMARY} href={home} data-home="">
-            {options.homeLabel ?? "Back to the machine"}
-          </a>
+      </dd>
+    </div>
+  );
+}
+
+export function renderBadRequestPage(options: BadRequestOptions): string {
+  const { clientId, address } = options;
+  const details = [
+    `client_id: ${clientId === null ? "—" : cut(clientId, KEPT_LIMIT)}`,
+    `asked to return to: ${address === null ? "—" : cut(address, KEPT_LIMIT)}`,
+  ].join("\n");
+  return renderWorldPage({
+    title: "Bad request · Pawl",
+    page: "bad",
+    framing: "A",
+    issuer: options.issuer,
+    build: options.build,
+    hub: { top: "REQUEST", bottom: "BAD" },
+    titleBlock: {
+      client: clientId === null ? "—" : `${cut(clientId, 24)} (?)`,
+    },
+    scripts: [COPY_SCRIPT],
+    details: (
+      <Panel label={["DETAIL A", "FAULT"]}>
+        <Rack teeth={[]} tag="FAULT · THE REQUEST IS NOT ON THE DRAWING" />
+        <h1 className={HEADING}>An app sent a bad request.</h1>
+        <p className={TEXT}>
+          Pawl won’t send you to an address that app never registered. Nothing
+          was shared.
+        </p>
+        <dl className="m-0 flex w-full min-w-0 flex-col gap-[12px]">
+          <Fact name="client_id" value={clientId} />
+          <Fact name="asked to return to" value={address} cloud />
+        </dl>
+        <div hidden>
+          <Button kind="secondary" data-copy={details}>
+            Copy details for the owner
+          </Button>
         </div>
-      </>
+      </Panel>
+    ),
+  });
+}
+
+export function renderNotFoundPage(options: NotFoundOptions): string {
+  const path = cut(options.path, PATH_LIMIT);
+  return renderWorldPage({
+    title: "Not on this drawing · Pawl",
+    page: "lost",
+    framing: "OFF",
+    issuer: options.issuer,
+    build: options.build,
+    details: (
+      <Detail at="OFF">
+        <div className="absolute top-[268px] left-[729px] flex min-w-0 flex-col items-start gap-[28px] max-[700px]:static max-[700px]:gap-[20px]">
+          <div data-enter="note" className="rotate-[-4deg]">
+            <StickyNote
+              title="NOT ON THIS DRAWING."
+              body="SEE SHEET 2 OF 1."
+              signature="— the drafter"
+            />
+          </div>
+          <ButtonLink kind="primary" href="/" autoFocus>
+            Back on the drawing
+          </ButtonLink>
+          <p className="type-data m-0 min-w-0 text-ink-body [overflow-wrap:anywhere]">
+            {`${options.host}${path} — no such view`}
+          </p>
+        </div>
+      </Detail>
+    ),
+  });
+}
+
+export function renderFaultPage(options: FaultOptions): string {
+  return renderWorldPage({
+    title: "The mechanism stuck · Pawl",
+    page: "fault",
+    framing: "A",
+    issuer: options.issuer,
+    build: options.build,
+    wheel: 15,
+    hub: { top: "FAULT", bottom: "500" },
+    overlay: (
+      <svg
+        aria-hidden="true"
+        viewBox="0 0 420 300"
+        className="pointer-events-none fixed top-0 right-0 h-[calc(300px*var(--fit))] w-[calc(420px*var(--fit))]"
+      >
+        <polygon points={TORN} className="fill-paper-sunk" />
+        <polygon
+          data-enter="tear"
+          points={TORN}
+          className="fill-paper-base stroke-ink-strong"
+          strokeWidth={1.5}
+          strokeLinejoin="round"
+        />
+      </svg>
+    ),
+    details: (
+      <Panel label={["DETAIL A", "FAULT"]}>
+        <Rack teeth={[]} tag="FAULT · 500" />
+        <h1 className={HEADING}>The mechanism stuck.</h1>
+        <p className={TEXT}>
+          Something inside Pawl failed. It was nothing you did.
+        </p>
+        {options.reference === null ? null : (
+          <Banner kind="error" word={`REFERENCE ${options.reference}`}>
+            Quote it if you write to the owner.
+          </Banner>
+        )}
+        <ButtonLink kind="primary" href={options.retry} autoFocus>
+          Try again
+        </ButtonLink>
+      </Panel>
     ),
   });
 }

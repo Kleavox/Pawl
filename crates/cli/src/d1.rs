@@ -113,7 +113,7 @@ pub fn run(sql: &str, local: bool) -> Result<(), String> {
     }
 }
 
-pub fn query(sql: &str, local: bool) -> Result<Vec<serde_json::Value>, String> {
+fn first_result(sql: &str, local: bool) -> Result<serde_json::Value, String> {
     let dir = scratch("d1")?;
     let output = execute(local, &dir)?
         .args(["--json", "--command", sql])
@@ -127,12 +127,24 @@ pub fn query(sql: &str, local: bool) -> Result<Vec<serde_json::Value>, String> {
     let stdout = String::from_utf8_lossy(&output.stdout);
     let parsed: serde_json::Value = serde_json::from_str(json_part(&stdout))
         .map_err(|_| format!("Could not parse wrangler output:\n{stdout}"))?;
-    let first = if parsed.is_array() {
+    Ok(if parsed.is_array() {
         parsed[0].clone()
     } else {
         parsed
-    };
-    Ok(first["results"].as_array().cloned().unwrap_or_default())
+    })
+}
+
+pub fn query(sql: &str, local: bool) -> Result<Vec<serde_json::Value>, String> {
+    Ok(first_result(sql, local)?["results"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default())
+}
+
+pub fn changes(sql: &str, local: bool) -> Result<u64, String> {
+    first_result(sql, local)?["meta"]["changes"]
+        .as_u64()
+        .ok_or_else(|| "wrangler did not say how many rows changed.".to_owned())
 }
 
 #[cfg(test)]
@@ -146,9 +158,9 @@ mod tests {
             find(d1, "name", "pawl", "uuid").unwrap().as_deref(),
             Some("b")
         );
-        let kv = "Listing namespaces\n[{\"id\":\"k1\",\"title\":\"pawl\"}]";
+        let noisy = "Listing databases\n[{\"uuid\":\"k1\",\"name\":\"pawl\"}]";
         assert_eq!(
-            find(kv, "title", "pawl", "id").unwrap().as_deref(),
+            find(noisy, "name", "pawl", "uuid").unwrap().as_deref(),
             Some("k1")
         );
         assert_eq!(find("[]", "name", "pawl", "uuid").unwrap(), None);

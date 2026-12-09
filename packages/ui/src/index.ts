@@ -1,64 +1,36 @@
-export { ROOT_ORIGIN, PASS_ORIGIN } from "./origins";
 export {
-  arrivalFraming,
-  cleanCamHint,
-  leave,
-  settle,
-  shouldAnimateClick,
-  withCamHint,
+  cardTop,
+  commitIfRendered,
+  moveTo,
+  moving,
+  setFraming,
+  setKeyboard,
+  transformFor,
   type Framing,
+  type Viewport,
 } from "./camera";
-export { formatAge, type AgeDirection } from "./age";
-export {
-  navCountsFrom,
-  unreadableCounts,
-  type AttentionAge,
-  type AttentionItem,
-  type Indicator,
-  type NavCounts,
-  type Overview,
-  type Severity,
-} from "./nav-counts";
-export { CAMERA_HINT_HASH, CAMERA_HINT_SCRIPT } from "./machine/camera-hint";
 export { greetConsole } from "./console";
-export { LCD_FIT, MACHINE_PARTS, SERIAL } from "./machine/parts";
-export { Machine, type MachineProps } from "./machine/Machine";
-export { Credit } from "./machine/Credit";
-export { Keypad, type KeypadProps, type MachineKey } from "./machine/Keypad";
-export { SoundSwitch } from "./machine/Base";
-export {
-  Actions,
-  Back,
-  Bar,
-  BarAction,
-  BarLink,
-  Body,
-  Choice,
-  Choices,
-  CodeCells,
-  Eyebrow,
-  Field,
-  Foot,
-  Form,
-  Kbd,
-  Loader,
-  Note,
-  Say,
-  Screen,
-  Step,
-  Title,
-  View,
-  ViewButton,
-  ViewLink,
-} from "./screen/View";
-export { followView, useFollowFocus } from "./screen/useFollowFocus";
-export { useScanWipe } from "./screen/useScanWipe";
-export { pressCap, useMachineKeys } from "./screen/useMachineKeys";
-export { useCameraArrival } from "./screen/useCameraArrival";
-export { scanWipe, WIPE_MS } from "./screen/wipe";
-export {
-  PW_BUTTON,
-  PW_BUTTON_DANGER,
-  PW_LINK,
-  PW_BUTTON_PRIMARY,
-} from "./screen/controls";
+export { Banner } from "./parts/Banner";
+export { Button } from "./parts/Button";
+export { CoffeeRing } from "./parts/CoffeeRing";
+export { CommandLine } from "./parts/CommandLine";
+export { CooldownDial } from "./parts/CooldownDial";
+export { Field } from "./parts/Field";
+export { FocusMarks } from "./parts/FocusMarks";
+export { HubPlate } from "./parts/HubPlate";
+export { ListRow } from "./parts/ListRow";
+export { LockoutTag } from "./parts/LockoutTag";
+export { OtpCells } from "./parts/OtpCells";
+export { Rack, type ToothState } from "./parts/Rack";
+export { Released } from "./parts/Released";
+export { RevisionCloud } from "./parts/RevisionCloud";
+export { SafetyPin } from "./parts/SafetyPin";
+export { Stamp } from "./parts/Stamp";
+export { Tabs } from "./parts/Tabs";
+export { Detail } from "./world/Detail";
+export { DETAIL, EDGE_VIEW, WHEEL, WORLD } from "./world/geometry";
+export { FIRST_LETTER, revisionOf } from "./world/revision";
+export { World } from "./world/World";
+export type { RevisionRow } from "./world/Revisions";
+export type { TitleBlockProps } from "./world/TitleBlock";
+export { useFollowFocus } from "./follow-focus";

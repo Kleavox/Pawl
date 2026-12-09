@@ -1,0 +1,6 @@
+[
+  { "root": null, "origin": "http://localhost:8787" },
+  { "root": "", "origin": "http://localhost:8787" },
+  { "root": "kleavox.xyz", "origin": "https://pawl.kleavox.xyz" },
+  { "root": " Example.COM. ", "origin": "https://pawl.example.com" }
+]

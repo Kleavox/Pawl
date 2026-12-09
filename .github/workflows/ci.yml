@@ -3,7 +3,7 @@ name: Validate
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: ["**"]
   workflow_dispatch:
 
 permissions:
@@ -12,7 +12,7 @@ permissions:
 
 concurrency:
   group: validate-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   changes:
@@ -35,7 +35,6 @@ jobs:
               - "pnpm-lock.yaml"
               - "pnpm-workspace.yaml"
               - "tsconfig.base.json"
-              - "turbo.json"
               - ".github/workflows/ci.yml"
 
   javascript:
@@ -53,15 +52,6 @@ jobs:
         with:
           node-version: 22
           cache: pnpm
-
-      - name: Cache Turbo
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: .turbo
-          key: turbo-${{ github.job }}-${{ github.ref_name }}-${{ github.sha }}
-          restore-keys: |
-            turbo-${{ github.job }}-${{ github.ref_name }}-
-            turbo-${{ github.job }}-
 
       - run: rustup target add wasm32-unknown-unknown
 
@@ -100,7 +90,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.javascript == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -112,15 +102,6 @@ jobs:
         with:
           node-version: 22
           cache: pnpm
-
-      - name: Cache Turbo
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: .turbo
-          key: turbo-${{ github.job }}-${{ github.ref_name }}-${{ github.sha }}
-          restore-keys: |
-            turbo-${{ github.job }}-${{ github.ref_name }}-
-            turbo-${{ github.job }}-
 
       - run: rustup target add wasm32-unknown-unknown
 
@@ -150,13 +131,24 @@ jobs:
 
       - run: pnpm install --frozen-lockfile
 
-      - name: Cache Playwright browsers
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - name: Restore Playwright browsers
+        id: playwright-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/ms-playwright
           key: playwright-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
 
       - run: pnpm --filter @pawl/e2e exec playwright install --with-deps chromium
+
+      - name: Save Playwright browsers
+        if: steps.playwright-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
+
+      - name: Install the DejaVu fonts the wide-type checks measure with
+        run: sudo apt-get install -y --no-install-recommends fonts-dejavu-core
 
       - run: pnpm e2e
 
@@ -207,7 +199,6 @@ jobs:
       cancel-in-progress: false
     env:
       ROOT_DOMAIN: ${{ vars.ROOT_DOMAIN }}
-      ESTATE_MANIFEST: ${{ vars.ESTATE_MANIFEST }}
     steps:
       - name: Check the production settings
         env:
@@ -235,9 +226,6 @@ jobs:
           root="$(printf '%s' "$ROOT_DOMAIN" | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]' | sed 's/\.$//')"
           {
             echo "ROOT_DOMAIN=$root"
-            echo "VITE_ROOT_ORIGIN=https://$root"
-            echo "VITE_PASS_ORIGIN=https://paw.$root"
-            echo "PUBLIC_ROOT_ORIGIN=https://$root"
             echo "VITE_TURNSTILE_SITE_KEY=$TURNSTILE_SITE_KEY"
           } >> "$GITHUB_ENV"
 

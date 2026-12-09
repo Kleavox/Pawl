@@ -1,11 +1,9 @@
 node_modules/
-.turbo/
 .wrangler/
 .cache/
 .pnpm-store/
 .agents/
 .dev.vars
-/estate.json
 .env
 .env.*
 !.env.example
@@ -16,15 +14,10 @@ coverage/
 
 # Framework output
 .vite/
-/worker/assets/
 
 # Playwright
 test-results/
 playwright-report/
-
-# Go
-bin/
-coverage.out
 
 # Rust
 target/

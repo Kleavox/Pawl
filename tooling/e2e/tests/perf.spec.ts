@@ -1,251 +1,215 @@
-import { expect, test, type Browser, type Page } from "@playwright/test";
-import { localWorkerOrigin } from "@pawl/topology";
+import { expect, type CDPSession, type Page } from "@playwright/test";
 
-const GATEWAY = localWorkerOrigin("gateway", "localhost");
-const PASS = localWorkerOrigin("pass", "localhost");
+import {
+  expectDigits,
+  openSection,
+  PROVIDER,
+  RELYING_PARTY,
+  setCode,
+  signIn,
+  skipOffer,
+  typeCode,
+  view,
+} from "./pass-account";
+import { person, seed } from "./support/accounts";
+import { arrival } from "./support/client";
+import { settled, still, test } from "./support/motion";
+
 const BUDGET_MS = 500;
 
-function watchMotion(): void {
-  const heavy = new Set<string>();
-  (window as unknown as { heavy: Set<string> }).heavy = heavy;
-  const light = new Set([
-    "transform",
-    "opacity",
-    "offset",
-    "computedOffset",
-    "easing",
-    "composite",
-  ]);
-  let frames = 0;
-  const look = () => {
-    for (const animation of document.getAnimations()) {
-      if (animation instanceof CSSTransition) {
-        const target = (animation.effect as KeyframeEffect).target;
-        if (
-          target instanceof HTMLElement &&
-          target.hasAttribute("data-camera") &&
-          animation.transitionProperty !== "transform"
-        ) {
-          heavy.add(`camera transition: ${animation.transitionProperty}`);
-        }
-        continue;
-      }
-      if (!(animation instanceof CSSAnimation)) continue;
-      for (const frame of (animation.effect as KeyframeEffect).getKeyframes()) {
-        for (const property of Object.keys(frame)) {
-          if (!light.has(property)) {
-            heavy.add(`${animation.animationName}: ${property}`);
-          }
-        }
-      }
-    }
-    frames += 1;
-    if (frames < 600) requestAnimationFrame(look);
-  };
-  requestAnimationFrame(look);
+const RATE = 4;
+
+const FIRST_FRAME_MS = 1_500;
+
+interface Long {
+  kind: "frame" | "paint";
+  origin: string;
+  start: number;
+  duration: number;
 }
 
-async function heavyMotion(page: Page): Promise<string[]> {
-  return page.evaluate(() => [
-    ...(window as unknown as { heavy: Set<string> }).heavy,
-  ]);
-}
+const who = {
+  code: person("perf"),
+  account: person("perfacct"),
+};
 
-test("the camera glides on transform, which the compositor runs", async ({
-  page,
-}) => {
-  await page.goto(`${GATEWAY}/`);
-  expect(
-    await page
-      .locator("[data-camera]")
-      .evaluate((node) => getComputedStyle(node).transitionProperty),
-  ).toBe("transform");
-});
-
-test("every animation at an arrival, a dispense, a paw. step, a print and a crumple moves only transform and opacity", async ({
-  page,
-}) => {
-  await page.addInitScript(watchMotion);
-
-  await page.goto(`${GATEWAY}/#cam=printer`);
-  await page.waitForLoadState("networkidle");
-  await page.waitForTimeout(1200);
-  await page.evaluate(() => {
-    document.querySelector<HTMLElement>("[data-cartridge='7']")!.dataset.href =
-      "#stay";
-  });
-  await page.locator("[data-cartridge='7']").click();
-  await page.waitForTimeout(1500);
-  await page.locator("[data-tray-action]").click();
-  await expect(page.locator("[data-receipt-sheet]")).toHaveAttribute(
-    "data-stage",
-    "hand",
-  );
-  await page.waitForTimeout(700);
-  await page.getByRole("button", { name: "Crumple the receipt" }).click();
-  await expect(page.locator("dialog[data-delivery]")).not.toHaveAttribute(
-    "open",
-    /.*/,
-  );
-  expect(await heavyMotion(page), "cabinet").toEqual([]);
-
-  await page.goto(`${PASS}/#cam=screen`);
-  await expect(page.locator("[data-view-panel='methods']")).toBeVisible();
-  await page.locator("[data-method='email']").click();
-  await page.waitForTimeout(600);
-  expect(await heavyMotion(page), "paw.").toEqual([]);
-
-  await page.route(/:8786\/(#.*)?$/, (route) => route.fulfill({ status: 204 }));
-  await page.goto(`${GATEWAY}/terms.html`);
-  await expect(page.locator("[data-receipt-sheet]")).toHaveAttribute(
-    "data-stage",
-    "hand",
-  );
-  await page.waitForTimeout(700);
-  await page.getByRole("button", { name: "Crumple the receipt" }).click();
-  await expect(page.locator("[data-receipt-sheet]")).toHaveAttribute(
-    "data-stage",
-    "gone",
-  );
-  await page.waitForTimeout(300);
-  expect(await heavyMotion(page), "receipt").toEqual([]);
-});
-
-type Loaf = { start: number; duration: number };
-
-function watchFrames(): void {
-  const seen: Loaf[] = [];
-  (window as unknown as { loafs: Loaf[] }).loafs = seen;
-  new PerformanceObserver((list) => {
-    for (const entry of list.getEntries()) {
-      seen.push({ start: entry.startTime, duration: entry.duration });
-    }
-  }).observe({ type: "long-animation-frame", buffered: true });
-}
-
-function watchTear(): void {
-  new MutationObserver(() => {
-    const seen = window as unknown as { tornAt?: number };
-    const sheet = document.querySelector<HTMLElement>("[data-receipt-sheet]");
-    if (sheet?.dataset.stage === "jerk" && seen.tornAt === undefined) {
-      seen.tornAt = performance.now();
-    }
-  }).observe(document, {
-    subtree: true,
-    attributes: true,
-    attributeFilter: ["data-stage"],
-  });
-}
-
-async function onPhone(browser: Browser): Promise<Page> {
-  const context = await browser.newContext({
-    viewport: { width: 390, height: 844 },
-    deviceScaleFactor: 3,
-    isMobile: true,
-    hasTouch: true,
-  });
-  const page = await context.newPage();
-  const cdp = await context.newCDPSession(page);
-  await cdp.send("Emulation.setCPUThrottlingRate", { rate: 4 });
-  await page.addInitScript(watchFrames);
-  return page;
-}
-
-async function longestAfter(
-  page: Page,
-  act: () => Promise<void>,
-): Promise<number> {
-  await page.waitForTimeout(3000);
-  const from = await page.evaluate(() => performance.now());
-  await act();
-  await page.waitForTimeout(2500);
-  return page.evaluate(
-    (since) =>
-      Math.max(
-        0,
-        ...(window as unknown as { loafs: Loaf[] }).loafs
-          .filter((loaf) => loaf.start >= since)
-          .map((loaf) => loaf.duration),
-      ),
-    from,
-  );
-}
-
-test("on a slow phone, a bay press, a paw. step, a print and a crumple keep every frame under the budget", async ({
-  browser,
-}) => {
+test.beforeAll(async () => {
   test.setTimeout(120_000);
+  await seed(Object.values(who));
+});
 
-  const cabinet = await onPhone(browser);
-  await cabinet.goto(`${GATEWAY}/`);
-  await cabinet.waitForLoadState("networkidle");
-  await cabinet.evaluate(() => {
-    document.querySelector<HTMLElement>("[data-cartridge='7']")!.dataset.href =
-      "#stay";
-  });
-  const press = await longestAfter(cabinet, () =>
-    cabinet.locator("[data-cartridge='7']").click(),
-  );
-  const take = await longestAfter(cabinet, async () => {
-    await cabinet.locator("[data-tray-action]").click();
-    await expect(cabinet.locator("[data-receipt-sheet]")).toHaveAttribute(
-      "data-stage",
-      "hand",
-    );
-  });
-  const thrown = await longestAfter(cabinet, async () => {
-    await cabinet.getByRole("button", { name: "Crumple the receipt" }).click();
-    await expect(cabinet.locator("dialog[data-delivery]")).not.toHaveAttribute(
-      "open",
-      /.*/,
-    );
-  });
-  await cabinet.context().close();
+test.use({ viewport: { width: 390, height: 844 } });
 
-  const pass = await onPhone(browser);
-  await pass.goto(`${PASS}/`);
-  const step = await longestAfter(pass, () =>
-    pass.locator("[data-method='email']").click(),
-  );
-  await pass.context().close();
+async function throttled(page: Page): Promise<CDPSession> {
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send("Emulation.setCPUThrottlingRate", { rate: RATE });
+  return cdp;
+}
 
-  const receipt = await onPhone(browser);
-  await receipt.route(/:8786\/(#.*)?$/, (route) =>
-    route.fulfill({ status: 204 }),
-  );
-  await receipt.addInitScript(watchTear);
-  await receipt.goto(`${GATEWAY}/terms.html`);
-  await expect(receipt.locator("[data-receipt-sheet]")).toHaveAttribute(
-    "data-stage",
-    "hand",
-  );
-  await receipt.waitForTimeout(1000);
-  const printed = await receipt.evaluate(() => {
-    const seen = window as unknown as { loafs: Loaf[]; tornAt: number };
-    return Math.max(
-      0,
-      ...seen.loafs
-        .filter((loaf) => loaf.start >= seen.tornAt)
-        .map((loaf) => loaf.duration),
-    );
+async function watchLong(page: Page): Promise<Long[]> {
+  const found: Long[] = [];
+  await page.exposeFunction("noteFrame", (frame: Long) => {
+    found.push(frame);
   });
-  const crumple = await longestAfter(receipt, async () => {
-    await receipt.getByRole("button", { name: "Crumple the receipt" }).click();
-    await expect(receipt.locator("[data-receipt-sheet]")).toHaveAttribute(
-      "data-stage",
-      "gone",
-    );
+  await page.addInitScript(() => {
+    const note = (frame: unknown): void => {
+      void (
+        window as unknown as { noteFrame: (frame: unknown) => Promise<void> }
+      ).noteFrame(frame);
+    };
+    new PerformanceObserver((list) => {
+      for (const entry of list.getEntries()) {
+        note({
+          kind: "frame",
+          origin: location.origin,
+          start: entry.startTime,
+          duration: entry.duration,
+        });
+      }
+    }).observe({ type: "long-animation-frame", buffered: true });
+    new PerformanceObserver((list) => {
+      for (const entry of list.getEntries()) {
+        if (entry.name === "first-contentful-paint") {
+          note({
+            kind: "paint",
+            origin: location.origin,
+            start: entry.startTime,
+            duration: 0,
+          });
+        }
+      }
+    }).observe({ type: "paint", buffered: true });
   });
-  await receipt.context().close();
+  return found;
+}
 
-  expect(press, "bay press").toBeLessThanOrEqual(BUDGET_MS);
-  expect(take, "take delivery to the paper in hand").toBeLessThanOrEqual(
-    BUDGET_MS,
+function note(step: string, worst: number): void {
+  test.info().annotations.push({
+    type: "long-animation-frame",
+    description: `${step}: worst ${Math.round(worst)} ms at ${RATE}x`,
+  });
+}
+
+async function worstSince(
+  page: Page,
+  long: Long[],
+  step: string,
+  run: () => Promise<void>,
+): Promise<void> {
+  const first = await page.evaluate(() => performance.now());
+  await run();
+  await settled(page).catch(() => undefined);
+  const worst = Math.max(
+    0,
+    ...long
+      .filter(
+        (frame) =>
+          frame.kind === "frame" &&
+          frame.origin === PROVIDER &&
+          frame.start + frame.duration >= first,
+      )
+      .map((frame) => frame.duration),
   );
-  expect(thrown, "cabinet crumple and throw").toBeLessThanOrEqual(BUDGET_MS);
-  expect(step, "paw. step").toBeLessThanOrEqual(BUDGET_MS);
-  expect(printed, "receipt print, tear and step back").toBeLessThanOrEqual(
-    BUDGET_MS,
+  note(step, worst);
+  expect(
+    worst,
+    `${step} at ${RATE}x CPU: the worst long animation frame`,
+  ).toBeLessThanOrEqual(BUDGET_MS);
+}
+
+async function arrived(
+  page: Page,
+  long: Long[],
+  run: () => Promise<void>,
+): Promise<void> {
+  await run();
+  await settled(page);
+  const painted = long.find(
+    (frame) => frame.kind === "paint" && frame.origin === PROVIDER,
   );
-  expect(crumple, "receipt crumple and throw").toBeLessThanOrEqual(BUDGET_MS);
+  expect(painted, "the page painted").toBeDefined();
+  const frames = long.filter(
+    (frame) => frame.kind === "frame" && frame.origin === PROVIDER,
+  );
+  const first = Math.max(
+    0,
+    ...frames
+      .filter((frame) => frame.start < painted!.start)
+      .map((frame) => frame.duration),
+  );
+  const after = Math.max(
+    0,
+    ...frames
+      .filter((frame) => frame.start >= painted!.start)
+      .map((frame) => frame.duration),
+  );
+  note("the cold first frame, before anything is painted", first);
+  note("the arrival, after the first paint", after);
+  expect(
+    after,
+    `the arrival at ${RATE}x CPU, after the first paint: the worst long animation frame`,
+  ).toBeLessThanOrEqual(BUDGET_MS);
+  expect(first, `the cold first frame at ${RATE}x CPU`).toBeLessThanOrEqual(
+    FIRST_FRAME_MS,
+  );
+}
+
+test("at 4x CPU on a phone: the arrival, the push-in, a slip and the hand-off stay inside the frame budget", async ({
+  page,
+}) => {
+  test.setTimeout(240_000);
+  await throttled(page);
+  const long = await watchLong(page);
+  const { email } = who.code;
+  await skipOffer(page);
+
+  await arrived(page, long, async () => {
+    await page.goto(`${RELYING_PARTY}/login`);
+    await expect(view(page, "methods")).toBeVisible({ timeout: 60_000 });
+    await still(page);
+  });
+
+  await view(page, "methods").locator("[data-method='email']").click();
+  await expect(view(page, "email")).toBeVisible();
+  await view(page, "email").getByLabel("Email").fill(email);
+  await still(page);
+
+  await worstSince(page, long, "the push-in", async () => {
+    await view(page, "email")
+      .getByRole("button", { name: "Send code" })
+      .click();
+    await expect(view(page, "code")).toBeVisible({ timeout: 60_000 });
+    await still(page);
+  });
+
+  await worstSince(page, long, "a slip", async () => {
+    await typeCode(page, "000000");
+    await expectDigits(page, 0);
+    await still(page);
+  });
+
+  setCode(email);
+  await worstSince(page, long, "the hand-off", async () => {
+    await typeCode(page, "123456");
+    await arrival(page, who.code.user);
+  });
+});
+
+test("at 4x CPU on a phone: the release stays inside the frame budget", async ({
+  page,
+}) => {
+  test.setTimeout(240_000);
+  await throttled(page);
+  const long = await watchLong(page);
+  await signIn(page, who.account);
+  await openSection(page, "Profile");
+  await still(page);
+
+  await worstSince(page, long, "the release", async () => {
+    await view(page, "profile")
+      .getByRole("button", { name: "Sign out" })
+      .click();
+    await expect(view(page, "released")).toBeVisible({ timeout: 60_000 });
+    await still(page);
+  });
 });

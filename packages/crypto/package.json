@@ -16,10 +16,13 @@
     "pkg"
   ],
   "scripts": {
-    "build": "wasm-pack build --target web --out-dir ../../packages/crypto/pkg --out-name crypto --release ../../crates/crypto --locked && tsc -p tsconfig.json --checkers 1"
+    "build": "wasm-pack build --target web --out-dir ../../packages/crypto/pkg --out-name crypto --release ../../crates/crypto --locked && tsc -p tsconfig.json --checkers 1",
+    "test": "tsc -p tsconfig.test.json --noEmit --checkers 1 && vitest run --exclude \"dist/**\""
   },
   "devDependencies": {
     "@pawl/typescript": "workspace:*",
-    "typescript": "catalog:"
+    "@types/node": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
   }
 }

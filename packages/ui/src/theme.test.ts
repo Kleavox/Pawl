@@ -1,101 +1,52 @@
 import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
+
+import { BAR, DUR, EASE } from "./motion";
 
 const theme = readFileSync(resolve(process.cwd(), "src/theme.css"), "utf8");
 const flat = theme.replace(/\s+/g, " ");
 
 describe("the theme, Tailwind's one configuration file", () => {
-  it("imports Tailwind's theme and utilities, without preflight, and measures in machine units", () => {
+  it("imports Tailwind's theme and utilities, without preflight, and clears the default scales", () => {
     expect(theme).toMatch(/^@layer theme, base, components, utilities;/);
     expect(theme).toContain('@import "tailwindcss/theme.css" layer(theme);');
     expect(theme).toContain(
       '@import "tailwindcss/utilities.css" layer(utilities);',
     );
     expect(theme).not.toContain("preflight");
-    expect(flat).toContain("--spacing: var(--u);");
-    expect(flat).toContain("--color-*: initial;");
-    expect(flat).toContain("--text-*: initial;");
-    expect(flat).toContain("--breakpoint-desk: 900px;");
-  });
-
-  it("registers the camera's properties so it glides", () => {
-    for (const name of ["--u", "--cam-s", "--cam-x", "--cam-y"]) {
-      expect(theme).toContain(`@property ${name} {`);
+    for (const scale of ["color", "font", "text", "breakpoint", "animate"]) {
+      expect(flat).toContain(`--${scale}-*: initial;`);
     }
   });
 
-  it("keeps the machine's measures of today", () => {
-    for (const measure of [
-      "--mw: 1000;",
-      "--mh: 748;",
-      "--slot-cx: 869;",
-      "--slot-cy: 583;",
-      "--slot-w: 150;",
-      "--screen-x: 11;",
-      "--screen-y: 81;",
-      "--screen-w: 978;",
-      "--screen-h: 544;",
-      "--mw: 370;",
-      "--mh: 805;",
-      "--screen-y: 57;",
-      "--slot-cx: 90;",
-      "--slot-cy: 598.5;",
-      "--screen-h: 691;",
-    ]) {
-      expect(flat).toContain(measure);
-    }
+  it("declares only the properties of the sheet, its camera and its entrances", () => {
+    const names = new Set(
+      [...theme.matchAll(/^\s*(--[a-z0-9-]+):/gm)].map((found) => found[1]!),
+    );
+    const allowed =
+      /^--(?:color|font|ease|dur|enter|world|phone)-[a-z0-9-]+$|^--(?:fit|card-y|kb-y)$/;
+    expect([...names].filter((name) => !allowed.test(name))).toEqual([]);
+    expect(theme).not.toMatch(/@property|@utility (?:keycap|camera-|room-)/);
   });
 
-  it("never sets a machine text size below 14 units", () => {
-    const sizes = [
-      ...theme.matchAll(/--text-(\d+): calc\((\d+) \* var\(--u\)\);/g),
-    ];
-    expect(sizes.length).toBeGreaterThan(0);
-    for (const [, name, units] of sizes) {
-      expect(name).toBe(units);
-      expect(Number(units)).toBeGreaterThanOrEqual(14);
-    }
-  });
-
-  it("names the camera formulas instead of inlining them", () => {
-    for (const name of [
-      "camera-whole",
-      "camera-screen",
-      "camera-printer",
-      "room-screen",
-      "room-printer",
-      "keycap",
-    ]) {
-      expect(theme).toContain(`@utility ${name} {`);
-    }
+  it("paints the page on paper in ink, with one orange focus ring and no dark room behind it", () => {
+    const base = /body \{([^}]*)\}/.exec(flat)![1]!;
+    expect(base).toContain("background: var(--color-paper-sunk);");
+    expect(base).toContain("color: var(--color-ink-strong);");
+    expect(base).toContain("font-family: var(--font-sans);");
+    expect(base).toContain("user-select: none;");
+    expect(flat).toContain(
+      ":focus-visible { outline: 2px solid var(--color-signal-base); outline-offset: 2px; }",
+    );
+    expect(flat).toContain(
+      "input, textarea, select { -webkit-user-select: text; user-select: text; }",
+    );
   });
 
   it("runs no animation forever", () => {
     expect(theme).not.toMatch(/infinite/);
-  });
-});
-
-describe("the machine's design tokens", () => {
-  it("declares the two sequence durations the vending machine needs", () => {
-    expect(theme).toMatch(/--pw-t5:\s*900ms;/);
-    expect(theme).toMatch(/--pw-t6:\s*1400ms;/);
-  });
-
-  it("holds exactly the palette the spec names, so a new colour is a decision", () => {
-    const colours = [
-      ...theme.matchAll(/--pw-[a-z0-9-]+:\s*#[0-9a-fA-F]{3,8}\s*;/g),
-    ];
-    expect(colours).toHaveLength(40);
-  });
-
-  it("keeps one accent: cobalt is the only colour named for action", () => {
-    expect(theme).toMatch(/--pw-cobalt:\s*#2f6bff;/);
-    expect(theme).not.toMatch(/--pw-accent/);
-  });
-
-  it("carries nothing from the old lime palette", () => {
-    expect(theme).not.toMatch(/--dt-/);
   });
 });
 
@@ -126,40 +77,216 @@ describe("motion the compositor can run alone", () => {
   });
 });
 
-describe("the receipt's torn edges", () => {
-  function teeth(utility: string): number[] {
-    const start = theme.indexOf(`@utility ${utility} {`);
-    expect(start, utility).toBeGreaterThan(-1);
-    const body = theme.slice(start, theme.indexOf("}", start));
-    const points = /points='([^']+)'/.exec(body)![1]!.trim().split(" ");
-    return points.map((point) => Number(point.split(",")[0]));
-  }
+const kebab = (name: string): string =>
+  name.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`);
 
-  it("tears unevenly, as paper does against a printer's teeth, never in a regular zigzag", () => {
-    for (const utility of ["receipt-edge", "receipt-torn"]) {
-      const xs = teeth(utility);
-      const widths = new Set(
-        xs.slice(1).map((x, index) => Math.round(Math.abs(x - xs[index]!))),
+const curve = (value: string): string =>
+  value.replace(/\s+/g, "").replace(/(?<!\d)0\./g, ".");
+
+describe("the Ratchet tokens", () => {
+  it("tilts the camera 0.6 degrees on 1 April, with the individual rotate property", () => {
+    expect(flat).toMatch(
+      /\[data-camera\]\[data-april\] \{ rotate: -0\.6deg; \}/,
+    );
+  });
+
+  it("mirrors every easing of motion.ts as a custom property", () => {
+    for (const [name, value] of Object.entries(EASE)) {
+      const declared = new RegExp(`--ease-${name}: ([^;]+);`).exec(flat)?.[1];
+      expect(declared, name).toBeDefined();
+      expect(curve(declared!), name).toBe(curve(value));
+    }
+  });
+
+  it("mirrors every duration of motion.ts as a custom property", () => {
+    for (const [name, ms] of Object.entries(DUR)) {
+      expect(flat, name).toContain(`--dur-${kebab(name)}: ${ms}ms;`);
+    }
+  });
+
+  it("declares the fifteen colours of the sheet, each with its hex", () => {
+    const palette = {
+      "paper-base": "#efebe2",
+      "paper-raised": "#f7f4ee",
+      "paper-sunk": "#e3ddd1",
+      "ink-strong": "#17150f",
+      "ink-body": "#3b3731",
+      "ink-muted": "#7a746a",
+      "rule-strong": "#17150f",
+      "rule-faint": "#c9c1b2",
+      "rule-grid": "#ddd6c9",
+      "signal-base": "#ff5a1f",
+      "signal-soft": "#ffe1d3",
+      "state-ok": "#2e6b47",
+      "state-warn": "#b07a12",
+      "state-danger": "#b3261e",
+      "state-danger-soft": "#f4d9d5",
+    };
+    for (const [name, hex] of Object.entries(palette)) {
+      expect(flat.toLowerCase(), name).toContain(`--color-${name}: ${hex};`);
+    }
+    expect(Object.keys(palette)).toHaveLength(15);
+    expect([
+      ...theme.matchAll(/--color-[a-z-]+:\s*#[0-9a-f]{6};/gi),
+    ]).toHaveLength(15);
+  });
+
+  it("names the three families and the faces they fall back to", () => {
+    expect(flat).toMatch(/--font-display: "Archivo Narrow",[^;]*sans-serif;/);
+    expect(flat).toMatch(/--font-sans: "IBM Plex Sans",[^;]*sans-serif;/);
+    expect(flat).toMatch(/--font-mono: "IBM Plex Mono",[^;]*monospace;/);
+  });
+
+  it("gives each type role its family, weight, size, line height and spacing", () => {
+    const roles = {
+      "display-xl": ["display", 700, 72, 0.92, -0.01],
+      "display-l": ["display", 700, 44, 1, -0.005],
+      "heading-m": ["display", 600, 26, 1.1, 0],
+      numeral: ["display", 600, 40, 1, 0],
+      "body-m": ["sans", 400, 16, 1.5, 0],
+      "body-strong": ["sans", 600, 16, 1.4, 0],
+      "body-s": ["sans", 400, 14, 1.45, 0],
+      data: ["mono", 400, 13, 1.4, 0],
+      label: ["mono", 500, 11, 1.3, 0.08],
+      button: ["sans", 600, 15, 1.2, 0.01],
+    } as const;
+    for (const [
+      name,
+      [family, weight, size, leading, tracking],
+    ] of Object.entries(roles)) {
+      const start = theme.indexOf(`@utility type-${name} {`);
+      expect(start, name).toBeGreaterThan(-1);
+      const body = theme
+        .slice(start, theme.indexOf("}", start))
+        .replace(/\s+/g, " ");
+      expect(body, name).toContain(
+        `{ font-family: var(--font-${family}); font-weight: ${weight}; font-size: ${size}px; line-height: ${leading}; letter-spacing: ${tracking}em;`,
       );
-      expect(widths.size, utility).toBeGreaterThan(3);
+    }
+    expect(Object.keys(roles)).toHaveLength(10);
+  });
+});
+
+describe("the self-hosted faces", () => {
+  const require = createRequire(import.meta.url);
+  const faces = [
+    ["Archivo Narrow", "archivo-narrow", 600],
+    ["Archivo Narrow", "archivo-narrow", 700],
+    ["IBM Plex Sans", "ibm-plex-sans", 400],
+    ["IBM Plex Sans", "ibm-plex-sans", 600],
+    ["IBM Plex Mono", "ibm-plex-mono", 400],
+    ["IBM Plex Mono", "ibm-plex-mono", 500],
+  ] as const;
+
+  it("points each face at a fixed path under /fonts, and nowhere else", () => {
+    for (const [family, file, weight] of faces) {
+      expect(flat, `${file}-${weight}`).toContain(
+        `@font-face { font-family: "${family}"; font-style: normal; font-weight: ${weight}; font-display: swap; src: url("/fonts/${file}-${weight}.woff2") format("woff2"); }`,
+      );
+    }
+    expect(theme.match(/@font-face/g)).toHaveLength(faces.length);
+    const sources = [
+      ...theme.matchAll(/@font-face[^}]*?src:\s*url\(([^)]*)\)/g),
+    ];
+    expect(sources).toHaveLength(faces.length);
+    for (const [, url] of sources) {
+      expect(url).toMatch(/^"\/fonts\/[a-z-]+-\d{3}\.woff2"$/);
+    }
+  });
+
+  it("serves the Latin woff2 of the fontsource packages, byte for byte", () => {
+    for (const [, file, weight] of faces) {
+      const served = readFileSync(
+        resolve(
+          process.cwd(),
+          `../../apps/key/public/fonts/${file}-${weight}.woff2`,
+        ),
+      );
+      const installed = readFileSync(
+        require.resolve(
+          `@fontsource/${file}/files/${file}-latin-${weight}-normal.woff2`,
+        ),
+      );
+      expect(served.equals(installed), `${file}-${weight}`).toBe(true);
     }
   });
 });
 
-describe("the printer's slot line", () => {
-  it("is named once, and both the camera and the receipt hang from it", () => {
-    expect(theme).toMatch(/--slot-line:\s*26svh;/);
-    expect(theme.match(/26svh/g)).toHaveLength(1);
-    expect(theme).toMatch(/--cam-y: calc\(\s*var\(--slot-line\)/);
-  });
-});
+describe("the Worker pages' entrance animations", () => {
+  const block = theme.slice(theme.indexOf("@keyframes draw-across"));
+  const declarations = [...block.matchAll(/animation:([^;]+);/g)].map((found) =>
+    found[1]!.trim(),
+  );
+  const named = new Set(
+    [...theme.matchAll(/@keyframes ([\w-]+)\s*\{/g)].map((found) => found[1]!),
+  );
 
-describe("the scan line", () => {
-  it("leaves the screen when its sweep ends, even if the clean-up comes late", () => {
-    const start = theme.indexOf("@keyframes wipe-line {");
-    const body = theme.slice(start, theme.indexOf("\n}\n", start));
-    expect(body).toMatch(
-      /to\s*\{\s*transform: translateY\(calc\(20 \* var\(--u\)\)\);/,
+  it("hides a stamp only on the consent page", () => {
+    expect(theme).toContain(
+      `html[data-page="consent"] [data-stamp] {
+    opacity: 0;`,
     );
+    expect(theme).not.toMatch(/\n\s*\[data-stamp\] \{/);
+  });
+
+  it("declares at least one animation per page that plays", () => {
+    for (const page of [
+      "consent",
+      "ask",
+      "released",
+      "bad",
+      "lost",
+      "fault",
+      "notes",
+    ]) {
+      expect(block, page).toContain(`html[data-page="${page}"]`);
+    }
+    expect(declarations.length).toBeGreaterThanOrEqual(15);
+  });
+
+  it("plays each once: no count, no repeat, no loop", () => {
+    expect(block).not.toMatch(/infinite|animation-iteration-count/);
+    for (const text of declarations) {
+      const words = text.replaceAll(
+        /var\([^)]*\)|calc\((?:[^()]|\([^)]*\))*\)/g,
+        "x",
+      );
+      expect(words, text).not.toMatch(/(^|\s)\d+(\s|$)/);
+    }
+  });
+
+  it("names only keyframes that exist, and takes every duration and easing from the tokens", () => {
+    for (const text of declarations) {
+      if (text === "none") continue;
+      expect(named.has(text.split(/\s+/)[0]!), text).toBe(true);
+      expect(text, text).not.toMatch(/\d+m?s\b|cubic-bezier/);
+      expect(text, text).toMatch(/var\(--dur-/);
+    }
+  });
+
+  it("mirrors the bars of the drawing in its delays and durations", () => {
+    const token = (name: string): number => {
+      const found = new RegExp(`${name}: (\\d+)ms;`).exec(theme);
+      expect(found, name).not.toBeNull();
+      return Number(found![1]);
+    };
+    expect(token("--enter-hatch")).toBe(BAR.consent.hatch[0]);
+    expect(token("--dur-hatch")).toBe(BAR.consent.hatch[1]);
+    expect(token("--enter-arrows")).toBe(BAR.consent.arrows[0]);
+    expect(token("--enter-rows")).toBe(BAR.consent.rows[0]);
+    expect(token("--enter-buttons")).toBe(BAR.consent.buttons[0]);
+    expect(token("--enter-sent")).toBe(BAR.consent.sent[0]);
+    expect(token("--dur-sent-apart")).toBe(BAR.consent.sentApart);
+    expect(token("--enter-retract")).toBe(BAR.consent.retract[0]);
+    expect(token("--dur-cloud")).toBe(BAR.fault.cloud[1]);
+    expect(token("--enter-delta")).toBe(BAR.fault.delta[0]);
+    expect(token("--dur-note")).toBe(BAR.fault.note[1]);
+    expect(token("--dur-tear")).toBe(BAR.fault.tear[1]);
+    expect(token("--dur-cut")).toBe(BAR.consent.cut[1]);
+    expect(token("--dur-in")).toBe(BAR.consent.rows[1]);
+    expect(token("--dur-stamp")).toBe(BAR.consent.stamp[1]);
+    expect(token("--dur-pawl")).toBe(BAR.consent.retract[1]);
+    expect(token("--dur-out")).toBe(BAR.consent.sent[1]);
+    expect(token("--dur-tick")).toBe(BAR.rows.gap);
   });
 });

@@ -8,9 +8,14 @@ describe("PAGE_CSS", () => {
     expect(PAGE_CSS).toBe(compilePageCss());
   }, 60_000);
 
-  it("carries the machine's tokens and the classes the pages use, and no app's", () => {
-    expect(PAGE_CSS).toContain("--pw-cobalt");
-    expect(PAGE_CSS).toContain("✓");
+  it("carries the drawing's tokens, its keyframes and the classes of the parts and the world, and nothing of the machine", () => {
+    expect(PAGE_CSS).toContain("--color-paper-base");
+    expect(PAGE_CSS).toContain("@keyframes land");
+    expect(PAGE_CSS).toContain("@keyframes tear-off");
+    expect(PAGE_CSS).toContain(".type-heading-m");
+    expect(PAGE_CSS).toContain(".bg-signal-soft");
+    expect(PAGE_CSS).toContain(".in-data-\\[decision\\=allow\\]\\:block");
     expect(PAGE_CSS).not.toContain("is-wiping");
+    expect(PAGE_CSS).not.toContain(".key--go");
   });
 });

@@ -1,27 +1,28 @@
 mod admin;
-mod assets;
 mod client;
 mod d1;
 mod deploy;
 mod keygen;
-mod manifest;
 mod render;
+mod rotate;
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::{env, fs};
 
 const USAGE: &str = "usage:
-  pawl assets
   pawl deploy
-  pawl render --local --manifest <file> [--out <dir>]
+  pawl render --local [--out <dir>]
   pawl keygen
-  pawl manifest check <file>
-  pawl manifest pin <file>
-  pawl client register --id <slug> --name <name> --redirect-uri <uri> [--redirect-uri <uri> ...]
-                       [--scope <scope> ...] [--first-party] [--public] [--sector <host>] [--local]
+  pawl keys rotate
+  pawl keys placed
+  pawl client register --name <name> --redirect-uri <uri> [--redirect-uri <uri> ...]
+                       [--id <slug>] [--trust first_party|outside] [--post-logout <uri> ...]
+                       [--backchannel <uri>] [--scope <scope> ...] [--public] [--local]
   pawl admin promote --email <address> [--local]
-  pawl admin promote --list [--local]";
+  pawl admin promote --list [--local]
+  pawl admin disable <email> [--local]
+  pawl admin enable <email> [--local]";
 
 fn value<'a>(args: &'a [String], flag: &str) -> Option<&'a str> {
     args.iter()
@@ -50,11 +51,13 @@ pub fn root() -> PathBuf {
 }
 
 fn render_local(args: &[String]) -> Result<(), String> {
-    let manifest = value(args, "--manifest").ok_or(USAGE)?;
     let root = root();
     let out = root.join(value(args, "--out").unwrap_or(".wrangler/local"));
-    let key = keygen::generate().signing_key;
-    let config = render::local(&root, &read(manifest)?, &key)?;
+    let config = render::local(
+        &root,
+        &keygen::generate().signing_key,
+        &keygen::generate().signing_key,
+    )?;
     fs::create_dir_all(&out).map_err(|error| format!("{}: {error}", out.display()))?;
     let file = out.join("pawl.json");
     fs::write(&file, format!("{config:#}\n"))
@@ -63,26 +66,23 @@ fn render_local(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
-fn read(file: &str) -> Result<String, String> {
-    fs::read_to_string(file).map_err(|error| format!("{file}: {error}"))
-}
-
 fn register(args: &[String], local: bool) -> Result<(), String> {
     let confidential = !has(args, "--public");
     let secret = confidential.then(keygen::secret);
     let scopes = values(args, "--scope");
     let registration = client::Registration {
-        id: value(args, "--id").ok_or(USAGE)?.to_owned(),
+        id: value(args, "--id").map_or_else(client::new_id, str::to_owned),
         name: value(args, "--name").ok_or(USAGE)?.to_owned(),
         redirect_uris: values(args, "--redirect-uri"),
-        first_party: has(args, "--first-party"),
+        post_logout_redirect_uris: values(args, "--post-logout"),
+        backchannel_logout_uri: value(args, "--backchannel").map(str::to_owned),
+        trust: value(args, "--trust").unwrap_or("outside").to_owned(),
         confidential,
         scopes: if scopes.is_empty() {
             vec!["openid".into(), "email".into(), "profile".into()]
         } else {
             scopes
         },
-        sector: value(args, "--sector").map(str::to_owned),
     };
     d1::run(&client::prepare(&registration, secret.as_deref())?, local)?;
     println!("\nRegistered {}.", registration.id);
@@ -102,37 +102,31 @@ fn run(args: &[String]) -> Result<(), String> {
         .filter(|arg| *arg != "--")
         .collect();
     match words.as_slice() {
-        ["assets", ..] => {
-            println!("{}", assets::assemble(&root())?);
-            Ok(())
-        }
         ["render", ..] if local => render_local(args),
         ["deploy", ..] => deploy::run(),
         ["keygen", ..] => {
             let generated = keygen::generate();
-            let kid = oidc::public_jwk(&generated.signing_key)
-                .map_err(|error| error.0)?
-                .kid;
             println!(
-                "OIDC_SIGNING_KEY={}\nOIDC_SUB_SECRET={}\nkid={kid}\n\nPut both values in GitHub (Settings → Secrets and variables → Actions → Secrets). Keep no other copy.",
-                generated.signing_key, generated.sub_secret
+                "OIDC_KEY_A={}\nOIDC_SUB_SECRET={}\nkid={}\n\n{}",
+                generated.signing_key,
+                generated.sub_secret,
+                generated.kid,
+                keygen::HINT
             );
             Ok(())
         }
-        ["manifest", "check", file, ..] => {
-            println!("{}", manifest::check(&read(file)?)?);
-            Ok(())
-        }
-        ["manifest", "pin", file, ..] => {
-            fs::write(file, manifest::pin(&read(file)?)?)
-                .map_err(|error| format!("{file}: {error}"))?;
-            println!("{}", manifest::check(&read(file)?)?);
-            Ok(())
-        }
+        ["keys", "rotate", ..] => rotate::run(),
+        ["keys", "placed", ..] => rotate::run_placed(),
         ["client", "register", ..] => register(args, local),
         ["admin", "promote", ..] => {
             admin::promote(value(args, "--email"), has(args, "--list"), local)
         }
+        ["admin", verb @ ("disable" | "enable"), rest @ ..] => admin::set_disabled(
+            value(args, "--email")
+                .or_else(|| rest.iter().copied().find(|word| !word.starts_with("--"))),
+            *verb == "disable",
+            local,
+        ),
         _ => Err(USAGE.to_owned()),
     }
 }

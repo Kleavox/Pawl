@@ -6,7 +6,9 @@
   "exports": {
     ".": "./src/index.ts",
     "./theme.css": "./src/theme.css",
-    "./camera-hint": "./src/machine/camera-hint.ts",
+    "./camera": "./src/camera.ts",
+    "./motion": "./src/motion.ts",
+    "./fit-script": "./src/world/fit-script.ts",
     "./pages": "./src/pages/index.ts"
   },
   "files": [
@@ -18,11 +20,13 @@
     "typecheck": "tsc -p tsconfig.json --noEmit --checkers 1 && tsc -p tsconfig.test.json --noEmit --checkers 1"
   },
   "dependencies": {
-    "@pawl/topology": "workspace:*",
     "react": "catalog:",
     "react-dom": "catalog:"
   },
   "devDependencies": {
+    "@fontsource/archivo-narrow": "catalog:",
+    "@fontsource/ibm-plex-mono": "catalog:",
+    "@fontsource/ibm-plex-sans": "catalog:",
     "@pawl/typescript": "workspace:*",
     "@tailwindcss/cli": "catalog:",
     "@testing-library/jest-dom": "catalog:",
