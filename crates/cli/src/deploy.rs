@@ -30,6 +30,62 @@ pub const MADE: [&str; 5] = [
     "IP_HASH_SECRET",
 ];
 
+const DIST: &str = "apps/key/dist";
+const DEV_FALLBACK: &str = "dev-fallback";
+
+fn built_files(dir: &Path, found: &mut Vec<(bool, String)>) -> Result<(), String> {
+    let entries = fs::read_dir(dir).map_err(|error| format!("{}: {error}", dir.display()))?;
+    for entry in entries {
+        let path = entry.map_err(|error| error.to_string())?.path();
+        if path.is_dir() {
+            built_files(&path, found)?;
+            continue;
+        }
+        let script = path.extension().is_some_and(|extension| extension == "js");
+        if script
+            || path
+                .extension()
+                .is_some_and(|extension| extension == "html")
+        {
+            let text = fs::read_to_string(&path)
+                .map_err(|error| format!("{}: {error}", path.display()))?;
+            found.push((script, text));
+        }
+    }
+    Ok(())
+}
+
+pub fn production_build(dist: &Path, issuer: &str) -> Result<(), String> {
+    let rebuild = "Rebuild it with ROOT_DOMAIN and VITE_TURNSTILE_SITE_KEY set (pnpm build), then deploy again. Nothing was deployed.";
+    if !dist.is_dir() {
+        return Err(format!("Refusing to deploy: {DIST} is missing. {rebuild}"));
+    }
+    let mut files = Vec::new();
+    built_files(dist, &mut files)?;
+    let mut faults = Vec::new();
+    if !files.iter().any(|(_, text)| text.contains(issuer)) {
+        faults.push(format!(
+            "was not built for {issuer} (ROOT_DOMAIN was not the production domain)"
+        ));
+    }
+    if files
+        .iter()
+        .any(|(script, text)| *script && text.contains(DEV_FALLBACK))
+    {
+        faults.push(
+            "still carries the Turnstile development fallback (VITE_TURNSTILE_SITE_KEY was not set)"
+                .to_owned(),
+        );
+    }
+    if faults.is_empty() {
+        return Ok(());
+    }
+    Err(format!(
+        "Refusing to deploy: {DIST} {}. {rebuild}",
+        faults.join(", and ")
+    ))
+}
+
 pub fn missing_settings(get: impl Fn(&str) -> Option<String>) -> Vec<&'static str> {
     REQUIRED
         .iter()
@@ -285,6 +341,8 @@ pub fn run() -> Result<(), String> {
     if !admin::safe_email(&admin_email) {
         return Err("ADMIN_EMAIL must be a plain address such as you@example.com.".into());
     }
+
+    production_build(&root_dir.join(DIST), &render::issuer(&root_domain))?;
 
     let d1_id = found_or_created(
         &["d1", "list", "--json"],
@@ -597,5 +655,95 @@ mod tests {
         let held: Vec<String> = ["OIDC_KEY_A", "OIDC_KEY_C"].map(str::to_owned).to_vec();
         assert!(to_make(&held).contains(&"OIDC_KEY_B"));
         assert!(!to_make(&held).contains(&"OIDC_KEY_A"));
+    }
+
+    fn dist(label: &str, files: &[(&str, &str)]) -> crate::d1::Scratch {
+        let dir = scratch(label).unwrap();
+        for (name, text) in files {
+            let path = dir.0.join(name);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, text).unwrap();
+        }
+        dir
+    }
+
+    const ISSUER: &str = "https://pawl.example.com";
+
+    #[test]
+    fn refuses_a_missing_dist_and_says_what_to_build() {
+        let dir = dist("dist-missing", &[]);
+        let error = production_build(&dir.0.join("none"), ISSUER).unwrap_err();
+        assert!(error.contains("apps/key/dist"), "{error}");
+        assert!(error.contains("missing"), "{error}");
+        assert!(error.contains("VITE_TURNSTILE_SITE_KEY"), "{error}");
+        assert!(error.contains("Nothing was deployed"), "{error}");
+    }
+
+    #[test]
+    fn refuses_a_dist_built_for_another_issuer() {
+        let dir = dist(
+            "dist-local",
+            &[
+                ("assets/index-a.js", r#"{issuer:"http://localhost:8787"}"#),
+                ("index.html", "<title>http://localhost:8787</title>"),
+            ],
+        );
+        let error = production_build(&dir.0, ISSUER).unwrap_err();
+        assert!(error.contains(ISSUER), "{error}");
+        assert!(error.contains("ROOT_DOMAIN"), "{error}");
+        assert!(!error.contains("development fallback"), "{error}");
+        assert!(error.contains("Nothing was deployed"), "{error}");
+    }
+
+    #[test]
+    fn refuses_a_dist_that_still_carries_the_turnstile_fallback() {
+        let dir = dist(
+            "dist-fallback",
+            &[(
+                "assets/index-a.js",
+                r#"{issuer:"https://pawl.example.com"};submit("dev-fallback")"#,
+            )],
+        );
+        let error = production_build(&dir.0, ISSUER).unwrap_err();
+        assert!(error.contains("development fallback"), "{error}");
+        assert!(error.contains("VITE_TURNSTILE_SITE_KEY"), "{error}");
+        assert!(!error.contains("was not built for"), "{error}");
+    }
+
+    #[test]
+    fn names_both_faults_of_a_local_build_at_once() {
+        let dir = dist(
+            "dist-both",
+            &[(
+                "assets/index-a.js",
+                r#"{issuer:"http://localhost:8787"};"dev-fallback""#,
+            )],
+        );
+        let error = production_build(&dir.0, ISSUER).unwrap_err();
+        assert!(error.contains("was not built for"), "{error}");
+        assert!(error.contains("development fallback"), "{error}");
+    }
+
+    #[test]
+    fn accepts_a_production_dist_whether_the_issuer_sits_in_a_script_or_a_page() {
+        let in_script = dist(
+            "dist-script",
+            &[
+                (
+                    "assets/index-a.js",
+                    r#"{issuer:"https://pawl.example.com"}"#,
+                ),
+                ("assets/font.woff2", "dev-fallback"),
+            ],
+        );
+        assert_eq!(production_build(&in_script.0, ISSUER), Ok(()));
+        let in_page = dist(
+            "dist-page",
+            &[
+                ("assets/index-a.js", "console.log(1)"),
+                ("index.html", "<code>https://pawl.example.com</code>"),
+            ],
+        );
+        assert_eq!(production_build(&in_page.0, ISSUER), Ok(()));
     }
 }

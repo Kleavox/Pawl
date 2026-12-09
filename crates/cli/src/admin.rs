@@ -103,7 +103,7 @@ Disabled {email}. Every session it held has ended, no sign-in method accepts it 
     } else {
         format!(
             "
-Enabled {email}. It can sign in again; the sessions it held before stay ended. A refresh an app tried while it was disabled revoked that app's grant, so that app must ask again."
+Enabled {email}. It can sign in again; the sessions it held before stay ended, and so do the refresh tokens made in them. The grants stand, so an app needs no new consent: its next sign-in simply goes through."
         )
     }
 }
@@ -193,13 +193,15 @@ mod tests {
     }
 
     #[test]
-    fn says_what_enabling_did_and_what_a_disabled_refresh_cost() {
+    fn says_enabling_leaves_grants_standing_and_the_old_refresh_tokens_dead() {
         let said = report("a@example.test", false, 1);
         assert!(said.contains("Enabled a@example.test"), "{said}");
         assert!(said.contains("stay ended"), "{said}");
-        assert!(said.contains("refresh"), "{said}");
-        assert!(said.contains("revoked that app's grant"), "{said}");
-        assert!(said.contains("must ask again"), "{said}");
+        assert!(said.contains("refresh tokens"), "{said}");
+        assert!(said.contains("grants stand"), "{said}");
+        assert!(said.contains("no new consent"), "{said}");
+        assert!(!said.contains("revoked"), "{said}");
+        assert!(!said.contains("must ask again"), "{said}");
     }
 
     #[test]
