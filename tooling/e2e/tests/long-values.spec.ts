@@ -321,3 +321,127 @@ for (const size of SIZES) {
     await context.close();
   });
 }
+
+interface Seen {
+  label: string;
+  lines: number;
+  split: string[];
+  labelWidth: number;
+  gap: number | null;
+  valueSpill: number;
+  rowSpill: number;
+  cardSpill: number;
+  valueRight: number;
+  sentRight: number;
+  rowRight: number;
+}
+
+async function consentRows(page: Page): Promise<Seen[]> {
+  return page.evaluate(() => {
+    const word = /\S+/gu;
+    return [
+      ...document.querySelectorAll<HTMLElement>("li[data-enter='row']"),
+    ].map((row) => {
+      const label = row.querySelector<HTMLElement>("div > p")!;
+      const value = row.children[1] as HTMLElement;
+      const sent = row.children[2] as HTMLElement;
+      const card = row.closest<HTMLElement>("[data-detail]")!;
+      const text = label.firstChild!;
+      const split: string[] = [];
+      for (const found of (text.textContent ?? "").matchAll(word)) {
+        const range = document.createRange();
+        range.setStart(text, found.index);
+        range.setEnd(text, found.index + found[0].length);
+        const tops = new Set(
+          [...range.getClientRects()].map((box) => Math.round(box.top)),
+        );
+        if (tops.size > 1) split.push(found[0]);
+      }
+      const own = row.getBoundingClientRect();
+      const filled = (value.textContent ?? "").trim() !== "";
+      return {
+        label: (label.textContent ?? "").trim(),
+        lines: Math.round(
+          label.offsetHeight / parseFloat(getComputedStyle(label).lineHeight),
+        ),
+        split,
+        labelWidth: label.offsetWidth,
+        gap: filled
+          ? value.getBoundingClientRect().left -
+            label.getBoundingClientRect().right
+          : null,
+        valueSpill: value.scrollWidth - value.offsetWidth,
+        rowSpill: row.scrollWidth - row.offsetWidth,
+        cardSpill: card.scrollWidth - card.offsetWidth,
+        valueRight: value.getBoundingClientRect().right - own.right,
+        sentRight: sent.getBoundingClientRect().right - own.right,
+        rowRight: own.right - card.getBoundingClientRect().right,
+      };
+    });
+  });
+}
+
+test("the consent rows keep their labels whole beside a 64-character email and a 24-character username at 390 x 844", async ({
+  browser,
+}) => {
+  test.setTimeout(120_000);
+  sqlBatch([`DELETE FROM oauth_grants WHERE client_id = '${CLIENT}'`]);
+  const context = await browser.newContext({
+    viewport: { width: 390, height: 844 },
+  });
+  await dejaVu(context);
+  const page = await context.newPage();
+  await skipOffer(page);
+  await page.goto(`${PROVIDER}${AUTHORIZE}`);
+  await expect(view(page, "methods")).toBeVisible({ timeout: 30_000 });
+  await view(page, "methods").locator("[data-method='password']").click();
+  const form = view(page, "password");
+  await form.locator('input[name="email"]').fill(LONG.email);
+  await form.locator('input[name="password"]').fill(PROBE_PASSWORD);
+  await goKey(page).click();
+  await expect(
+    page.getByRole("button", { name: "Allow", exact: true }),
+  ).toBeVisible({ timeout: 30_000 });
+  await still(page);
+  const rows = await consentRows(page);
+  expect(rows.map((row) => row.label)).toEqual([
+    "Your username",
+    "Your email",
+    `A private ID, only for ${CLIENT_NAME}`,
+  ]);
+  for (const row of rows.slice(0, 2)) {
+    expect(row.lines, `${row.label} stays on one line`).toBe(1);
+    expect(row.split, `${row.label} has no word cut in two`).toEqual([]);
+    expect(
+      row.gap,
+      `${row.label} has the value to its right, not over it`,
+    ).toBeGreaterThanOrEqual(0);
+    expect(
+      row.valueSpill,
+      `${row.label}'s value wraps in its column`,
+    ).toBeLessThanOrEqual(0);
+  }
+  for (const row of rows) {
+    expect(
+      row.rowSpill,
+      `${row.label}: the row fits the card`,
+    ).toBeLessThanOrEqual(0);
+    expect(
+      row.cardSpill,
+      `${row.label}: nothing spills past the card`,
+    ).toBeLessThanOrEqual(0);
+    expect(
+      row.valueRight,
+      `${row.label}: the value ends inside the row`,
+    ).toBeLessThanOrEqual(0.5);
+    expect(
+      row.sentRight,
+      `${row.label}: the SENT mark ends inside the row`,
+    ).toBeLessThanOrEqual(0.5);
+    expect(
+      row.rowRight,
+      `${row.label}: the row ends inside the card`,
+    ).toBeLessThanOrEqual(0.5);
+  }
+  await context.close();
+});

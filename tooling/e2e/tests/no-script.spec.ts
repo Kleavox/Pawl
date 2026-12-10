@@ -122,6 +122,28 @@ test("the released page, reached with no way on, says so and offers the way back
   await context.close();
 });
 
+test("notes 4 and 5 on the drawing are plain links to the sheets", async ({
+  browser,
+}) => {
+  const context = await browser.newContext(PLAIN);
+  const page = await context.newPage();
+  for (const [name, path, title] of [
+    ["See sheet 2: privacy", "/privacy", "Privacy"],
+    ["See sheet 3: terms of use", "/terms", "Terms of use"],
+  ] as const) {
+    await page.goto(`${PROVIDER}/oauth/logout`);
+    await expect(
+      page.getByRole("heading", { name: "Signed out." }),
+    ).toBeVisible();
+    await page.getByRole("link", { name }).click();
+    await expect(page).toHaveURL(`${PROVIDER}${path}`);
+    await expect(
+      page.getByRole("heading", { name: title, level: 1 }),
+    ).toBeVisible();
+  }
+  await context.close();
+});
+
 test("the 400 page names what the app asked for, and shows no button that needs a script", async ({
   browser,
 }) => {

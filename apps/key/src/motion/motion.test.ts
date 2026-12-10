@@ -1,4 +1,5 @@
-import { EASE } from "@pawl/ui/motion";
+import { BACKLASH_DEG, NOSE_CLEAR, rideAt, yieldAt } from "@pawl/ui";
+import { BAR, DUR, EASE } from "@pawl/ui/motion";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { play } from "../sound";
@@ -41,7 +42,7 @@ import {
   wind,
   type MotionParts,
 } from "./index";
-import { bar, calm, degreesOf, rotor, stepping } from "./parts";
+import { bar, calm, CLEAR, degreesOf, rotor, stepping } from "./parts";
 
 vi.mock("../sound", () => ({ play: vi.fn() }));
 
@@ -216,6 +217,8 @@ function scene(): Scene {
 
 type Row = readonly [name: string, start: number, dur: number, ease: string];
 
+const DRIVEN = /-(?:ride|fall|yield)$/u;
+
 const EASE_NAME: Record<string, string> = Object.fromEntries(
   Object.entries(EASE).map(([name, curve]) => [curve, name]),
 );
@@ -243,7 +246,11 @@ function expectRows(
       expect(actual[at]![3], `row ${at} ${row[0]}`).toBe(row[3]);
   });
   if (returned) {
-    expect(returned).toEqual(list.map((entry) => entry.animation));
+    expect(returned).toEqual(
+      list
+        .filter((entry) => !DRIVEN.test(entry.animation.id))
+        .map((entry) => entry.animation),
+    );
   }
 }
 
@@ -263,6 +270,13 @@ function turnsOf(entry: Recorded): number[] {
   return entry.keys.map((frame) => degreesOf(String(frame.transform)) ?? NaN);
 }
 
+const dropsOf = (ride: readonly number[]): number[] =>
+  ride.flatMap((lift, at) =>
+    at > 0 && ride[at - 1]! >= NOSE_CLEAR - 0.05 && lift < NOSE_CLEAR - 1
+      ? [at - 1]
+      : [],
+  );
+
 describe("T1 · tooth advance", () => {
   it("starts the nine bars of the timeline, each at its own start, length and easing", () => {
     const parts = scene();
@@ -270,9 +284,10 @@ describe("T1 · tooth advance", () => {
     expectRows(
       list,
       [
-        ["pawl", 0, 80, "out"],
         ["wheel", 40, 180, "click"],
-        ["pawl", 220, 60, "·"],
+        ["pawl", 40, 180, "linear"],
+        ["pawl", 220, 60, "linear"],
+        ["wheel", 220, 60, "linear"],
         ["hub", 140, 160, "·"],
         ["out", 0, 120, "in"],
         ["in", 80, 160, "out"],
@@ -283,12 +298,25 @@ describe("T1 · tooth advance", () => {
     );
   });
 
-  it("lifts the pawl 6 degrees, turns the wheel 15, drops the pawl, and ticks at 280 ms", () => {
+  it("rides the pawl up the tooth with the wheel, drops it into the gap after the tip, and ticks at 280 ms", () => {
     const parts = scene();
     const { list } = run(() => tooth(parts, { from: 1, to: 2 }));
-    expect(turnsOf(byId(list, "pawl-lift"))).toEqual([0, 6]);
     expect(turnsOf(byId(list, "wheel"))).toEqual([0, 15]);
-    expect(turnsOf(byId(list, "pawl-drop"))).toEqual([6, 0]);
+    const ride = turnsOf(byId(list, "wheel-ride"));
+    expect(ride[0]).toBe(0);
+    expect(Math.max(...ride)).toBe(NOSE_CLEAR);
+    expect(ride.at(-1)).toBe(NOSE_CLEAR);
+    expect(turnsOf(byId(list, "wheel-fall"))).toEqual([
+      NOSE_CLEAR,
+      NOSE_CLEAR,
+      0,
+    ]);
+    const nudge = turnsOf(byId(list, "wheel-fall-yield"));
+    expect(nudge[0]).toBe(0);
+    expect(Math.max(...nudge)).toBeGreaterThan(1);
+    expect(nudge.at(-1)).toBeCloseTo(0, 9);
+    expect(byId(list, "wheel-fall-yield").opts.composite).toBe("add");
+    expect(parts.pawl.getAttribute("data-angle")).toBe("0");
     expect(play).not.toHaveBeenCalled();
     vi.advanceTimersByTime(279);
     expect(play).not.toHaveBeenCalled();
@@ -320,6 +348,8 @@ describe("T1 · tooth advance", () => {
     setAngle(parts.wheel, 30);
     const { list } = run(() => tooth(parts, { from: 3, to: 2 }));
     expect(turnsOf(byId(list, "wheel"))).toEqual([30, 15]);
+    expect(turnsOf(byId(list, "pawl-lift"))).toEqual([0, CLEAR]);
+    expect(turnsOf(byId(list, "pawl-drop"))).toEqual([CLEAR, 0]);
     expect(
       list.map((entry) => entry.el.getAttribute("data-name")),
     ).not.toContain("tooth-1");
@@ -349,9 +379,10 @@ describe("T2 · push in", () => {
     expectRows(
       list,
       [
-        ["pawl", 0, 80, "out"],
         ["wheel", 40, 180, "click"],
-        ["pawl", 220, 60, "·"],
+        ["pawl", 40, 180, "linear"],
+        ["pawl", 220, 60, "linear"],
+        ["wheel", 220, 60, "linear"],
         ["world", 0, 640, "draft"],
         ["hub", 140, 160, "·"],
         ["out", 200, 120, "in"],
@@ -407,8 +438,10 @@ describe("T2 · push in", () => {
       list,
       [
         ["pawl", 0, 80, "out"],
+        ["wheel", 0, 80, "linear"],
         ["wheel", 40, 180, "click"],
         ["pawl", 220, 60, "·"],
+        ["wheel", 220, 60, "linear"],
         ["world", 0, 560, "draft"],
         ["hub", 140, 160, "·"],
         ["out", 200, 120, "in"],
@@ -455,6 +488,7 @@ describe("T3 · a digit and a backspace", () => {
       [
         ["cell-2", 0, 80, "·"],
         ["wheel", 0, 120, "click"],
+        ["pawl", 0, 120, "linear"],
       ],
       got,
     );
@@ -467,15 +501,21 @@ describe("T3 · a digit and a backspace", () => {
     expect(play).toHaveBeenCalledExactlyOnceWith("tick");
   });
 
-  it("ends the sixth digit in the pawl click at 120 ms", () => {
+  it("ends the sixth digit in the pawl click as the pawl lands in the gap at 180 ms", () => {
     const parts = scene();
+    setAngle(parts.wheel, 12.5);
     const { list } = run(() => digit(parts, 5));
     expectRows(list, [
       ["cell-5", 0, 80, "·"],
       ["wheel", 0, 120, "click"],
-      ["pawl", 120, 60, "·"],
+      ["pawl", 0, 120, "linear"],
+      ["pawl", 120, 60, "linear"],
+      ["wheel", 120, 60, "linear"],
     ]);
-    vi.advanceTimersByTime(120);
+    expect(turnsOf(byId(list, "wheel-fall")).at(-1)).toBe(0);
+    vi.advanceTimersByTime(179);
+    expect(vi.mocked(play).mock.calls.map((call) => call[0])).toEqual(["tick"]);
+    vi.advanceTimersByTime(1);
     expect(vi.mocked(play).mock.calls.map((call) => call[0])).toEqual([
       "tick",
       "click",
@@ -490,22 +530,22 @@ describe("T3 · a digit and a backspace", () => {
     expect(Number(parts.wheel.getAttribute("data-angle"))).toBe(15);
   });
 
-  it("lifts the pawl 4 degrees, turns the wheel back 2.5, and drops the pawl", () => {
+  it("turns the wheel back 2.5 and lets the pawl ride down the tooth with it", () => {
     const parts = scene();
     setAngle(parts.wheel, 5);
     const { list, got } = run(() => backspace(parts));
     expectRows(
       list,
       [
-        ["pawl", 0, 60, "·"],
         ["wheel", 60, 120, "·"],
-        ["pawl", 180, 60, "·"],
+        ["pawl", 60, 120, "·"],
       ],
       got,
     );
-    expect(turnsOf(list[0]!)).toEqual([0, 4]);
-    expect(turnsOf(list[1]!)).toEqual([5, 2.5]);
-    expect(turnsOf(list[2]!)).toEqual([4, 0]);
+    expect(turnsOf(list[0]!)).toEqual([5, 2.5]);
+    const ride = turnsOf(list[1]!);
+    expect(ride[0]).toBeCloseTo(rideAt(5), 4);
+    expect(ride.at(-1)).toBeCloseTo(rideAt(2.5), 9);
   });
 
   it("winds the rest of the tooth in one 220 ms move when a code is pasted", () => {
@@ -540,7 +580,9 @@ describe("T4 · engaged, hand-off to the app", () => {
       list,
       [
         ["wheel", 0, 180, "click"],
-        ["pawl", 180, 60, "·"],
+        ["pawl", 0, 180, "linear"],
+        ["pawl", 180, 60, "linear"],
+        ["wheel", 180, 60, "linear"],
         ["hub", 0, 160, "·"],
         ["world", 120, 700, "draft"],
         ["holder", 200, 60, "·"],
@@ -549,7 +591,9 @@ describe("T4 · engaged, hand-off to the app", () => {
       got,
     );
     expect(document.documentElement.dataset.framing).toBe("WHOLE");
-    vi.advanceTimersByTime(180);
+    vi.advanceTimersByTime(239);
+    expect(play).not.toHaveBeenCalledWith("click");
+    vi.advanceTimersByTime(1);
     expect(play).toHaveBeenCalledWith("click");
   });
 });
@@ -561,25 +605,42 @@ describe("X4 · a passkey takes three teeth in one turn", () => {
     const { list } = run(() => engage(parts, { passkey: true }));
     expectRows(list.slice(0, 4), [
       ["wheel", 0, 420, "linear"],
-      ["pawl", 140, 60, "·"],
-      ["pawl", 280, 60, "·"],
-      ["pawl", 420, 60, "·"],
+      ["pawl", 0, 420, "linear"],
+      ["pawl", 420, 60, "linear"],
+      ["wheel", 420, 60, "linear"],
     ]);
     expect(turnsOf(list[0]!)).toEqual([0, 45]);
-    expect(rowsOf(list.slice(4, 7)).map((row) => row.slice(1, 3))).toEqual([
-      [140, 140],
-      [280, 140],
-      [420, 140],
+    const ride = turnsOf(list[1]!);
+    expect(dropsOf(ride)).toHaveLength(2);
+    expect(ride.at(-1)).toBe(NOSE_CLEAR);
+    const pops = rowsOf(list.slice(4, 7));
+    expect(pops.map((row) => row[0])).toEqual([
+      "tooth-0",
+      "tooth-1",
+      "tooth-2",
     ]);
+    expect(pops.map((row) => row[2])).toEqual([140, 140, 140]);
+    BAR.passkey.clicks.forEach((tooth, at) => {
+      expect(pops[at]![1]).toBeGreaterThan(tooth);
+      expect(pops[at]![1]).toBeLessThanOrEqual(tooth + DUR.tick);
+    });
     expect(rowsOf([byId(list, "hub")])[0]!.slice(0, 3)).toEqual([
       "hub",
       420,
       160,
     ]);
-    vi.advanceTimersByTime(420);
-    expect(
-      vi.mocked(play).mock.calls.filter((call) => call[0] === "click"),
-    ).toHaveLength(3);
+    const clicks: number[] = [];
+    for (let now = 1; now <= 600; now += 1) {
+      const before = vi
+        .mocked(play)
+        .mock.calls.filter((call) => call[0] === "click").length;
+      vi.advanceTimersByTime(1);
+      const after = vi
+        .mocked(play)
+        .mock.calls.filter((call) => call[0] === "click").length;
+      for (let one = before; one < after; one += 1) clicks.push(now);
+    }
+    expect(clicks).toEqual(pops.map((row) => row[1]));
   });
 
   it("arrives on the third tooth from a wheel that crept 5 degrees", () => {
@@ -608,6 +669,7 @@ describe("T5 · slip", () => {
       list,
       [
         ["wheel", 0, 300, "·"],
+        ["pawl", 0, 300, "linear"],
         ...cells.map((_, at): Row => [`cell-${at}`, 0, 280, "linear"]),
         ["cloud", 60, 140, "·"],
         ["delta", 160, 180, "click"],
@@ -620,12 +682,15 @@ describe("T5 · slip", () => {
     expect(play).toHaveBeenCalledExactlyOnceWith("thunk");
   });
 
-  it("tries the tooth and springs back: minus 4, plus 2, minus 1, nought, with no tooth taken", () => {
+  it("tries the tooth and springs back: back to the nose, plus 2, back to the nose, nought, with no tooth taken", () => {
     const parts = scene();
     setAngle(parts.wheel, 30);
     const { list } = run(() => slip(parts, []));
     const wheel = byId(list, "wheel");
-    expect(turnsOf(wheel)).toEqual([30, 26, 32, 29, 30]);
+    const turns = turnsOf(wheel);
+    expect([turns[0], turns[2], turns[4]]).toEqual([30, 32, 30]);
+    expect(turns[1]).toBeCloseTo(30 - BACKLASH_DEG, 9);
+    expect(turns[3]).toBeCloseTo(30 - BACKLASH_DEG, 9);
     expect(wheel.keys.map((frame) => frame.offset)).toEqual([
       0,
       70 / 300,
@@ -677,12 +742,15 @@ describe("T7 · off to Google or GitHub", () => {
       list,
       [
         ["pawl", 0, 240, "out"],
+        ["wheel", 0, 240, "linear"],
         ["in", 0, 120, "·"],
       ],
       got,
     );
     expect(turnsOf(list[0]!)).toEqual([0, 20]);
-    expect(list[1]!.keys).toEqual([{ opacity: 0.6 }]);
+    expect(list[1]!.opts.composite).toBe("add");
+    expect(turnsOf(list[1]!).at(-1)).toBe(0);
+    expect(list[2]!.keys).toEqual([{ opacity: 0.6 }]);
   });
 });
 
@@ -761,6 +829,7 @@ describe("T12 · released", () => {
       list,
       [
         ["pawl", 0, 240, "out"],
+        ["wheel", 0, 240, "linear"],
         ["world", 60, 700, "draft"],
         ["wheel", 60, 900, "free"],
         ["hub", 120, 160, "·"],
@@ -786,9 +855,13 @@ describe("T-tab · account section", () => {
       list,
       [
         ["wheel", 0, 180, "·"],
-        ["pawl", 150, 60, "·"],
+        ["pawl", 0, 180, "linear"],
+        ["pawl", 180, 60, "linear"],
+        ["wheel", 180, 60, "linear"],
         ["wheel", 180, 180, "·"],
-        ["pawl", 330, 60, "·"],
+        ["pawl", 180, 180, "linear"],
+        ["pawl", 360, 60, "linear"],
+        ["wheel", 360, 60, "linear"],
         ["hub", 0, 160, "·"],
         ["out", 0, 120, "·"],
         ["in", 80, 160, "·"],
@@ -796,8 +869,18 @@ describe("T-tab · account section", () => {
       got,
     );
     expect(turnsOf(list[0]!)).toEqual([0, 15]);
-    expect(turnsOf(list[2]!)).toEqual([15, 30]);
-    vi.advanceTimersByTime(330);
+    expect(turnsOf(list[4]!)).toEqual([15, 30]);
+    expect(list[2]!.animation.cancelled).toBe(1);
+    expect(list[3]!.animation.cancelled).toBe(1);
+    expect(turnsOf(list[5]!)[0]).toBe(NOSE_CLEAR);
+    expect(dropsOf(turnsOf(list[5]!))).toHaveLength(1);
+    expect(list[6]!.animation.cancelled).toBe(0);
+    expect(turnsOf(list[6]!).at(-1)).toBe(0);
+    vi.advanceTimersByTime(419);
+    expect(
+      vi.mocked(play).mock.calls.filter((call) => call[0] === "click"),
+    ).toHaveLength(1);
+    vi.advanceTimersByTime(1);
     expect(
       vi.mocked(play).mock.calls.filter((call) => call[0] === "click"),
     ).toHaveLength(2);
@@ -809,9 +892,9 @@ describe("T-tab · account section", () => {
     const wheels = list.filter((entry) => entry.animation.id === "wheel");
     expect(wheels).toHaveLength(2);
     const end = Math.max(
-      ...list.map(
-        (entry) => Number(entry.opts.delay) + Number(entry.opts.duration),
-      ),
+      ...list
+        .filter((entry) => !DRIVEN.test(entry.animation.id))
+        .map((entry) => Number(entry.opts.delay) + Number(entry.opts.duration)),
     );
     expect(end).toBeLessThanOrEqual(390);
     expect(parts.wheel.getAttribute("data-angle")).toBe("60");
@@ -827,6 +910,28 @@ describe("T-tab · account section", () => {
     ]);
   });
 
+  it("lifts the pawl clear before it turns the wheel back, and drops it once the wheel is home, with no click", () => {
+    const parts = scene();
+    setAngle(parts.wheel, 45);
+    const { list } = run(() => tab(parts, { from: 3, to: 1 }));
+    expectRows(list, [
+      ["pawl", 0, 80, "out"],
+      ["wheel", 0, 80, "linear"],
+      ["wheel", 40, 180, "click"],
+      ["wheel", 220, 180, "click"],
+      ["pawl", 400, 60, "·"],
+      ["wheel", 400, 60, "linear"],
+      ["hub", 0, 160, "·"],
+      ["out", 0, 120, "·"],
+      ["in", 80, 160, "·"],
+    ]);
+    expect(turnsOf(list[0]!)).toEqual([0, CLEAR]);
+    expect(turnsOf(list[3]!)).toEqual([30, 15]);
+    expect(turnsOf(list[4]!)).toEqual([CLEAR, 0]);
+    vi.advanceTimersByTime(460);
+    expect(vi.mocked(play).mock.calls.map((call) => call[0])).toEqual(["tick"]);
+  });
+
   it("does nothing for the section already shown", () => {
     const parts = scene();
     expect(run(() => tab(parts, { from: 2, to: 2 })).list).toEqual([]);
@@ -834,26 +939,27 @@ describe("T-tab · account section", () => {
 });
 
 describe("X2, X3 · the passkey wait", () => {
-  it("lifts the pawl, creeps the wheel 5 degrees, and taps ten times 300 ms apart", () => {
+  it("creeps the wheel 5 degrees with the pawl riding up the tooth, and taps ten times 300 ms apart", () => {
     const parts = scene();
     const { list, got } = run(() => passkeyWait(parts));
     expect(list).toHaveLength(12);
     expectRows(list.slice(0, 3), [
-      ["pawl", 0, 80, "out"],
       ["wheel", 0, 300, "out"],
+      ["pawl", 0, 300, "linear"],
       ["pawl", 80, 80, "·"],
     ]);
     expect(rowsOf(list.slice(2)).map((row) => row[1])).toEqual([
       80, 380, 680, 980, 1280, 1580, 1880, 2180, 2480, 2780,
     ]);
-    expect(turnsOf(list[0]!)).toEqual([0, 4]);
-    expect(turnsOf(list[1]!)).toEqual([0, 5]);
-    expect(turnsOf(list[2]!)).toEqual([4, 2, 4]);
-    expect(got).toHaveLength(12);
-    expect(parts.pawl.getAttribute("data-angle")).toBe("4");
+    expect(turnsOf(list[0]!)).toEqual([0, 5]);
+    expect(turnsOf(list[1]!).at(-1)).toBe(rideAt(5));
+    expect(turnsOf(list[2]!)).toEqual([0, 2, 0]);
+    expect(list[2]!.opts.composite).toBe("add");
+    expect(got).toHaveLength(11);
+    expect(parts.pawl.getAttribute("data-angle")).toBe(String(rideAt(5)));
   });
 
-  it("drops the pawl quietly and eases the wheel back the 5 degrees it crept", () => {
+  it("eases the wheel back the 5 degrees it crept, quietly, the pawl riding down with it", () => {
     const parts = scene();
     passkeyWait(parts);
     vi.mocked(play).mockClear();
@@ -861,13 +967,14 @@ describe("X2, X3 · the passkey wait", () => {
     expectRows(
       list,
       [
-        ["pawl", 0, 160, "in"],
         ["wheel", 0, 200, "out"],
+        ["pawl", 0, 200, "linear"],
       ],
       got,
     );
-    expect(turnsOf(list[0]!)).toEqual([4, 0]);
-    expect(turnsOf(list[1]!)).toEqual([5, 0]);
+    expect(turnsOf(list[0]!)).toEqual([5, 0]);
+    expect(turnsOf(list[1]!)[0]).toBeCloseTo(rideAt(5), 4);
+    expect(turnsOf(list[1]!).at(-1)).toBe(0);
     vi.advanceTimersByTime(1000);
     expect(play).not.toHaveBeenCalled();
   });
@@ -878,10 +985,11 @@ describe("X2, X3 · the passkey wait", () => {
     log.length = 0;
     run(() => passkeyCancel(parts));
     for (const entry of waiting) {
-      expect(entry.animation.committed).toBe(1);
-      expect(entry.animation.cancelled).toBe(1);
+      const id = entry.animation.id;
+      expect(entry.animation.committed, id).toBe(id === "tap" ? 0 : 1);
+      expect(entry.animation.cancelled, id).toBe(1);
     }
-    expect(log.slice(0, 2)).toEqual(["commit:pawl-lift", "cancel:pawl-lift"]);
+    expect(log.slice(0, 2)).toEqual(["commit:wheel", "cancel:wheel"]);
   });
 });
 
@@ -1097,6 +1205,7 @@ describe("K5 · the grinding cut", () => {
         ["chip", 0, 400, "in"],
         ["gap", 0, 400, "·"],
         ["pawl", 200, 200, "in"],
+        ["wheel", 200, 200, "linear"],
         ["world", 400, 700, "draft"],
       ],
       got,
@@ -1154,6 +1263,7 @@ describe("L3 · the key slips", () => {
       list,
       [
         ["pawl", 0, 300, "·"],
+        ["wheel", 0, 300, "linear"],
         ["hub", 140, 160, "·"],
         ["out", 0, 120, "·"],
         ["in", 80, 160, "·"],
@@ -1199,7 +1309,9 @@ describe("S6 · wind", () => {
     setAngle(parts.wheel, 15);
     const hashing = wind(parts);
     const wheel = made.find((entry) => entry.el === parts.wheel)!;
-    expect(made.filter((entry) => entry.el === parts.wheel)).toHaveLength(1);
+    expect(made.filter((entry) => entry.animation.id === "wheel")).toHaveLength(
+      1,
+    );
     expect(wheel.opts.duration).toBe(8 * 220);
     expect(wheel.opts.delay).toBe(0);
     expect(wheel.opts.iterations ?? 1).toBe(1);
@@ -1220,18 +1332,28 @@ describe("S6 · wind", () => {
     hashing.stop();
   });
 
-  it("lays the pawl's eight clicks down in the same animation, 150 ms into each tooth", () => {
+  it("rides the pawl over the eight teeth in the same span, falling into each gap as the next tooth starts", () => {
     const parts = scene();
     const hashing = wind(parts);
     const pawl = made.filter((entry) => entry.el === parts.pawl);
-    expect(pawl).toHaveLength(1);
-    expect(pawl[0]!.opts.duration).toBe(1760);
-    const kicks = pawl[0]!.keys.filter(
-      (frame) => degreesOf(String(frame.transform)) === 4,
-    );
-    expect(
-      kicks.map((frame) => Math.round(Number(frame.offset) * 1760)),
-    ).toEqual(Array.from({ length: 8 }, (_, at) => at * 220 + 150));
+    expect(pawl.map((entry) => entry.animation.id)).toEqual([
+      "wheel-ride",
+      "wheel-fall",
+    ]);
+    expect(rowsOf(pawl)).toEqual([
+      ["pawl", 0, 1760, "linear"],
+      ["pawl", 1760, 60, "linear"],
+    ]);
+    const ride = turnsOf(pawl[0]!);
+    const offsets = pawl[0]!.keys.map((frame) => Number(frame.offset));
+    const falls = dropsOf(ride).map((at) => Math.round(offsets[at]! * 1760));
+    expect(falls).toHaveLength(7);
+    falls.forEach((at, step) => {
+      expect(at).toBeGreaterThan((step + 1) * 220);
+      expect(at).toBeLessThan((step + 1) * 220 + 40);
+    });
+    expect(Math.max(...ride)).toBe(NOSE_CLEAR);
+    expect(turnsOf(pawl[1]!).at(-1)).toBe(0);
     hashing.stop();
   });
 
@@ -1241,7 +1363,13 @@ describe("S6 · wind", () => {
     vi.advanceTimersByTime(5000);
     hashing.stop();
     expect(play).not.toHaveBeenCalled();
-    expect(made).toHaveLength(2);
+    expect(made.map((entry) => entry.animation.id)).toEqual([
+      "wheel",
+      "wheel-ride",
+      "wheel-fall",
+      "wheel-fall-yield",
+      "wheel",
+    ]);
   });
 
   it("counts the teeth for the hub from the clock, from one, and no further than eight", () => {
@@ -1310,20 +1438,28 @@ describe("S6 · wind", () => {
     expect(Number(settle.opts.duration)).toBeLessThanOrEqual(220);
   });
 
-  it("puts the pawl back on its rest when the cut finds it mid click", () => {
+  it("rides the pawl on from the tooth the cut finds it on and lets it fall at the edge", () => {
     const parts = scene();
+    setAngle(parts.wheel, 15);
     const hashing = wind(parts);
-    const pawl = made.find((entry) => entry.el === parts.pawl)!;
+    const [wheel, ride] = made;
     const before = made.length;
-    pawl.animation.pose = "rotate(2.5deg)";
+    wheel!.animation.pose = "rotate(38deg)";
+    ride!.animation.pose = `rotate(${rideAt(8)}deg)`;
     hashing.stop();
-    expect(pawl.animation.committed).toBe(1);
-    expect(pawl.animation.cancelled).toBe(1);
-    const back = made.slice(before).find((entry) => entry.el === parts.pawl)!;
-    expect(turnsOf(back)).toEqual([2.5, 0]);
+    expect(ride!.animation.committed).toBe(1);
+    expect(ride!.animation.cancelled).toBe(1);
+    const after = made
+      .slice(before)
+      .filter((entry) => entry.el === parts.pawl)
+      .map(turnsOf);
+    expect(after[0]![0]).toBeCloseTo(rideAt(8), 9);
+    expect(after[0]!.at(-1)).toBe(NOSE_CLEAR);
+    expect(after[1]!.at(-1)).toBe(0);
+    expect(parts.pawl.getAttribute("data-angle")).toBe("0");
   });
 
-  it("starts nothing more when the cut finds the wheel on a tooth edge", () => {
+  it("only settles in a millisecond when the cut finds the wheel on a tooth edge", () => {
     const parts = scene();
     setAngle(parts.wheel, 15);
     const hashing = wind(parts);
@@ -1331,9 +1467,11 @@ describe("S6 · wind", () => {
     const before = made.length;
     wheel.animation.pose = "rotate(45deg)";
     expect(hashing.stop()).toBe(2);
-    expect(
-      made.slice(before).filter((entry) => entry.el === parts.wheel),
-    ).toEqual([]);
+    const settle = made
+      .slice(before)
+      .filter((entry) => entry.animation.id === "wheel");
+    expect(rowsOf(settle)).toEqual([["wheel", 0, 1, EASE_NAME[EASE.click]]]);
+    expect(turnsOf(settle[0]!)).toEqual([45, 45]);
     expect(parts.wheel.getAttribute("data-angle")).toBe("45");
   });
 
@@ -1702,8 +1840,8 @@ describe("a bar that cannot write its end pose", () => {
     const second = run(() => tooth(parts, { from: 2, to: 3 }));
     expect(second.list.length).toBeGreaterThan(0);
     for (const id of [
-      "pawl-lift",
-      "pawl-drop",
+      "wheel-ride",
+      "wheel-fall",
       "wheel",
       "hub",
       "panel-in",
@@ -1827,22 +1965,20 @@ describe("the fill of each bar", () => {
         if (before > 0) expect(entry.opts.fill, where).toBe("forwards");
         const start = rest.get(entry.el);
         if (start !== undefined && entry.opts.fill === "both") {
-          expect(degreesOf(String(entry.keys[0]!.transform)), where).toBe(
-            start,
-          );
+          expect(
+            degreesOf(String(entry.keys[0]!.transform)),
+            where,
+          ).toBeCloseTo(start, 4);
         }
       }
     });
   }
 
-  it("holds nothing of a pawl kick before it starts", () => {
+  it("holds nothing of the pawl's fall into the last gap before it starts", () => {
     const parts = scene();
     const { list } = run(() => engage(parts, { passkey: true }));
-    const kicks = list.filter(
-      (entry) => entry.el === parts.pawl && entry.animation.id === "pawl",
-    );
-    expect(kicks).toHaveLength(3);
-    for (const kick of kicks) expect(kick.opts.fill).toBe("forwards");
+    expect(byId(list, "wheel-fall").opts.fill).toBe("forwards");
+    expect(byId(list, "wheel-fall-yield").opts.fill).toBe("forwards");
   });
 
   it("holds nothing of the focus mark before it starts", () => {
@@ -1905,7 +2041,14 @@ describe("S7 · the return from Google or GitHub", () => {
     const parts = scene();
     raise(parts);
     const { list, got } = run(() => lower(parts));
-    expectRows(list, [["pawl", 80, 60, "in"]], got);
+    expectRows(
+      list,
+      [
+        ["pawl", 80, 60, "in"],
+        ["wheel", 80, 60, "linear"],
+      ],
+      got,
+    );
     expect(turnsOf(list[0]!)).toEqual([20, 0]);
     vi.advanceTimersByTime(1000);
     expect(play).not.toHaveBeenCalled();
@@ -1982,8 +2125,16 @@ describe("S10 · a sign of life", () => {
   it("lifts the pawl 3 degrees and drops it, once, in 160 ms", () => {
     const parts = scene();
     const { list, got } = run(() => sign(parts));
-    expectRows(list, [["pawl", 0, 160, "·"]], got);
+    expectRows(
+      list,
+      [
+        ["pawl", 0, 160, "·"],
+        ["wheel", 0, 160, "linear"],
+      ],
+      got,
+    );
     expect(turnsOf(list[0]!)).toEqual([0, 3, 0]);
+    expect(Math.max(...turnsOf(list[1]!))).toBeCloseTo(yieldAt(3), 2);
   });
 });
 
@@ -2023,7 +2174,7 @@ function followed(): Followed {
 const ratioOf = (el: Element): number => Number(el.getAttribute("data-ratio"));
 
 const onElement = (list: readonly Recorded[], el: Element): Recorded[] =>
-  list.filter((entry) => entry.el === el);
+  list.filter((entry) => entry.el === el && entry.opts.composite !== "add");
 
 function expectMirror(
   list: readonly Recorded[],
@@ -2086,6 +2237,7 @@ describe("the train and the leaf spring follow the wheel and the pawl", () => {
         "beforeend",
         `<g data-part="train" data-follows="wheel" data-ratio="5" data-name="anything"></g>`,
       );
+    setAngle(parts.pawl, 24);
     const { list } = run(() => [rotor(parts.wheel).by(15, [0, 100], "click")]);
     const extra = parts.wheel.closest("svg")!.lastElementChild!;
     expect(onElement(list, extra)).toHaveLength(1);
@@ -2116,22 +2268,36 @@ describe("the train and the leaf spring follow the wheel and the pawl", () => {
     for (const el of train) expectMirror(nod.list, el, nodded, "train");
   });
 
-  it("mirrors the pawl's lift in the leaf spring, at the spring's own ratio, under the id spring", () => {
+  it("mirrors the pawl's ride and fall in the leaf spring, at the spring's own ratio, under the id spring", () => {
     const { parts, spring, train } = followed();
     const { list } = run(() => tooth(parts, { from: 1, to: 2 }));
-    const lift = byId(list, "pawl-lift");
-    const drop = byId(list, "pawl-drop");
+    const ride = byId(list, "wheel-ride");
+    const drop = byId(list, "wheel-fall");
     const [first, second, ...more] = onElement(list, spring);
     expect(more).toEqual([]);
     expect(first!.animation.id).toBe("spring");
     expect(second!.animation.id).toBe("spring");
-    expect(first!.opts).toEqual(lift.opts);
+    expect(first!.opts).toEqual(ride.opts);
     expect(second!.opts).toEqual(drop.opts);
-    expect(turnsOf(first!)[0]).toBeCloseTo(0, 9);
-    expect(turnsOf(first!)[1]).toBeCloseTo(6 * LEAF, 9);
-    expect(turnsOf(second!)[0]).toBeCloseTo(6 * LEAF, 9);
-    expect(turnsOf(second!)[1]).toBeCloseTo(0, 9);
+    expect(Math.max(...turnsOf(first!))).toBeCloseTo(NOSE_CLEAR * LEAF, 9);
+    expect(turnsOf(second!).at(-1)).toBeCloseTo(0, 9);
     for (const el of train) expect(onElement(list, el)).toHaveLength(1);
+  });
+
+  it("turns the train with the wheel's give as the pawl falls, by the same ratios", () => {
+    const { parts, train } = followed();
+    const { list } = run(() => tooth(parts, { from: 1, to: 2 }));
+    const give = byId(list, "wheel-fall-yield");
+    for (const el of train) {
+      const [mirror, ...more] = list.filter(
+        (entry) => entry.el === el && entry.opts.composite === "add",
+      );
+      expect(more).toEqual([]);
+      expect(mirror!.opts).toEqual(give.opts);
+      turnsOf(mirror!).forEach((turn, at) => {
+        expect(turn).toBeCloseTo(ratioOf(el) * turnsOf(give)[at]!, 9);
+      });
+    }
   });
 
   it("mirrors a bar that lays several turns down at once, offsets and easings kept", () => {
@@ -2286,5 +2452,261 @@ describe("the train and the leaf spring follow the wheel and the pawl", () => {
     for (const el of train) el.style.transform = "rotate(11deg)";
     rotor(parts.wheel);
     for (const el of train) expect(el.style.transform).toBe("rotate(11deg)");
+  });
+});
+
+const SCALE = 224;
+
+function plated(): { parts: Scene; plate: HTMLElement; spring: HTMLElement } {
+  const parts = scene();
+  const svg = parts.wheel.closest("svg")!;
+  svg.insertAdjacentHTML(
+    "beforeend",
+    `<g data-part="spring" data-follows="pawl" data-ratio="${LEAF}" style="transform: rotate(0deg)"></g>
+    <rect data-part="edge-pawl" data-follows="pawl" data-slide="" data-ratio="${-SCALE}" style="transform: translateY(0px)"></rect>`,
+  );
+  return {
+    parts,
+    plate: svg.querySelector<HTMLElement>('[data-part="edge-pawl"]')!,
+    spring: svg.querySelector<HTMLElement>('[data-part="spring"]')!,
+  };
+}
+
+const slidOf = (css: unknown): number => {
+  const found = /^translateY\((-?[\d.e+-]+)px\)$/u.exec(String(css));
+  if (found === null) throw new Error(`no slide in ${String(css)}`);
+  return Number(found[1]);
+};
+
+const sine = (degrees: number): number => Math.sin((degrees * Math.PI) / 180);
+
+describe("View X's pawl slides with the pawl", () => {
+  it("slides the plate by its ratio times the sine of the lift when the pawl is set, and never turns it", () => {
+    const { parts, plate, spring } = plated();
+    setAngle(parts.pawl, 10);
+    expect(slidOf(plate.style.transform)).toBeCloseTo(-SCALE * sine(10), 4);
+    expect(degreesOf(spring.style.transform)).toBeCloseTo(10 * LEAF, 9);
+    setAngle(parts.pawl, 0);
+    expect(slidOf(plate.style.transform)).toBe(0);
+    expect(made).toHaveLength(0);
+  });
+
+  it("mirrors the pawl's turn as a slide on the pawl's own span, sampled along its easing, under the plate's id", () => {
+    const { parts, plate, spring } = plated();
+    setAngle(parts.wheel, 45);
+    document.documentElement.dataset.framing = "B";
+    const { list } = run(() => release(parts));
+    const pawl = byId(list, "pawl");
+    const [slide, ...more] = onElement(list, plate);
+    expect(more).toEqual([]);
+    expect(slide!.animation.id).toBe("edge-pawl");
+    expect(slide!.opts).toEqual({ ...pawl.opts, easing: "linear" });
+    expect(slide!.keys.length).toBeGreaterThan(pawl.keys.length);
+    for (const key of slide!.keys) {
+      expect(Object.keys(key).sort()).toEqual(["offset", "transform"]);
+      expect(String(key.transform)).not.toContain("rotate");
+    }
+    const [from, to] = turnsOf(pawl);
+    expect(slidOf(slide!.keys[0]!.transform)).toBeCloseTo(
+      -SCALE * sine(from!),
+      9,
+    );
+    expect(slidOf(slide!.keys.at(-1)!.transform)).toBeCloseTo(
+      -SCALE * sine(to!),
+      9,
+    );
+    const offsets = slide!.keys.map((key) => Number(key.offset));
+    expect(offsets[0]).toBe(0);
+    expect(offsets.at(-1)).toBe(1);
+    expect(offsets).toEqual([...offsets].sort((a, b) => a - b));
+    const leaf = onElement(list, spring)[0]!;
+    expect(turnsOf(leaf)[1]).toBeCloseTo(to! * LEAF, 9);
+    expect(leaf.opts).toEqual(pawl.opts);
+  });
+
+  it("hands the plate only the turn of a bar that turns and fades, as a slide, and the spring only the turn", () => {
+    const { parts, plate, spring } = plated();
+    const { list } = run(() => [
+      bar(
+        parts.pawl,
+        [
+          { transform: "rotate(0deg)", opacity: 0.5 },
+          { transform: "rotate(10deg)", opacity: 1 },
+        ],
+        [0, 100],
+        "out",
+        { driven: true },
+      ),
+    ]);
+    const [slide] = onElement(list, plate);
+    for (const key of slide!.keys) {
+      expect(key.opacity).toBeUndefined();
+      slidOf(key.transform);
+    }
+    const [leaf] = onElement(list, spring);
+    for (const key of leaf!.keys) {
+      expect(key.opacity).toBeUndefined();
+      expect(degreesOf(String(key.transform))).not.toBeUndefined();
+    }
+  });
+
+  it("makes no slide for a pawl bar that does not turn", () => {
+    const { parts, plate } = plated();
+    const { list } = run(() => [
+      bar(parts.pawl, [{ opacity: 0.2 }, { opacity: 1 }], [0, 100], "out"),
+    ]);
+    expect(onElement(list, plate)).toEqual([]);
+  });
+
+  it("leaves the plate at exactly its ratio times the sine of the pose the pawl is cut at", () => {
+    const { parts, plate } = plated();
+    setAngle(parts.wheel, 45);
+    document.documentElement.dataset.framing = "B";
+    const first = run(() => release(parts));
+    byId(first.list, "pawl").animation.pose = "rotate(7deg)";
+    const slide = onElement(first.list, plate)[0]!;
+    slide.animation.pose = `translateY(${-SCALE * sine(7) + 0.4}px)`;
+    rotor(parts.pawl);
+    expect(slide.animation.cancelled).toBe(1);
+    expect(slidOf(plate.style.transform)).toBeCloseTo(-SCALE * sine(7), 4);
+  });
+});
+
+interface Detailed {
+  parts: Scene;
+  wheel: HTMLElement;
+  pawl: HTMLElement;
+  engagedNote: HTMLElement;
+  clearNote: HTMLElement;
+}
+
+function detailed(): Detailed {
+  const parts = scene();
+  const svg = parts.wheel.closest("svg")!;
+  svg.insertAdjacentHTML(
+    "beforeend",
+    `<g data-part="detail-d">
+      <g data-part="detail-wheel" data-follows="wheel" data-ratio="1" style="transform: rotate(0deg)"></g>
+      <g data-part="detail-pawl" data-follows="pawl" data-ratio="1" style="transform: rotate(0deg)"></g>
+      <text data-shows="engaged" style="opacity: 1"></text>
+      <text data-shows="clear" style="opacity: 0"></text>
+    </g>`,
+  );
+  const find = (selector: string): HTMLElement =>
+    svg.querySelector<HTMLElement>(selector)!;
+  return {
+    parts,
+    wheel: find('[data-part="detail-wheel"]'),
+    pawl: find('[data-part="detail-pawl"]'),
+    engagedNote: find('[data-shows="engaged"]'),
+    clearNote: find('[data-shows="clear"]'),
+  };
+}
+
+const opacities = (entry: Recorded): [offset: number, opacity: number][] =>
+  entry.keys.map((key) => [Number(key.offset), Number(key.opacity)]);
+
+describe("Detail D turns with the wheel and the pawl, and its note says which", () => {
+  it("names a follower's animation after the follower", () => {
+    const { parts, wheel, pawl } = detailed();
+    document.documentElement.dataset.framing = "B";
+    const { list } = run(() => release(parts));
+    expect(onElement(list, wheel)[0]!.animation.id).toBe("detail-wheel");
+    expect(onElement(list, pawl)[0]!.animation.id).toBe("detail-pawl");
+    expectMirror(list, wheel, byId(list, "wheel"), "detail-wheel");
+    expectMirror(list, pawl, byId(list, "pawl"), "detail-pawl");
+  });
+
+  it("sets the detail's parts and its note with the angle", () => {
+    const { parts, wheel, pawl, engagedNote, clearNote } = detailed();
+    setAngle(parts.wheel, 30);
+    expect(degreesOf(wheel.style.transform)).toBe(30);
+    setAngle(parts.pawl, CLEAR);
+    expect(degreesOf(pawl.style.transform)).toBeCloseTo(CLEAR, 3);
+    expect([engagedNote.style.opacity, clearNote.style.opacity]).toEqual([
+      "0",
+      "1",
+    ]);
+    setAngle(parts.pawl, NOSE_CLEAR);
+    expect([engagedNote.style.opacity, clearNote.style.opacity]).toEqual([
+      "1",
+      "0",
+    ]);
+    expect(made).toHaveLength(0);
+  });
+
+  it("switches the note by opacity when the lift passes the nose clearance, on the pawl's span", () => {
+    const { parts, engagedNote, clearNote } = detailed();
+    const { list } = run(() => [
+      bar(
+        parts.pawl,
+        [{ transform: "rotate(0deg)" }, { transform: "rotate(20deg)" }],
+        [50, 200],
+        "linear",
+        { id: "pawl" },
+      ),
+    ]);
+    const lift = byId(list, "pawl");
+    const [shown] = onElement(list, engagedNote);
+    const [hidden] = onElement(list, clearNote);
+    for (const entry of [shown!, hidden!]) {
+      expect(entry.animation.id).toBe("note");
+      expect(entry.opts).toMatchObject({
+        delay: 50,
+        duration: 200,
+        easing: "linear",
+        fill: lift.opts.fill,
+      });
+      expect(entry.keys.every((key) => key.transform === undefined)).toBe(true);
+    }
+    const crossing = NOSE_CLEAR / 20;
+    const step = (points: [number, number][], from: number, to: number) => {
+      expect(points[0]).toEqual([0, from]);
+      expect(points.at(-1)).toEqual([1, to]);
+      const before = points.filter(([at]) => at < crossing - 0.006);
+      const after = points.filter(([at]) => at > crossing + 0.006);
+      expect(before.every(([, value]) => value === from)).toBe(true);
+      expect(after.every(([, value]) => value === to)).toBe(true);
+    };
+    step(opacities(shown!), 1, 0);
+    step(opacities(hidden!), 0, 1);
+  });
+
+  it("makes no note animation for a lift that stays seated or a nudge added on top", () => {
+    const { parts, engagedNote, clearNote } = detailed();
+    const { list } = run(() => [
+      bar(
+        parts.pawl,
+        [{ transform: "rotate(0deg)" }, { transform: "rotate(2deg)" }],
+        [0, 100],
+        "linear",
+        { id: "tap", composite: "add" },
+      ),
+    ]);
+    expect(onElement(list, engagedNote)).toEqual([]);
+    expect(onElement(list, clearNote)).toEqual([]);
+    const seated = run(() => tooth(parts, { from: 1, to: 2 }));
+    for (const entry of [
+      ...onElement(seated.list, engagedNote),
+      ...onElement(seated.list, clearNote),
+    ]) {
+      const values = new Set(opacities(entry).map(([, value]) => value));
+      expect(values.size).toBe(1);
+    }
+  });
+
+  it("cuts the note and the detail's pawl with the pawl", () => {
+    const { parts, pawl, engagedNote, clearNote } = detailed();
+    document.documentElement.dataset.framing = "B";
+    const first = run(() => release(parts));
+    expect(calm(parts.pawl)).toBe(true);
+    for (const el of [pawl, engagedNote, clearNote]) {
+      const entries = onElement(first.list, el);
+      expect(entries.length).toBeGreaterThan(0);
+      for (const entry of entries) {
+        expect(entry.animation.cancelled).toBe(1);
+        expect(entry.animation.committed).toBe(1);
+      }
+    }
   });
 });

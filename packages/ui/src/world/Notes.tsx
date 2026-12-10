@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 
+import { NEW_TAB, SHEET_LINK } from "../parts/SheetLinks";
 import { BASELINE, NOTES } from "./geometry";
 
 const NOTE_TEXT = [
@@ -14,11 +15,42 @@ const NOTE_TEXT = [
 
 const NOTE_H = 30;
 
-export function Notes(props: { notes?: readonly string[] }): ReactNode {
+const LINKS: Readonly<
+  Record<number, { text: string; href: string; name: string }>
+> = {
+  4: { text: "SEE SHEET 2", href: "/privacy", name: "See sheet 2: privacy" },
+  5: { text: "SEE SHEET 3", href: "/terms", name: "See sheet 3: terms of use" },
+};
+
+function Line(props: { n: number; text: string; newTab?: boolean }): ReactNode {
+  const link = LINKS[props.n];
+  const at = link === undefined ? -1 : props.text.indexOf(link.text);
+  if (link === undefined || at < 0) return props.text;
+  return (
+    <>
+      {props.text.slice(0, at)}
+      <a
+        href={link.href}
+        aria-label={link.name}
+        {...(props.newTab === true ? NEW_TAB : undefined)}
+        className={SHEET_LINK}
+      >
+        {link.text}
+      </a>
+      {props.text.slice(at + link.text.length)}
+    </>
+  );
+}
+
+export function Notes(props: {
+  notes?: readonly string[];
+  newTab?: boolean;
+}): ReactNode {
   const texts = props.notes ?? NOTE_TEXT;
   return (
     <g data-part="notes">
       <text
+        data-stop="N"
         x={NOTES.x}
         y={NOTES.headingY + BASELINE.label}
         className="type-label fill-ink-strong"
@@ -35,7 +67,7 @@ export function Notes(props: { notes?: readonly string[] }): ReactNode {
           className="overflow-visible"
         >
           <p data-note={n} className="type-label m-0 text-ink-body">
-            {texts[n - 1] ?? ""}
+            <Line n={n} text={texts[n - 1] ?? ""} newTab={props.newTab} />
           </p>
         </foreignObject>
       ))}

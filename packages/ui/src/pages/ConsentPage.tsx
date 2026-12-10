@@ -3,6 +3,7 @@ import type { CSSProperties, ReactNode } from "react";
 import { Button } from "../parts/Button";
 import { FocusMarks } from "../parts/FocusMarks";
 import { Rack } from "../parts/Rack";
+import { SheetLinks } from "../parts/SheetLinks";
 import { Stamp } from "../parts/Stamp";
 import { Detail } from "../world/Detail";
 import { CONSENT_SCRIPT } from "./scripts";
@@ -58,7 +59,7 @@ function Row(props: {
     <li
       data-enter="row"
       style={{ "--i": props.at } as CSSProperties}
-      className="m-0 grid min-w-0 grid-cols-[minmax(0,1fr)_auto_auto] items-baseline gap-x-[24px] border-t border-rule-faint py-[10px] first:border-t-0"
+      className="m-0 grid min-w-0 grid-cols-[auto_minmax(0,1fr)_auto] items-baseline gap-x-[24px] border-t border-rule-faint py-[10px] first:border-t-0"
     >
       <div className="min-w-0">
         <p className="type-body-strong m-0 min-w-0 text-ink-strong [overflow-wrap:anywhere]">
@@ -70,7 +71,7 @@ function Row(props: {
           </p>
         )}
       </div>
-      <p className="type-data m-0 min-w-0 text-ink-strong [overflow-wrap:anywhere]">
+      <p className="type-data m-0 min-w-0 justify-self-end text-ink-strong [overflow-wrap:anywhere]">
         {props.value}
       </p>
       <p
@@ -190,6 +191,7 @@ export function renderConsentPage(options: ConsentPageOptions): string {
         >
           <Stamp kind="denied" lines={["DENIED", "NOTHING WAS SENT"]} />
         </div>
+        <SheetLinks />
       </Detail>
     ),
   });

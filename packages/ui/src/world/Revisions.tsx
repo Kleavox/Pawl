@@ -26,6 +26,7 @@ export function Revisions(props: { rows?: readonly RevisionRow[] }): ReactNode {
   return (
     <g data-part="revisions">
       <text
+        data-stop="TABLE"
         x={x}
         y={titleY + BASELINE.label}
         className="type-label fill-ink-strong"

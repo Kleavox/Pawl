@@ -17,9 +17,12 @@ import {
 } from "./camera";
 import { DUR, EASE } from "./motion";
 import {
+  BORDER,
   DETAIL,
+  DETAIL_D,
   DETAIL_N,
   DETAIL_OFF,
+  PARTS_LIST,
   PAWL_TIP,
   REVISIONS,
   SHEETS,
@@ -31,6 +34,7 @@ const theme = readFileSync(resolve(process.cwd(), "src/theme.css"), "utf8");
 const flat = theme.replace(/\s+/g, " ");
 
 const DESKTOP: Viewport = { width: 1440, height: 900 };
+const INDEX_W = 104;
 const PHONE: Viewport = { width: 390, height: 844 };
 const ALL: Framing[] = [
   "WHOLE",
@@ -42,6 +46,11 @@ const ALL: Framing[] = [
   "OFF",
   "TABLE",
   "SHEET",
+  "MAIN",
+  "D",
+  "X",
+  "PARTS",
+  "OVERVIEW",
 ];
 
 function pose(transform: string): { x: number; y: number; s: number } {
@@ -85,6 +94,11 @@ describe("the framings of the camera map", () => {
       OFF: { s: 0.857, x: 2500, y: 1300 },
       TABLE: { s: 1.2, x: 1970, y: -105 },
       SHEET: { s: 0.8, x: 4127, y: -60 },
+      MAIN: { s: 0.85, x: -232, y: 320 },
+      D: { s: 1.6, x: 1445, y: 1479 },
+      X: { s: 0.96, x: 460, y: 396 },
+      PARTS: { s: 1.6, x: 2120, y: 834 },
+      OVERVIEW: { s: 0.43, x: -40, y: -46.5 },
     });
   });
 
@@ -103,6 +117,11 @@ describe("the framings of the camera map", () => {
       OFF: "translate(-2142.5px, -1114.1px) scale(0.857)",
       TABLE: "translate(-2364px, 126px) scale(1.2)",
       SHEET: "translate(-3301.6px, 48px) scale(0.8)",
+      MAIN: "translate(197.2px, -272px) scale(0.85)",
+      D: "translate(-2312px, -2366.4px) scale(1.6)",
+      X: "translate(-441.6px, -380.16px) scale(0.96)",
+      PARTS: "translate(-3392px, -1334.4px) scale(1.6)",
+      OVERVIEW: "translate(17.2px, 19.995px) scale(0.43)",
     });
   });
 
@@ -128,6 +147,46 @@ describe("the framings of the camera map", () => {
     expect((table.left + table.right) / 2).toBeCloseTo(720, 6);
     expect((table.top + table.bottom) / 2).toBeCloseTo(450, 6);
     expect(FRAMINGS.TABLE.s).toBe(1.2);
+  });
+
+  it("show each view the explore stops name whole at 1440 × 900, left of the stop index", () => {
+    const views = {
+      MAIN: { x: 80, y: 380, w: 1070, h: 940 },
+      D: {
+        x: DETAIL_D.cx - DETAIL_D.r - 15,
+        y: DETAIL_D.cy - DETAIL_D.r - 15,
+        w: 590,
+        h: 360,
+      },
+      X: { x: 1150, y: 420, w: 120, h: 890 },
+      PARTS: {
+        x: PARTS_LIST.x,
+        y: PARTS_LIST.y - 20,
+        w: PARTS_LIST.w,
+        h: 8 * PARTS_LIST.row + 20,
+      },
+    } as const;
+    for (const [name, rect] of Object.entries(views)) {
+      const seen = onScreen(name as Framing, DESKTOP, rect);
+      expect(seen.left, name).toBeGreaterThanOrEqual(0);
+      expect(seen.top, name).toBeGreaterThanOrEqual(0);
+      expect(seen.right, name).toBeLessThanOrEqual(DESKTOP.width - INDEX_W);
+      expect(seen.bottom, name).toBeLessThanOrEqual(900);
+    }
+  });
+
+  it("leave the explore index its own margin at OVERVIEW, the whole sheet in the window, at every desktop size", () => {
+    for (const width of [700, 800, 1024, 1180, 1280, 1440, 1920, 2560]) {
+      for (const height of [400, 500, 600, 768, 800, 900, 1080, 1440]) {
+        const viewport = { width, height };
+        const sheet = onScreen("OVERVIEW", viewport, BORDER.outer);
+        const where = `${width} x ${height}`;
+        expect(sheet.right, where).toBeLessThan(width - INDEX_W);
+        expect(sheet.left, where).toBeGreaterThanOrEqual(0);
+        expect(sheet.top, where).toBeGreaterThanOrEqual(0);
+        expect(sheet.bottom, where).toBeLessThanOrEqual(height);
+      }
+    }
   });
 
   it("show the notes panel whole at N", () => {
@@ -899,6 +958,11 @@ describe("where a phone's card sits", () => {
       OFF: 290,
       TABLE: 290,
       SHEET: 290,
+      MAIN: 290,
+      D: 290,
+      X: 290,
+      PARTS: 290,
+      OVERVIEW: 290,
     });
   });
 

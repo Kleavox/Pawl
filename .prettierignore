@@ -7,3 +7,4 @@ node_modules/
 pnpm-lock.yaml
 packages/crypto/pkg/
 packages/ui/src/page-css.ts
+packages/ui/src/world/cam.ts

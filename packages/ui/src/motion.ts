@@ -72,17 +72,11 @@ export const BAR = {
     pop: [0, DUR.flick],
     wheel: [0, 120],
     pawl: [120, DUR.tick],
-    click: 120,
   },
-  backspace: {
-    lift: [0, DUR.tick],
-    wheel: [DUR.tick, 120],
-    drop: [180, DUR.tick],
-  },
-  paste: { wheel: [0, 220], pawl: [220, DUR.tick], click: 220 },
+  backspace: { wheel: [DUR.tick, 120] },
+  paste: { wheel: [0, 220] },
   engage: {
     wheel: [0, DUR.tooth],
-    pawl: [DUR.tooth, DUR.tick],
     hub: [0, DUR.in],
     camera: 120,
     holder: [200, 60],
@@ -132,7 +126,7 @@ export const BAR = {
     strike: [120, DUR.in],
     whirr: 60,
   },
-  tab: { pawl: 150, hub: [0, DUR.in], out: [0, DUR.out], in: [80, DUR.in] },
+  tab: { hub: [0, DUR.in], out: [0, DUR.out], in: [80, DUR.in] },
   wait: {
     lift: [0, DUR.flick],
     creep: [0, 300],
@@ -140,7 +134,7 @@ export const BAR = {
     gap: 300,
     taps: 10,
   },
-  cancel: { pawl: [0, DUR.in], wheel: [0, 200] },
+  cancel: { wheel: [0, 200] },
   pin: { in: [0, DUR.tooth], hub: [0, DUR.in], out: [0, DUR.in] },
   tag: {
     string: [0, DUR.out],

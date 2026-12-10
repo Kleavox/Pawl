@@ -1,5 +1,5 @@
 import type { Identity } from "@pawl/protocol";
-import { Button } from "@pawl/ui";
+import { Button, SheetLinks } from "@pawl/ui";
 import { NAV_HOLD, NAV_HOLD_LEAVE, NAV_HOLD_PASSKEY } from "@pawl/ui/motion";
 import {
   createContext,
@@ -251,6 +251,12 @@ export async function signOutVia(
   }
 }
 
+const OFF_CARD: ReadonlySet<PassView> = new Set(["revisions", "note"]);
+
+function keyCard(name: PassView): boolean {
+  return sectionOf(name) !== null && !OFF_CARD.has(name);
+}
+
 export function Frame(props: {
   name: PassView;
   labelledBy?: string;
@@ -330,6 +336,7 @@ export function Frame(props: {
       {back === null ? null : (
         <Back label={back} onClick={() => pass.dispatch({ type: "back" })} />
       )}
+      {keyCard(props.name) ? <SheetLinks newTab /> : null}
     </View>
   );
 }

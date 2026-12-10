@@ -8,10 +8,8 @@ import {
   mark,
   panels,
   rotor,
-  setAngle,
   sound,
-  LIFT,
-  RIDE,
+  CLEAR,
   TOOTH,
   type MotionParts,
 } from "./parts";
@@ -25,16 +23,17 @@ export function tooth(
   const delta = (to - from) * TOOTH;
   const wheel = rotor(parts.wheel);
   const pawl = rotor(parts.pawl);
+  const back = delta < 0;
   const animations = [
-    pawl.by(LIFT, bars.lift, "out", "pawl-lift"),
-    wheel.by(delta, bars.wheel, "click", "wheel"),
-    pawl.by(-LIFT, bars.drop, "linear", "pawl-drop"),
+    ...(back ? [pawl.by(CLEAR, bars.lift, "out", "pawl-lift")] : []),
+    wheel.by(delta, bars.wheel, "click", "wheel", back ? undefined : "tick"),
+    ...(back ? [pawl.by(-CLEAR, bars.drop, "linear", "pawl-drop")] : []),
     ...flip(parts.hub, bars.hub),
     ...panels(parts, delta < 0 ? -1 : 1, bars.out, bars.in),
     ...(delta > 0 ? grow(parts, to - 1, bars.rack) : []),
     ...mark(parts, bars.focus),
   ];
-  sound(parts.pawl, "tick", bars.tick);
+  if (back) sound(parts.pawl, "tick", bars.tick);
   return animations;
 }
 
@@ -55,9 +54,7 @@ export function wind(
   const total = bars.teeth * bars.every;
   begin();
   const wheel = rotor(parts.wheel);
-  const pawl = rotor(parts.pawl);
   const base = wheel.rest;
-  const still = pawl.rest;
   const turns: Keyframe[] = [];
   for (let at = 0; at < bars.teeth; at += 1) {
     turns.push(
@@ -73,22 +70,8 @@ export function wind(
     );
   }
   turns.push({ transform: spin(base + bars.teeth * TOOTH), offset: 1 });
-  const clicks: Keyframe[] = [{ transform: spin(still), offset: 0 }];
-  for (let at = 0; at < bars.teeth; at += 1) {
-    const start = at * bars.every + bars.pawl[0];
-    const end = start + bars.pawl[1];
-    clicks.push(
-      { transform: spin(still), offset: start / total },
-      { transform: spin(still + RIDE), offset: start / total },
-      { transform: spin(still), offset: end / total },
-    );
-  }
-  clicks.push({ transform: spin(still), offset: 1 });
   const turning = bar(parts.wheel, turns, [0, total], "linear", {
     id: "wheel",
-  });
-  const kicking = bar(parts.pawl, clicks, [0, total], "linear", {
-    id: "pawl",
   });
   parts.wheel.setAttribute("data-angle", String(base + bars.teeth * TOOTH));
   const began = Date.now();
@@ -98,7 +81,7 @@ export function wind(
   const timer = setInterval(() => onStep?.(teeth()), bars.every);
   const ready = new Promise<void>((resolve) => {
     const giveUp = setTimeout(resolve, bars.ready);
-    const started = [turning, kicking].map(
+    const started = [turning].map(
       (each) =>
         (each as { ready?: Promise<unknown> }).ready ?? Promise.resolve(),
     );
@@ -117,26 +100,15 @@ export function wind(
       if (turned !== null) return turned;
       clearInterval(timer);
       const cut = rotor(parts.wheel);
-      const rest = rotor(parts.pawl);
       const gone = (cut.at - base) / TOOTH;
       turned = Math.min(bars.teeth, Math.max(0, Math.ceil(gone - EDGE)));
       const edge = base + turned * TOOTH;
-      if (edge - cut.at > EDGE) {
-        cut.by(
-          edge - cut.rest,
-          [
-            0,
-            Math.max(1, Math.round(((edge - cut.at) / TOOTH) * bars.wheel[1])),
-          ],
-          "click",
-          "wheel",
-        );
-      } else {
-        setAngle(parts.wheel, edge);
-      }
-      if (Math.abs(rest.at - rest.rest) > EDGE) {
-        rest.by(0, [0, bars.pawl[1]], "linear", "pawl");
-      }
+      cut.by(
+        edge - cut.rest,
+        [0, Math.max(1, Math.round(((edge - cut.at) / TOOTH) * bars.wheel[1]))],
+        "click",
+        "wheel",
+      );
       return turned;
     },
   };

@@ -35,7 +35,7 @@ function folds(
       );
     }
     if (taps)
-      animations.push(taps.nod(NOD, [after + gap * at, DUR.flick], "tap"));
+      animations.push(taps.nod(-NOD, [after + gap * at, DUR.flick], "tap"));
   });
   const folding = rows.map((row) => {
     row.style.transformOrigin = "top";

@@ -81,13 +81,16 @@ describe("the motion tokens", () => {
     expect(20 * Math.log10(SOUND_GAIN)).toBeCloseTo(-18, 4);
   });
 
+  it("keeps no bar for a paste's pawl: a paste winds the wheel and pops the cells, and the pawl falls by the cam", () => {
+    expect(Object.keys(BAR.paste)).toEqual(["wheel"]);
+  });
+
   it("names every bar of the timelines by purpose, tying each to a token where one fits", () => {
     expect(CELL_GAP).toBe(30);
     expect(BAR.tooth.lift).toEqual([0, DUR.flick]);
     expect(BAR.tooth.wheel).toEqual([40, DUR.tooth]);
     expect(BAR.tooth.drop).toEqual([220, DUR.tick]);
     expect(BAR.tooth.hub).toEqual([140, DUR.in]);
-    expect(BAR.engage.pawl).toEqual([DUR.tooth, DUR.tick]);
     expect(BAR.release.wheel).toEqual([60, DUR.coast]);
     expect(BAR.leave.pawl).toEqual([0, DUR.pawl]);
     expect(BAR.consent.cut).toEqual([0, DUR.cut]);

@@ -9,9 +9,16 @@ proxies nothing, and hands no identity header to anyone.
 - **People** sign in with a passkey (offered first), an email code, Google,
   GitHub or a password. Whatever they use ends in the same session: 7 days
   idle, never past 30, kept in D1, so signing out takes effect on the next
-  request.
+  request. After an email-code or a password sign-in the page offers to add a
+  passkey (once, then not for 30 days if declined), and Your key's Security
+  section adds one at any time. Registration accepts ES256, EdDSA and RS256, and
+  allows any authenticator, platform or roaming. RS256 (-257) is there so that
+  Windows Hello, which may sign only with it, can register; it is verified with a
+  software RSA authenticator, not yet on a real device.
 - **Passwords never reach the Worker.** The browser derives a key with Argon2
   (Rust compiled to WebAssembly) and sends only a verifier made from it.
+  Known-answer tests pin the derived key and the verifier for fixed inputs, so a
+  dependency bump cannot change a password account's key.
 - **Sensitive actions need the safety catch**: a passkey or an emailed code
   within the last 5 minutes. Deleting the account, setting or changing the
   password, adding or removing a passkey, signing out everywhere, and
@@ -22,8 +29,16 @@ proxies nothing, and hands no identity header to anyone.
   through the API.
 - **The interface** is one engineering drawing of a ratchet and its gear train:
   signing in turns the wheel a tooth per step, the train turns with it, and the
-  camera moves over the drawing. The privacy policy and the terms are its sheets
-  2 and 3. React, Vite and Tailwind CSS v4, written once and prerendered.
+  camera moves over the drawing. The pawl follows the teeth like a cam follower:
+  a backward pull stops at the nose, and a pawl lifted clear (signed out) leaves
+  the wheel free to spin both ways. Detail D turns with the wheel and pawl, and
+  View X shows the pawl's lift. On a desktop (700 px and up) `VIEW SHEET ⤢` steps
+  back to the whole sheet and goes to any named view of it; no pan or zoom is
+  free. The privacy policy and the terms are its sheets 2 and 3: the sign-in and
+  new-key cards say that making a key or signing in accepts them, a phone's key
+  and consent cards end with a sheet line, and on the React page every link to
+  them opens a new tab so nothing typed is lost. React, Vite and Tailwind CSS v4,
+  written once and prerendered.
 
 ## Connect an app
 
@@ -490,6 +505,21 @@ and GitHub), and runs the suite in Chromium with a virtual authenticator for
 passkeys. It runs in one worker, because the helpers clear the whole local
 database.
 
+The favicon is `tooling/vite-config/favicon.svg`, the same drawing as the
+header's mark. `icon-120.png`, `icon-192.png` and `icon-512.png` beside it are
+rendered from it and stamped with its SHA-256; after changing the SVG, run `pnpm
+--filter @pawl/e2e icons`, or a test fails. Those four files are the only static
+files that another site may draw (`Cross-Origin-Resource-Policy: cross-origin`
+in `apps/key/public/_headers`). The only other `cross-origin` answers are the
+three public documents other sites must fetch: discovery, the JWKS and
+WebFinger.
+
+The pawl's lift follows the wheel's position through tables in
+`packages/ui/src/world/cam.ts`, generated from the real wheel and pawl outlines
+by `packages/ui/scripts/cam.mjs`. After changing a pawl or wheel shape in
+`geometry.ts`, run `pnpm --filter @pawl/ui cam`, or a test fails because the
+file is stale.
+
 There is no ESLint: `typescript-eslint` throws against TypeScript 7
 ([typescript-eslint#10940](https://github.com/typescript-eslint/typescript-eslint/issues/10940)).
 `tooling/lint/unhandled-async.mjs` stands in for the one rule this repository
@@ -526,7 +556,9 @@ deploy; read it. CI pins every action to a commit SHA and Cargo builds with
 - No admin account-deletion or role-promotion endpoint exists.
 - Every Pawl answer carries HSTS (without `includeSubDomains`), `nosniff`,
   `Referrer-Policy: same-origin`, `X-Frame-Options: DENY`,
-  `Cross-Origin-Opener-Policy` and `Cross-Origin-Resource-Policy`, a
+  `Cross-Origin-Opener-Policy` and `Cross-Origin-Resource-Policy` (`same-origin`,
+  except the favicon, its three PNGs and the three public documents (discovery,
+  the JWKS and WebFinger), which are `cross-origin`), a
   `frame-ancestors 'none'` policy, and `X-Clacks-Overhead`. Pages that carry a
   policy get a fresh nonce; scripts are allowed by hash, and the page requires
   Trusted Types.

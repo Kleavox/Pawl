@@ -99,6 +99,9 @@
   --dur-pan-min: 560ms;
   --dur-pan-max: 700ms;
   --dur-coast: 900ms;
+  --turn-hold: 6deg;
+  --turn-yield: 0.882deg;
+  --turn-drop: 1.127deg;
   --dur-hatch: 200ms;
   --dur-cloud: 140ms;
   --dur-note: 260ms;
@@ -409,6 +412,56 @@
     --phone-y: -107px;
     --card-y: 290px;
   }
+
+  html[data-framing="MAIN"] {
+    --world-s: 0.85;
+    --world-x: 197.2px;
+    --world-y: -272px;
+    --phone-s: 0.42;
+    --phone-x: -124.2px;
+    --phone-y: -233px;
+    --card-y: 290px;
+  }
+
+  html[data-framing="D"] {
+    --world-s: 1.6;
+    --world-x: -2312px;
+    --world-y: -2366.4px;
+    --phone-s: 0.42;
+    --phone-x: -552.6px;
+    --phone-y: -594.2px;
+    --card-y: 290px;
+  }
+
+  html[data-framing="X"] {
+    --world-s: 0.96;
+    --world-x: -441.6px;
+    --world-y: -380.16px;
+    --phone-s: 0.42;
+    --phone-x: -313.2px;
+    --phone-y: -233px;
+    --card-y: 290px;
+  }
+
+  html[data-framing="PARTS"] {
+    --world-s: 1.6;
+    --world-x: -3392px;
+    --world-y: -1334.4px;
+    --phone-s: 0.42;
+    --phone-x: -884.4px;
+    --phone-y: -325.4px;
+    --card-y: 290px;
+  }
+
+  html[data-framing="OVERVIEW"] {
+    --world-s: 0.43;
+    --world-x: 17.2px;
+    --world-y: 19.995px;
+    --phone-s: 0.139286;
+    --phone-x: 0px;
+    --phone-y: 5.571429px;
+    --card-y: 290px;
+  }
 }
 
 @layer utilities {
@@ -532,13 +585,39 @@
     transform: rotate(0deg);
   }
   50% {
-    transform: rotate(calc(var(--ratio, 1) * 6deg));
+    transform: rotate(calc(var(--ratio, 1) * var(--turn-hold)));
+  }
+}
+
+@keyframes test-yield {
+  0%,
+  100% {
+    transform: rotate(0deg);
+  }
+  50% {
+    transform: rotate(calc(var(--ratio, 1) * var(--turn-yield)));
   }
 }
 
 @keyframes raise {
   from {
     transform: rotate(0deg);
+  }
+}
+
+@keyframes test-rise {
+  0%,
+  100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(calc(var(--ratio, 0) * sin(var(--turn-hold)) * 1px));
+  }
+}
+
+@keyframes rise {
+  from {
+    transform: translateY(0px);
   }
 }
 
@@ -573,7 +652,7 @@
 
 @keyframes coast {
   from {
-    transform: rotate(calc(var(--ratio, 1) * 45deg));
+    transform: rotate(calc(var(--ratio, 1) * (45deg + var(--turn-drop))));
   }
 }
 
@@ -615,6 +694,19 @@
 
     [data-part="hub-top"] {
       display: none;
+    }
+  }
+
+  @media (width >= 700px) {
+    [data-detail] {
+      transition:
+        opacity var(--dur-out) var(--ease-out),
+        transform var(--dur-out) var(--ease-out);
+    }
+
+    [data-camera][data-exploring] [data-detail] {
+      opacity: 0;
+      transform: translateY(24px);
     }
   }
 
@@ -682,8 +774,21 @@
     animation: test-hold var(--dur-pawl) var(--ease-out);
   }
 
+  html[data-page="ask"] :is([data-part="wheel"], [data-follows="wheel"]) {
+    animation: test-yield var(--dur-pawl) var(--ease-out);
+    animation-composition: add;
+  }
+
   html[data-page="released"] :is([data-part="pawl"], [data-follows="pawl"]) {
     animation: raise var(--dur-pawl) var(--ease-out) backwards;
+  }
+
+  html[data-page="ask"] [data-follows="pawl"][data-slide] {
+    animation-name: test-rise;
+  }
+
+  html[data-page="released"] [data-follows="pawl"][data-slide] {
+    animation-name: rise;
   }
 
   html[data-page="released"] :is([data-part="wheel"], [data-follows="wheel"]) {

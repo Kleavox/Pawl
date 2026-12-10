@@ -1,8 +1,28 @@
 import { BAR, DUR, EASE, MOVE } from "./motion";
-import { CALLOUT, CUT, PAWL_TIP, WORLD } from "./world/geometry";
+import {
+  CALLOUT,
+  CUT,
+  DETAIL_D,
+  EDGE_VIEW,
+  PAWL_TIP,
+  WORLD,
+} from "./world/geometry";
 
 export type Framing =
-  "WHOLE" | "A" | "A2" | "B" | "C" | "N" | "OFF" | "TABLE" | "SHEET";
+  | "WHOLE"
+  | "A"
+  | "A2"
+  | "B"
+  | "C"
+  | "N"
+  | "OFF"
+  | "TABLE"
+  | "SHEET"
+  | "MAIN"
+  | "D"
+  | "X"
+  | "PARTS"
+  | "OVERVIEW";
 
 export interface Pose {
   s: number;
@@ -54,6 +74,11 @@ export const FRAMINGS: Readonly<Record<Framing, Pose>> = {
   OFF: { s: 0.857, x: 2500, y: 1300 },
   TABLE: { s: 1.2, x: 1970, y: -105 },
   SHEET: { s: 0.8, x: 4127, y: -60 },
+  MAIN: { s: 0.85, x: -232, y: 320 },
+  D: { s: 1.6, x: 1445, y: 1479 },
+  X: { s: 0.96, x: 460, y: 396 },
+  PARTS: { s: 1.6, x: 2120, y: 834 },
+  OVERVIEW: { s: 0.43, x: -40, y: -46.5 },
 };
 
 function phoneCam(
@@ -69,6 +94,9 @@ const CUT_LINE = { x: HUB.x, y: CUT.y };
 const NOTES_MIDDLE = { x: 2570, y: 600 };
 const REVISIONS_MIDDLE = { x: 2570, y: 270 };
 const WINDOW_MIDDLE = { x: PHONE.w / 2, y: 145 };
+const DETAIL_D_MIDDLE = { x: DETAIL_D.cx, y: DETAIL_D.cy };
+const EDGE_MIDDLE = { x: EDGE_VIEW.axis.x1 + 54, y: EDGE_VIEW.axis.y };
+const PARTS_MIDDLE = { x: 2570, y: 1120 };
 
 export const PHONE_FRAMINGS: Readonly<Record<Framing, Pose>> = {
   WHOLE: { s: PHONE.w / WORLD.w, x: 0, y: -40 },
@@ -80,6 +108,11 @@ export const PHONE_FRAMINGS: Readonly<Record<Framing, Pose>> = {
   OFF: { s: PHONE.s0, x: 2500, y: 1300 },
   TABLE: phoneCam(0.9, REVISIONS_MIDDLE, WINDOW_MIDDLE),
   SHEET: phoneCam(PHONE.s0, NOTES_MIDDLE, WINDOW_MIDDLE),
+  MAIN: phoneCam(PHONE.s0, HUB, WINDOW_MIDDLE),
+  D: phoneCam(PHONE.s0, DETAIL_D_MIDDLE, WINDOW_MIDDLE),
+  X: phoneCam(PHONE.s0, EDGE_MIDDLE, WINDOW_MIDDLE),
+  PARTS: phoneCam(PHONE.s0, PARTS_MIDDLE, WINDOW_MIDDLE),
+  OVERVIEW: { s: PHONE.w / WORLD.w, x: 0, y: -40 },
 };
 
 export function fitOf(viewport: Viewport): Fit {

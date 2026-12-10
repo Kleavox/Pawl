@@ -295,7 +295,7 @@ describe("asking to sign in with a passkey", () => {
 });
 
 describe("signing in with a passkey", () => {
-  it.each<Algorithm>(["ES256", "EdDSA"])(
+  it.each<Algorithm>(["ES256", "EdDSA", "RS256"])(
     "registers a %s passkey and signs in with it",
     async (algorithm) => {
       const { cookie } = await signedIn();
@@ -498,33 +498,36 @@ describe("signing in with a passkey", () => {
     expect(hasCookie(response)).toBe(false);
   });
 
-  it("refuses a signature that was tampered with", async () => {
-    const { cookie } = await signedIn();
-    const enrolled = await enroll(cookie);
-    const options = await requestOptions();
-    const assertion = enrolled.authenticator.assert(options, {
-      ...ceremony(),
-      userHandle: enrolled.userHandle,
-    });
-    const signature = Buffer.from(assertion.response.signature, "base64url");
-    signature[signature.length - 1] = signature.at(-1)! ^ 0xff;
-    const response = await send(
-      "POST",
-      "/api/passkeys/authenticate/verify",
-      null,
-      {
-        response: {
-          ...assertion,
+  it.each<Algorithm>(["ES256", "EdDSA", "RS256"])(
+    "refuses a %s signature that was tampered with",
+    async (algorithm) => {
+      const { cookie } = await signedIn();
+      const enrolled = await enroll(cookie, algorithm);
+      const options = await requestOptions();
+      const assertion = enrolled.authenticator.assert(options, {
+        ...ceremony(),
+        userHandle: enrolled.userHandle,
+      });
+      const signature = Buffer.from(assertion.response.signature, "base64url");
+      signature[signature.length - 1] = signature.at(-1)! ^ 0xff;
+      const response = await send(
+        "POST",
+        "/api/passkeys/authenticate/verify",
+        null,
+        {
           response: {
-            ...assertion.response,
-            signature: signature.toString("base64url"),
+            ...assertion,
+            response: {
+              ...assertion.response,
+              signature: signature.toString("base64url"),
+            },
           },
         },
-      },
-    );
-    expect(response.status).toBe(401);
-    expect(hasCookie(response)).toBe(false);
-  });
+      );
+      expect(response.status).toBe(401);
+      expect(hasCookie(response)).toBe(false);
+    },
+  );
 
   it("answers the same for a passkey nobody registered", async () => {
     const stranger = softwareAuthenticator();
@@ -776,7 +779,7 @@ describe("adding a passkey", () => {
     expect(response.status).toBe(status);
   });
 
-  it("asks for a resident, verified, unattested ES256 or EdDSA key and no other", async () => {
+  it("asks for a resident, verified, unattested ES256, EdDSA or RS256 key from any authenticator", async () => {
     const { cookie } = await signedIn();
     const options = (await (
       await send("POST", "/api/passkeys/register/options", cookie)
@@ -787,7 +790,12 @@ describe("adding a passkey", () => {
       residentKey: "required",
       userVerification: "required",
     });
-    expect(options.pubKeyCredParams.map((each) => each.alg)).toEqual([-7, -8]);
+    expect(options.pubKeyCredParams.map((each) => each.alg)).toEqual([
+      -7, -8, -257,
+    ]);
+    expect(options.authenticatorSelection).not.toHaveProperty(
+      "authenticatorAttachment",
+    );
     expect(options.timeout).toBe(60000);
     expect(options.user.name).toBe(OWNER.email);
   });
@@ -837,18 +845,18 @@ describe("adding a passkey", () => {
     );
   });
 
-  it("refuses RS256 and any other key type", async () => {
+  it("refuses any other key type", async () => {
     const { cookie } = await signedIn();
     const options = (await (
       await send("POST", "/api/passkeys/register/options", cookie)
     ).json()) as PublicKeyCredentialCreationOptionsJSON;
-    const rsa = softwareAuthenticator("RS256");
+    const other = softwareAuthenticator("ES384");
     const response = await send(
       "POST",
       "/api/passkeys/register/verify",
       cookie,
       {
-        response: rsa.register(options, ceremony()),
+        response: other.register(options, ceremony()),
       },
     );
     expect(response.status).toBe(400);

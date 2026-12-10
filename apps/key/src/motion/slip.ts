@@ -4,6 +4,7 @@ import {
   bar,
   begin,
   mark,
+  room,
   rotor,
   sound,
   within,
@@ -26,11 +27,12 @@ export function slip(
   const delta = scope.querySelector('[data-part="delta"]');
   const banner = scope.querySelector('[data-part="banner"]');
   const rest = wheel.rest;
+  const stop = -room(parts);
   const animations = [
     bar(
       parts.wheel,
       bars.wobble.map((at, step) => ({
-        transform: `rotate(${step === 0 ? wheel.at : rest + (WOBBLE[step] ?? 0)}deg)`,
+        transform: `rotate(${step === 0 ? wheel.at : rest + Math.max(WOBBLE[step] ?? 0, stop)}deg)`,
         offset: at / DUR.slip,
         easing: EASE.out,
       })),

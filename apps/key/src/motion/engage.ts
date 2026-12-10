@@ -1,5 +1,5 @@
 import { moveTo } from "@pawl/ui";
-import { BAR, DUR } from "@pawl/ui/motion";
+import { BAR } from "@pawl/ui/motion";
 
 import {
   bar,
@@ -8,9 +8,8 @@ import {
   framingOf,
   rotor,
   some,
-  sound,
+  strikesOf,
   viewportOf,
-  RIDE,
   TOOTH,
   type MotionParts,
 } from "./parts";
@@ -51,36 +50,33 @@ export function engage(
 ): Animation[] {
   begin(parts, ["hub"]);
   const wheel = rotor(parts.wheel);
-  const pawl = rotor(parts.pawl);
   if (!passkey) {
     const bars = BAR.engage;
     const animations = [
-      wheel.by(TOOTH, bars.wheel, "click", "wheel"),
-      pawl.kick(RIDE, bars.pawl, "linear", "pawl"),
+      wheel.by(TOOTH, bars.wheel, "click", "wheel", "click"),
       ...flip(parts.hub, bars.hub),
       ...handOff(parts, 0),
     ];
-    sound(parts.pawl, "click", bars.pawl[0]);
     return animations;
   }
   const bars = BAR.passkey;
   const edge = Math.round(wheel.rest / TOOTH) * TOOTH;
   const rack = [...(parts.rack?.querySelectorAll('[data-part="tooth"]') ?? [])];
+  const turn = wheel.by(
+    edge + bars.clicks.length * TOOTH - wheel.rest,
+    bars.sweep,
+    "linear",
+    "wheel",
+    "click",
+  );
+  const landings = strikesOf(parts.pawl);
   const animations = [
-    wheel.by(
-      edge + bars.clicks.length * TOOTH - wheel.rest,
-      bars.sweep,
-      "linear",
-      "wheel",
-    ),
-    ...bars.clicks.map((at) =>
-      pawl.kick(RIDE, [at, DUR.tick], "linear", "pawl"),
-    ),
+    turn,
     ...rack.map((tooth, at) =>
       bar(
         tooth,
         [{ transform: "scale(.6)" }, { transform: "scale(1)" }],
-        [bars.clicks[at] ?? bars.sweep[1], bars.rack],
+        [landings[at] ?? bars.clicks[at] ?? bars.sweep[1], bars.rack],
         "click",
         { id: "rack" },
       ),
@@ -88,6 +84,5 @@ export function engage(
     ...flip(parts.hub, bars.hub),
     ...handOff(parts, bars.tail),
   ];
-  for (const at of bars.clicks) sound(parts.pawl, "click", at);
   return animations;
 }

@@ -17,8 +17,10 @@ import {
   ITEM_BALLOONS,
   MAIN_VIEW,
   MARK,
+  PAWL_LIFT_SCALE,
   pitchDimension,
   POINTER_D,
+  slideBy,
   WORLD,
   ZONES,
 } from "./geometry";
@@ -39,6 +41,7 @@ export interface WorldProps {
   pawlLift?: number;
   titleBlock: TitleBlockProps;
   notes?: readonly string[];
+  newTab?: boolean;
   revisions?: readonly RevisionRow[];
   details?: ReactNode;
   children?: ReactNode;
@@ -123,14 +126,23 @@ function Brand(): ReactNode {
           strokeWidth={MARK.wheelStroke}
           strokeLinejoin="round"
         />
-        <circle {...MARK.hub} className="fill-ink-strong" />
+        <circle
+          {...MARK.hub}
+          className="fill-none stroke-ink-strong"
+          strokeWidth={MARK.wheelStroke}
+        />
         <path
           d={MARK.pawl}
           className="fill-signal-base stroke-ink-strong"
           strokeWidth={MARK.pawlStroke}
           strokeLinejoin="round"
         />
-        <circle {...MARK.pin} className="fill-ink-strong" />
+        <circle
+          {...MARK.pin}
+          className="fill-signal-base stroke-ink-strong"
+          strokeWidth={MARK.pawlStroke}
+        />
+        <circle {...MARK.dot} className="fill-ink-strong" />
       </g>
       <text
         x={x + h + 8}
@@ -171,8 +183,8 @@ function Header(props: { issuer: string }): ReactNode {
   );
 }
 
-function EdgeView(): ReactNode {
-  const { disc, boss, bore, axis, label } = EDGE_VIEW;
+function EdgeView(props: { lift: number }): ReactNode {
+  const { disc, boss, bore, axis, label, pawl } = EDGE_VIEW;
   return (
     <g data-part="edge-view" aria-hidden="true">
       <rect
@@ -205,7 +217,21 @@ function EdgeView(): ReactNode {
         strokeWidth={1}
         strokeDasharray={CUT.dash}
       />
+      <rect
+        data-part="edge-pawl"
+        data-follows="pawl"
+        data-slide=""
+        data-ratio={-PAWL_LIFT_SCALE}
+        x={pawl.x}
+        y={pawl.y}
+        width={pawl.w}
+        height={pawl.h}
+        style={slideBy(-PAWL_LIFT_SCALE, props.lift)}
+        className="fill-signal-base stroke-ink-strong"
+        strokeWidth={1.5}
+      />
       <text
+        data-stop="X"
         x={label.x}
         y={label.y + BASELINE.label}
         className="type-label fill-ink-muted"
@@ -384,6 +410,7 @@ function DetailLabel(props: { id: keyof typeof DETAIL_LABELS }): ReactNode {
   return (
     <>
       <text
+        data-stop={props.id}
         x={x}
         y={y + BASELINE.heading}
         className="type-heading-m fill-ink-strong"
@@ -504,13 +531,14 @@ export function World(props: WorldProps): ReactNode {
           <Header issuer={props.issuer} />
           <text
             data-part="main-view"
+            data-stop="MAIN"
             x={MAIN_VIEW.x}
             y={MAIN_VIEW.y + BASELINE.label}
             className="type-label fill-ink-muted"
           >
             MAIN VIEW · SCALE 1 : 1
           </text>
-          <EdgeView />
+          <EdgeView lift={props.pawlLift ?? 0} />
           <CutPlane />
           <g data-part="detail-a">
             <Box box={DETAIL.A} />
@@ -521,11 +549,11 @@ export function World(props: WorldProps): ReactNode {
             <DetailLabel id="B" />
           </g>
           <Section />
-          <DetailD />
-          <Notes notes={props.notes} />
+          <DetailD wheel={props.wheelAngle ?? 0} lift={props.pawlLift ?? 0} />
+          <Notes notes={props.notes} newTab={props.newTab} />
           <Revisions rows={props.revisions} />
           <PartsList />
-          <TitleBlock {...props.titleBlock} />
+          <TitleBlock {...props.titleBlock} newTab={props.newTab} />
           <Train angle={props.wheelAngle ?? 0} />
           <Lug />
           <Wheel angle={props.wheelAngle ?? 0} />

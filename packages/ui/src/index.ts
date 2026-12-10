@@ -10,6 +10,7 @@ export {
   type Viewport,
 } from "./camera";
 export { greetConsole } from "./console";
+export { Agreement } from "./parts/Agreement";
 export { Banner } from "./parts/Banner";
 export { Button } from "./parts/Button";
 export { CoffeeRing } from "./parts/CoffeeRing";
@@ -25,10 +26,26 @@ export { Rack, type ToothState } from "./parts/Rack";
 export { Released } from "./parts/Released";
 export { RevisionCloud } from "./parts/RevisionCloud";
 export { SafetyPin } from "./parts/SafetyPin";
+export { NEW_TAB, SheetLinks } from "./parts/SheetLinks";
 export { Stamp } from "./parts/Stamp";
 export { Tabs } from "./parts/Tabs";
 export { Detail } from "./world/Detail";
-export { DETAIL, EDGE_VIEW, TAG_HANG, WHEEL, WORLD } from "./world/geometry";
+export {
+  backlash,
+  BACKLASH_DEG,
+  DETAIL,
+  DETAIL_D,
+  EDGE_VIEW,
+  engaged,
+  NOSE_CLEAR,
+  PAWL_LIFT_SCALE,
+  pawlOutline,
+  TAG_HANG,
+  WHEEL,
+  WHEEL_PATH,
+  WORLD,
+} from "./world/geometry";
+export { dropAt, rideAt, yieldAt } from "./world/ride";
 export { FIRST_LETTER, revisionOf } from "./world/revision";
 export { World } from "./world/World";
 export type { RevisionRow } from "./world/Revisions";

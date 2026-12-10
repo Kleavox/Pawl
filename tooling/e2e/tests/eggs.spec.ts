@@ -4,15 +4,19 @@ import {
   type BrowserContext,
   type Page,
 } from "@playwright/test";
+import { BACKLASH_DEG, engaged, TRAIN } from "@pawl/ui/geometry";
 import { BAR, MOVE, DUR } from "@pawl/ui/motion";
 
 import { PROVIDER, signIn, skipOffer, view } from "./pass-account";
 import { person, seed } from "./support/accounts";
 import {
+  apartBy,
   dragWheel,
   hubText,
   KONAMI,
   pressKeys,
+  startTurning,
+  stopTurning,
   tapPawl,
   wheelTurn,
 } from "./support/eggs";
@@ -51,13 +55,12 @@ const BAR_OUT: Table = {
 
 const SNAP: Table = {
   "egg-wheel": [must(BAR.hand.snap, "click")],
-  "egg-pawl": [must(BAR.hand.snap)],
+  "egg-wheel-ride": [must(BAR.hand.snap)],
   hub: [at(BAR.hand.say)],
 };
 
 const KNOCK: Table = {
   "egg-wheel": [must(BAR.hand.knock, "in")],
-  "egg-pawl": [must(BAR.hand.knock)],
   hub: [at(BAR.hand.say)],
   "egg-callout": [must(BAR.hand.say, "out")],
 };
@@ -374,6 +377,99 @@ test.describe("E2 and E3 · turning the wheel by hand", () => {
     await dragWheel(page, -45);
     await expect.poll(() => hubText(page)).toBe("NO");
     await expect(callout).toHaveCount(0);
+  });
+});
+
+test.describe("E2 and E3 · the nose and a lifted pawl", () => {
+  test.use({ viewport: { width: 1920, height: 1080 } });
+
+  test("a pull backwards against the seated pawl goes no further than the backlash, and nothing turns forwards", async ({
+    page,
+  }) => {
+    await open(page);
+    const rest = await wheelTurn(page);
+    await startTurning(page);
+    await dragWheel(page, -45);
+    await expect.poll(() => hubText(page)).toBe("NO");
+    await still(page);
+    const samples = await stopTurning(page);
+    const offsets = samples.map((each) => apartBy(rest, each.wheel));
+    expect(samples.length, "the pull was sampled").toBeGreaterThan(10);
+    const deepest = Math.min(...offsets);
+    expect(deepest, "not past the face meeting the nose").toBeGreaterThan(
+      -BACKLASH_DEG - 0.01,
+    );
+    expect(deepest, "it did give, to the nose").toBeLessThan(-BACKLASH_DEG / 2);
+    expect(Math.max(...offsets), "never forwards").toBeLessThan(0.01);
+    expect(offsets.at(-1), "home again").toBeCloseTo(0, 1);
+  });
+
+  test("a lifted pawl leaves the wheel free both ways, with no knock, no word and the train and Detail D following", async ({
+    page,
+    motion,
+  }) => {
+    test.setTimeout(120_000);
+    await signIn(page, who.member);
+    await view(page, "profile")
+      .getByRole("button", { name: "Sign out" })
+      .click();
+    await expect(view(page, "released")).toBeVisible({ timeout: 20_000 });
+    await still(page);
+
+    const rest = await wheelTurn(page);
+    const lift = await page.evaluate(() => {
+      const css = getComputedStyle(
+        document.querySelector('[data-part="pawl"]')!,
+      ).transform;
+      const [a = 0, b = 0] = /^matrix\(([^)]+)\)$/u
+        .exec(css)![1]!
+        .split(",")
+        .map(Number);
+      return (Math.atan2(b, a) * 180) / Math.PI;
+    });
+    expect(engaged(lift), `the pawl is clear at ${lift} degrees`).toBe(false);
+
+    const from = motion.mark();
+    await startTurning(page);
+    await dragWheel(page, -90);
+    await still(page);
+    const back = await wheelTurn(page);
+    expect(apartBy(rest, back)).toBeCloseTo(-90, 0);
+    await dragWheel(page, 60);
+    await still(page);
+    expect(apartBy(back, await wheelTurn(page))).toBeCloseTo(60, 0);
+    const samples = await stopTurning(page);
+
+    expect(samples.length, "the turns were sampled").toBeGreaterThan(10);
+    expect(
+      Math.max(...samples.map((each) => Math.abs(apartBy(rest, each.wheel)))),
+      "the wheel really turned while it was sampled",
+    ).toBeGreaterThan(45);
+    for (const each of samples) {
+      expect(
+        apartBy(lift, each.pawl),
+        "the pawl stays where it is",
+      ).toBeCloseTo(0, 1);
+      expect(apartBy(each.wheel, each.detail), "Detail D follows").toBeCloseTo(
+        0,
+        1,
+      );
+      for (const part of ["gear", "pinion", "drive"] as const) {
+        expect(
+          apartBy(TRAIN[part].ratio * each.wheel, each[part]),
+          `the ${part} of the train follows at ${TRAIN[part].ratio}`,
+        ).toBeCloseTo(0, 1);
+      }
+    }
+    expect(await hubText(page)).not.toBe("NO");
+    await expect(page.locator('[data-egg="callout"]')).toHaveCount(0);
+    expect(
+      motion.seen
+        .slice(from)
+        .filter((each) => each.id.startsWith("egg-"))
+        .map((each) => each.id),
+      "no knock and no click",
+    ).toEqual([]);
   });
 });
 

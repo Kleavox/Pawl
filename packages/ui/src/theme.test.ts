@@ -21,12 +21,12 @@ describe("the theme, Tailwind's one configuration file", () => {
     }
   });
 
-  it("declares only the properties of the sheet, its camera and its entrances", () => {
+  it("declares only the properties of the sheet, its camera, its turns and its entrances", () => {
     const names = new Set(
       [...theme.matchAll(/^\s*(--[a-z0-9-]+):/gm)].map((found) => found[1]!),
     );
     const allowed =
-      /^--(?:color|font|ease|dur|enter|world|phone)-[a-z0-9-]+$|^--(?:fit|card-y|kb-y)$/;
+      /^--(?:color|font|ease|dur|turn|enter|world|phone)-[a-z0-9-]+$|^--(?:fit|card-y|kb-y)$/;
     expect([...names].filter((name) => !allowed.test(name))).toEqual([]);
     expect(theme).not.toMatch(/@property|@utility (?:keycap|camera-|room-)/);
   });
@@ -43,6 +43,21 @@ describe("the theme, Tailwind's one configuration file", () => {
     expect(flat).toContain(
       "input, textarea, select { -webkit-user-select: text; user-select: text; }",
     );
+  });
+
+  it("hides every card while exploring on a desktop, by opacity and transform on the motion tokens, and never on a phone", () => {
+    const desk = /@media \(width >= 700px\) \{(.*?\} \})/.exec(flat)![1]!;
+    expect(desk).toContain(
+      "[data-detail] { transition: opacity var(--dur-out) var(--ease-out), transform var(--dur-out) var(--ease-out); }",
+    );
+    expect(desk).toContain(
+      "[data-camera][data-exploring] [data-detail] { opacity: 0; transform: translateY(24px); }",
+    );
+    const explore = [
+      ...flat.matchAll(/[^{}]*data-exploring[^{}]*\{([^}]*)\}/g),
+    ];
+    expect(explore).toHaveLength(1);
+    expect(explore[0]![1]).not.toMatch(/display|visibility/);
   });
 
   it("runs no animation forever", () => {
@@ -63,10 +78,32 @@ describe("the theme, Tailwind's one configuration file", () => {
       `html[data-page="released"] ${wheel} { animation: coast`,
     );
     expect(flat).toContain(
-      "@keyframes coast { from { transform: rotate(calc(var(--ratio, 1) * 45deg)); } }",
+      `html[data-page="ask"] ${wheel} { animation: test-yield var(--dur-pawl) var(--ease-out); animation-composition: add; }`,
     );
     expect(flat).toContain(
-      "50% { transform: rotate(calc(var(--ratio, 1) * 6deg)); }",
+      "@keyframes coast { from { transform: rotate(calc(var(--ratio, 1) * (45deg + var(--turn-drop)))); } }",
+    );
+    expect(flat).toContain(
+      "50% { transform: rotate(calc(var(--ratio, 1) * var(--turn-hold))); }",
+    );
+    expect(flat).toContain(
+      "50% { transform: rotate(calc(var(--ratio, 1) * var(--turn-yield))); }",
+    );
+  });
+
+  it("slides a follower that slides, by its ratio times the sine of the pawl's turn, and never turns it", () => {
+    const slide = '[data-follows="pawl"][data-slide]';
+    expect(flat).toContain(
+      `html[data-page="ask"] ${slide} { animation-name: test-rise; }`,
+    );
+    expect(flat).toContain(
+      `html[data-page="released"] ${slide} { animation-name: rise; }`,
+    );
+    expect(flat).toContain(
+      "50% { transform: translateY(calc(var(--ratio, 0) * sin(var(--turn-hold)) * 1px)); }",
+    );
+    expect(flat).toContain(
+      "@keyframes rise { from { transform: translateY(0px); } }",
     );
   });
 });

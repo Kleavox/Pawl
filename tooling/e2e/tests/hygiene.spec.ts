@@ -7,6 +7,7 @@ import {
   freshAccount,
   PROVIDER,
   reachCode,
+  RELYING_PARTY,
   setCode,
   typeCode,
 } from "./pass-account";
@@ -75,6 +76,47 @@ test("discovery, the keys and WebFinger are readable from any origin; the token 
   });
   expect(token.headers()["access-control-allow-origin"]).toBeUndefined();
   expect(token.headers()["cross-origin-resource-policy"]).toBe("same-origin");
+});
+
+test("another site can draw the favicon and the three PNG icons, and no other static file opens up", async ({
+  page,
+  request,
+}) => {
+  const icons = [
+    ["/favicon.svg", "image/svg+xml", 32],
+    ["/icon-120.png", "image/png", 120],
+    ["/icon-192.png", "image/png", 192],
+    ["/icon-512.png", "image/png", 512],
+  ] as const;
+  for (const [path, type] of icons) {
+    const response = await request.get(`${PROVIDER}${path}`);
+    expect(response.status(), path).toBe(200);
+    const headers = response.headers();
+    expect(headers["content-type"], path).toContain(type);
+    expect(headers["cross-origin-resource-policy"], path).toBe("cross-origin");
+    expect(headers["cache-control"], path).toBe("public, max-age=604800");
+  }
+  const font = await request.get(`${PROVIDER}/fonts/ibm-plex-mono-400.woff2`);
+  expect(font.status()).toBe(200);
+  expect(font.headers()["cross-origin-resource-policy"]).toBe("same-origin");
+  await page.goto(`${RELYING_PARTY}/health`);
+  const widths = await page.evaluate(
+    (urls) =>
+      Promise.all(
+        urls.map(async (url) => {
+          const image = new Image();
+          image.src = url;
+          try {
+            await image.decode();
+            return image.naturalWidth;
+          } catch {
+            return 0;
+          }
+        }),
+      ),
+    icons.map(([path]) => `${PROVIDER}${path}`),
+  );
+  expect(widths).toEqual(icons.map(([, , width]) => width));
 });
 
 test("security.txt names the contact", async ({ request }) => {

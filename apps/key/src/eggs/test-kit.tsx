@@ -18,6 +18,8 @@ export interface Made {
 
 export const made: Made[] = [];
 
+export const cutting = { atPeak: false };
+
 export function fakeAnimate(): void {
   made.length = 0;
   Element.prototype.animate = function animate(
@@ -36,7 +38,13 @@ export function fakeAnimate(): void {
       set id(next: string) {
         id = next;
       },
-      commitStyles: () => undefined,
+      commitStyles: () => {
+        if (!cutting.atPeak) return;
+        const frames = keys as Keyframe[];
+        const peak = frames[Math.floor(frames.length / 2)]?.transform;
+        if (typeof peak === "string")
+          (this as HTMLElement).style.transform = peak;
+      },
       cancel: () => {
         off = true;
         for (const listener of listeners.cancel ?? []) listener();

@@ -285,7 +285,7 @@ export function CodeStep(): ReactNode {
       try {
         const session = await api<SessionResponse>("/api/session");
         if (session.authenticated && session.user) {
-          finish(pass, session.user);
+          finish(pass, session.user, "other", true);
           return;
         }
       } catch {

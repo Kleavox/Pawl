@@ -14,7 +14,10 @@
   "files": [
     "index.ts",
     "prerender.ts",
-    "favicon.svg"
+    "favicon.svg",
+    "icon-120.png",
+    "icon-192.png",
+    "icon-512.png"
   ],
   "dependencies": {
     "@tailwindcss/vite": "catalog:",

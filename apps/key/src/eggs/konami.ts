@@ -5,7 +5,6 @@ import {
   begin,
   restAngle,
   rotor,
-  setAngle,
   sound,
   type MotionParts,
 } from "../motion/parts";
@@ -35,18 +34,17 @@ function spinBack(parts: MotionParts): void {
   const home = restAngle(parts.wheel);
   const pawl = rotor(parts.pawl);
   pawl.by(SWING, BAR.spin.lift, "out", "egg-pawl");
-  const wheel = bar(
+  bar(
     parts.wheel,
     [{ transform: spin(home) }, { transform: spin(home - 360 * TURNS) }],
     BAR.spin.wheel,
     "spin",
     { id: "egg-spin" },
   );
-  wheel.addEventListener("finish", () => setAngle(parts.wheel, home));
   pawl.by(-SWING, BAR.spin.drop, "linear", "egg-pawl");
   sound(parts.pawl, "whirr", BAR.spin.wheel[0]);
   sound(parts.pawl, "thud", BAR.spin.drop[0]);
-  sound(parts.pawl, "click", BAR.spin.drop[0]);
+  sound(parts.pawl, "click", BAR.spin.drop[0] + BAR.spin.drop[1]);
 }
 
 export function installKonami(env: Env): () => void {

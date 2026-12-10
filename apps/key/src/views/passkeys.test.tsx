@@ -333,6 +333,7 @@ describe("adding a passkey", () => {
     vi.mocked(api).mockImplementation(async (path: string) => {
       if (path === "/api/account")
         return { user: USER, providers: ["password"] };
+      if (path === "/api/passkeys") return { passkeys: [] };
       return { ok: true };
     });
     renderPass({ view: "security" }, signedIn);
@@ -342,7 +343,9 @@ describe("adding a passkey", () => {
     vi.mocked(addPasskey).mockResolvedValue();
     await open();
     await userEvent.click(
-      within(view("security")).getByRole("button", { name: "Add a passkey" }),
+      await within(view("security")).findByRole("button", {
+        name: "Add a passkey",
+      }),
     );
     expect(await screen.findByText("Passkey added.")).toBeVisible();
     expect(addPasskey).toHaveBeenCalledOnce();
@@ -352,7 +355,9 @@ describe("adding a passkey", () => {
     vi.mocked(addPasskey).mockRejectedValue(named("NotAllowedError", true));
     await open();
     await userEvent.click(
-      within(view("security")).getByRole("button", { name: "Add a passkey" }),
+      await within(view("security")).findByRole("button", {
+        name: "Add a passkey",
+      }),
     );
     expect(await screen.findByText("No passkey was added.")).toBeVisible();
   });
@@ -367,7 +372,9 @@ describe("adding a passkey", () => {
     );
     await open();
     await userEvent.click(
-      within(view("security")).getByRole("button", { name: "Add a passkey" }),
+      await within(view("security")).findByRole("button", {
+        name: "Add a passkey",
+      }),
     );
     expect(
       await screen.findByText("This passkey is already registered."),
@@ -378,7 +385,9 @@ describe("adding a passkey", () => {
     vi.mocked(passkeysAvailable).mockReturnValue(false);
     await open();
     await userEvent.click(
-      within(view("security")).getByRole("button", { name: "Add a passkey" }),
+      await within(view("security")).findByRole("button", {
+        name: "Add a passkey",
+      }),
     );
     expect(
       await screen.findByText("This browser cannot use passkeys."),
