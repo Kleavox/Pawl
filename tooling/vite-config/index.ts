@@ -9,23 +9,38 @@ import {
   type UserConfig,
 } from "vite";
 
-const faviconPath = fileURLToPath(new URL("./favicon.svg", import.meta.url));
+const ICONS = [
+  "favicon.svg",
+  "icon-120.png",
+  "icon-192.png",
+  "icon-512.png",
+] as const;
+
+const iconPath = (name: string) =>
+  fileURLToPath(new URL(`./${name}`, import.meta.url));
 
 export function sharedFavicon(): Plugin {
   return {
     name: "favicon",
     configureServer(server) {
-      server.middlewares.use("/favicon.svg", (_request, response) => {
-        response.setHeader("Content-Type", "image/svg+xml");
-        response.end(readFileSync(faviconPath));
-      });
+      for (const name of ICONS) {
+        server.middlewares.use(`/${name}`, (_request, response) => {
+          response.setHeader(
+            "Content-Type",
+            name.endsWith(".svg") ? "image/svg+xml" : "image/png",
+          );
+          response.end(readFileSync(iconPath(name)));
+        });
+      }
     },
     generateBundle() {
-      this.emitFile({
-        type: "asset",
-        fileName: "favicon.svg",
-        source: readFileSync(faviconPath, "utf8"),
-      });
+      for (const name of ICONS) {
+        this.emitFile({
+          type: "asset",
+          fileName: name,
+          source: readFileSync(iconPath(name)),
+        });
+      }
     },
   };
 }

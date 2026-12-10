@@ -541,6 +541,43 @@ describe("K4 · security", () => {
     expect(lines[1]).toContain("last used never");
   });
 
+  it("puts Add a passkey first for a person with none, and says it uses the device's fingerprint, face or PIN", async () => {
+    served({ passkeys: [] });
+    vi.mocked(addPasskey).mockResolvedValue();
+    renderPass({ view: "security" }, { user: USER });
+    const panel = document.querySelector<HTMLElement>(
+      "[data-view-panel='security']",
+    )!;
+    const call = await within(panel).findByText(/fingerprint, face or PIN/);
+    expect(call).toBeVisible();
+    const add = within(panel).getByRole("button", { name: "Add a passkey" });
+    expect(add).toHaveAttribute("data-kind", "primary");
+    const first = rows("security")[0]!;
+    for (const each of [call, add]) {
+      expect(
+        each.compareDocumentPosition(first) & Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+    }
+    await userEvent.click(add);
+    expect(await screen.findByText("Passkey added.")).toBeVisible();
+    expect(addPasskey).toHaveBeenCalledOnce();
+  });
+
+  it("keeps Add a passkey below the list once the person has one", async () => {
+    served({ passkeys: [passkey("p1", "iCloud Keychain")] });
+    renderPass({ view: "security" }, { user: USER });
+    const panel = document.querySelector<HTMLElement>(
+      "[data-view-panel='security']",
+    )!;
+    await within(panel).findByText("Passkey · iCloud Keychain");
+    expect(panel).not.toHaveTextContent(/fingerprint, face or PIN/);
+    const add = within(panel).getByRole("button", { name: "Add a passkey" });
+    const last = [...rows("security")].at(-1)!;
+    expect(
+      add.compareDocumentPosition(last) & Node.DOCUMENT_POSITION_PRECEDING,
+    ).toBeTruthy();
+  });
+
   it("offers every passkey for removal, the last one too", async () => {
     served({ passkeys: [passkey("p1", "iCloud Keychain")] });
     renderPass({ view: "security" }, { user: USER });

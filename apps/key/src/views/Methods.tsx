@@ -1,4 +1,4 @@
-import { Button, Field } from "@pawl/ui";
+import { Agreement, Button, Field } from "@pawl/ui";
 import {
   useEffect,
   useRef,
@@ -214,6 +214,7 @@ export function Methods(): ReactNode {
           </button>
         </Note>
       )}
+      <Agreement />
       {widget}
     </Frame>
   );

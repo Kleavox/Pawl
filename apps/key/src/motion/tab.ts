@@ -6,7 +6,7 @@ import {
   panels,
   rotor,
   sound,
-  RIDE,
+  CLEAR,
   TOOTH,
   type MotionParts,
 } from "./parts";
@@ -24,14 +24,27 @@ export function tab(
   const turn = ((to - from) * TOOTH) / teeth;
   const wheel = rotor(parts.wheel);
   const pawl = rotor(parts.pawl);
-  const animations: Animation[] = [];
+  const back = turn < 0;
+  const lead = back ? BAR.tooth.wheel[0] : 0;
+  const animations: Animation[] = back
+    ? [pawl.by(CLEAR, BAR.tooth.lift, "out", "pawl-lift")]
+    : [];
   for (let step = 0; step < teeth; step += 1) {
-    const at = DUR.tooth * step;
+    const at = lead + DUR.tooth * step;
     animations.push(
-      wheel.by(turn, [at, DUR.tooth], "click", "wheel"),
-      pawl.kick(RIDE, [at + bars.pawl, DUR.tick], "linear", "pawl"),
+      wheel.by(
+        turn,
+        [at, DUR.tooth],
+        "click",
+        "wheel",
+        back ? undefined : "click",
+      ),
     );
-    sound(parts.pawl, "click", at + bars.pawl);
+  }
+  if (back) {
+    const end = lead + DUR.tooth * teeth;
+    animations.push(pawl.by(-CLEAR, [end, DUR.tick], "linear", "pawl-drop"));
+    sound(parts.pawl, "tick", end + DUR.tick);
   }
   return [
     ...animations,

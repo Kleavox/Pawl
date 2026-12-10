@@ -85,18 +85,23 @@ export const HEADER = {
 export const MARK = {
   size: 32,
   wheel:
-    "M13 11.2L11.8 7.56L13.8 7.53L18.52 13.48L18.52 13.48L20.24 10.06L21.68 11.46L20.8 19L20.8 19L24.44 17.8L24.47 19.8L18.52 24.52L18.52 24.52L21.94 26.24L20.54 27.68L13 26.8L13 26.8L14.2 30.44L12.2 30.47L7.48 24.52L7.48 24.52L5.76 27.94L4.32 26.54L5.2 19L5.2 19L1.56 20.2L1.53 18.2L7.48 13.48L7.48 13.48L4.06 11.76L5.46 10.32L13 11.2Z",
-  hub: { cx: 13, cy: 19, r: 2.6 },
-  pawl: "M12.2 11.6L11.6 6.2Q13 3.6 17 4.2L26.5 6.4L27.5 11.2L16.5 9.6Q14.6 9.6 14 11.4Z",
-  pin: { cx: 26.6, cy: 8.6, r: 1.8 },
+    "M7.86 13.4L12.4 8.06L12.99 8.21L13.12 10.91L20.11 10.34L20.41 10.86L18.6 12.86L23.94 17.4L23.79 17.99L21.09 18.12L21.66 25.11L21.14 25.41L19.14 23.6L14.6 28.94L14.01 28.79L13.88 26.09L6.89 26.66L6.59 26.14L8.4 24.14L3.06 19.6L3.21 19.01L5.91 18.88L5.34 11.89L5.86 11.59Z",
+  hub: { cx: 13.5, cy: 18.5, r: 3 },
+  pawl: "M24.92 4.85L14.43 10.05L26.08 11.15Z",
+  pin: { cx: 25.5, cy: 8, r: 3.4 },
+  dot: { cx: 25.5, cy: 8, r: 1.2 },
   wheelStroke: 2,
   pawlStroke: 1.5,
 } as const;
 
 export const MAIN_VIEW = { x: 560, y: 1300 } as const;
 
+const EDGE_RIM = 520;
+const PAWL_ABOVE = WHEEL.cy - WHEEL.tip - PAWL_BOX.y;
+
 export const EDGE_VIEW = {
-  disc: { x: 1192, y: 520, w: 36, h: 760 },
+  disc: { x: 1192, y: EDGE_RIM, w: 36, h: 760 },
+  pawl: { x: 1198, y: EDGE_RIM - PAWL_ABOVE, w: 24, h: PAWL_ABOVE },
   boss: { x: 1180, y: 800, w: 60, h: 200 },
   bore: { x: 1200, y: 856, w: 20, h: 88 },
   axis: { x1: 1156, x2: 1264, y: 900 },
@@ -130,12 +135,12 @@ export const CALLOUT = {
 export const CUT = {
   y: 1110,
   x1: 300,
-  x2: 1220,
+  x2: 1130,
   dash: "40 8 6 8",
   end: 40,
-  ends: [300, 1180],
+  ends: [300, 1090],
   arrow: { w: 16, h: 40, dy: 2 },
-  arrows: [312, 1192],
+  arrows: [312, 1102],
   letter: { dx: 20, dy: 40 },
 } as const;
 
@@ -166,10 +171,13 @@ export const DETAIL_D = {
   at: { x: 756, y: 556 },
   clip: "world-detail-d",
   head: { x: 1969, y: 1720, text: "DETAIL D" },
-  notes: [
-    { x: 1969, y: 1744, text: "PAWL ENGAGED · SCALE 2.6 : 1" },
-    { x: 1969, y: 1766, text: "THE LOAD PULLS THE PAWL IN" },
-  ],
+  state: {
+    x: 1969,
+    y: 1744,
+    engaged: "PAWL ENGAGED · SCALE 2.6 : 1",
+    clear: "PAWL CLEAR · SCALE 2.6 : 1",
+  },
+  notes: [{ x: 1969, y: 1766, text: "THE LOAD PULLS THE PAWL IN" }],
   angle: { x: 1758, y: 1652, text: "15°" },
   force: { x: 1826, y: 1766, text: "F" },
   axis: 60,
@@ -270,6 +278,13 @@ export function turnAbout(
   };
 }
 
+export function slideBy(ratio: number, degrees: number): CSSProperties {
+  return {
+    transform: `translateY(${ratio * Math.sin(radians(degrees))}px)`,
+    "--ratio": ratio,
+  } as CSSProperties;
+}
+
 export function followAbout(
   origin: { x: number; y: number },
   ratio: number,
@@ -361,6 +376,294 @@ export function ratchetPath(
 }
 
 export const WHEEL_PATH = ratchetPath(HUB, WHEEL.tip, WHEEL.root, WHEEL.teeth);
+
+const PAWL_STEPS = 40;
+
+function trace(d: string, steps: number): Point[] {
+  const points: Point[] = [];
+  let start: Point = { x: 0, y: 0 };
+  let at = start;
+  for (const [, op, rest] of d.matchAll(/([MLQZ])([^MLQZ]*)/gu)) {
+    const v = (rest?.match(/-?\d*\.?\d+/gu) ?? []).map(Number);
+    if (op === "M") {
+      start = at = { x: v[0] ?? 0, y: v[1] ?? 0 };
+      points.push(at);
+      continue;
+    }
+    const end = op === "Z" ? start : { x: v.at(-2) ?? 0, y: v.at(-1) ?? 0 };
+    const via = op === "Q" ? { x: v[0] ?? 0, y: v[1] ?? 0 } : null;
+    for (let step = 1; step <= steps; step += 1) {
+      const t = step / steps;
+      const s = 1 - t;
+      points.push(
+        via === null
+          ? { x: at.x + (end.x - at.x) * t, y: at.y + (end.y - at.y) * t }
+          : {
+              x: s * s * at.x + 2 * t * s * via.x + t * t * end.x,
+              y: s * s * at.y + 2 * t * s * via.y + t * t * end.y,
+            },
+      );
+    }
+    at = end;
+  }
+  return points;
+}
+
+const PAWL_EDGE = trace(PAWL_SHAPE.body, PAWL_STEPS);
+const PAWL_COARSE = trace(PAWL_SHAPE.body, PAWL_STEPS / 4);
+
+function turner(centre: Point, degrees: number): (p: Point) => Point {
+  const cos = Math.cos(radians(degrees));
+  const sin = Math.sin(radians(degrees));
+  return (p) => {
+    const dx = p.x - centre.x;
+    const dy = p.y - centre.y;
+    return {
+      x: centre.x + dx * cos - dy * sin,
+      y: centre.y + dx * sin + dy * cos,
+    };
+  };
+}
+
+const about = (p: Point, centre: Point, degrees: number): Point =>
+  turner(centre, degrees)(p);
+
+export function pawlOutline(lift: number): Point[] {
+  return PAWL_EDGE.map(turner(PAWL_PIVOT, lift));
+}
+
+const fromHub = (p: Point): number => Math.hypot(p.x - HUB.x, p.y - HUB.y);
+
+export function pawlReach(lift: number): number {
+  return Math.min(...pawlOutline(lift).map(fromHub));
+}
+
+const [FACE_ROOT, FACE_TIP] = toothAt(
+  HUB,
+  WHEEL.tip,
+  WHEEL.root,
+  WHEEL.teeth,
+  0,
+);
+
+function faceAt(r: number): number {
+  const d = { x: FACE_TIP.x - FACE_ROOT.x, y: FACE_TIP.y - FACE_ROOT.y };
+  const f = { x: FACE_ROOT.x - HUB.x, y: FACE_ROOT.y - HUB.y };
+  const a = d.x * d.x + d.y * d.y;
+  const b = 2 * (f.x * d.x + f.y * d.y);
+  const c = f.x * f.x + f.y * f.y - r * r;
+  const t = (-b + Math.sqrt(Math.max(0, b * b - 4 * a * c))) / (2 * a);
+  return (Math.atan2(f.y + t * d.y, f.x + t * d.x) * 180) / Math.PI;
+}
+
+export function backlash(wheel = 0, lift = 0): number {
+  const pitch = 360 / WHEEL.teeth;
+  let room = Infinity;
+  for (const p of pawlOutline(lift)) {
+    const r = fromHub(p);
+    if (r >= WHEEL.tip) continue;
+    const bearing = (Math.atan2(p.y - HUB.y, p.x - HUB.x) * 180) / Math.PI;
+    const gap = faceAt(Math.max(r, WHEEL.root)) + wheel - bearing;
+    room = Math.min(room, ((gap % pitch) + pitch) % pitch);
+  }
+  return room;
+}
+
+export const BACKLASH_DEG = backlash();
+
+const PITCH = 360 / WHEEL.teeth;
+
+function bisect(
+  low: number,
+  high: number,
+  ok: (x: number) => boolean,
+  steps = 12,
+): number {
+  let [bad, good] = [low, high];
+  for (let step = 0; step < steps; step += 1) {
+    const middle = (bad + good) / 2;
+    if (ok(middle)) good = middle;
+    else bad = middle;
+  }
+  return good;
+}
+
+export const NOSE_CLEAR = bisect(
+  0,
+  90,
+  (lift) => pawlReach(lift) >= WHEEL.tip,
+  40,
+);
+
+const noseRise = (lift: number): number =>
+  PAWL_TIP.y - about(PAWL_TIP, PAWL_PIVOT, lift).y;
+
+export const PAWL_LIFT_SCALE =
+  noseRise(NOSE_CLEAR) / Math.sin(radians(NOSE_CLEAR));
+
+const SEAT_EDGE = 1e-3;
+
+const reaches = (lift: number): boolean =>
+  pawlReach(lift) >= WHEEL.tip + SEAT_EDGE;
+
+const CLEAR_ABOVE = bisect(0, 90, reaches, 40);
+const CLEAR_BELOW = bisect(0, -180, reaches, 40);
+
+export function engaged(lift: number): boolean {
+  const turn = ((((lift + 180) % 360) + 360) % 360) - 180;
+  return turn < CLEAR_ABOVE && turn > CLEAR_BELOW;
+}
+
+const [, , BACK_TIP, BACK_ROOT] = toothAt(
+  HUB,
+  WHEEL.tip,
+  WHEEL.root,
+  WHEEL.teeth,
+  0,
+);
+
+const cross = (a: Point, b: Point, p: Point): number =>
+  (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x);
+
+const BODY = ((corners: Point[]) => ({
+  x: corners.reduce((sum, p) => sum + p.x, 0) / corners.length,
+  y: corners.reduce((sum, p) => sum + p.y, 0) / corners.length,
+}))(toothAt(HUB, WHEEL.tip, WHEEL.root, WHEEL.teeth, 0).slice(0, 4));
+const FACE_SIDE = Math.sign(cross(FACE_ROOT, FACE_TIP, BODY));
+const BACK_SIDE = Math.sign(cross(BACK_TIP, BACK_ROOT, BODY));
+const LEAD = -90 - hookOffset(WHEEL.tip, WHEEL.root);
+const HOME = Array.from({ length: WHEEL.teeth }, (_, k) =>
+  turner(HUB, -k * PITCH),
+);
+
+function inTooth(p: Point): boolean {
+  const r = fromHub(p);
+  if (r >= WHEEL.tip) return false;
+  if (r <= WHEEL.root) return true;
+  const bearing = (Math.atan2(p.y - HUB.y, p.x - HUB.x) * 180) / Math.PI;
+  const k = Math.floor((bearing - LEAD) / PITCH);
+  const q = HOME[((k % WHEEL.teeth) + WHEEL.teeth) % WHEEL.teeth]!(p);
+  return (
+    cross(FACE_ROOT, FACE_TIP, q) * FACE_SIDE >= 0 &&
+    cross(BACK_TIP, BACK_ROOT, q) * BACK_SIDE >= 0
+  );
+}
+
+const CORNERS: Point[] = Array.from({ length: WHEEL.teeth }, (_, index) =>
+  toothAt(HUB, WHEEL.tip, WHEEL.root, WHEEL.teeth, index).slice(0, 4),
+).flat();
+
+function enclosedBy(polygon: readonly Point[], p: Point): boolean {
+  let inside = false;
+  for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i, i += 1) {
+    const a = polygon[i]!;
+    const b = polygon[j]!;
+    if (
+      a.y > p.y !== b.y > p.y &&
+      p.x < ((b.x - a.x) * (p.y - a.y)) / (b.y - a.y) + a.x
+    ) {
+      inside = !inside;
+    }
+  }
+  return inside;
+}
+
+const NEAR = 2;
+
+let nose: Point[] | null = null;
+
+function noseOf(): Point[] {
+  nose ??= PAWL_COARSE.filter((p) =>
+    [0, NOSE_CLEAR / 2, NOSE_CLEAR].some(
+      (lift) => fromHub(about(p, PAWL_PIVOT, lift)) < WHEEL.tip + NEAR,
+    ),
+  );
+  return nose;
+}
+
+export function fits(wheel: number, lift: number): boolean {
+  const near = noseOf().map(turner(PAWL_PIVOT, lift));
+  const back = turner(HUB, -wheel);
+  for (const p of near) {
+    if (fromHub(p) < WHEEL.tip && inTooth(back(p))) return false;
+  }
+  const xs = near.map((p) => p.x);
+  const ys = near.map((p) => p.y);
+  const [left, right] = [Math.min(...xs), Math.max(...xs)];
+  const [top, bottom] = [Math.min(...ys), Math.max(...ys)];
+  let pawl: Point[] | null = null;
+  const forth = turner(HUB, wheel);
+  for (const corner of CORNERS) {
+    const p = forth(corner);
+    if (p.x < left || p.x > right || p.y < top || p.y > bottom) continue;
+    pawl ??= PAWL_COARSE.map(turner(PAWL_PIVOT, lift));
+    if (enclosedBy(pawl, p)) return false;
+  }
+  return true;
+}
+
+export const TABLE_STEP = 0.1;
+const SEARCH = 0.1;
+
+interface Bound {
+  limit: number;
+  what: string;
+}
+
+const LIFT_BOUND: Bound = {
+  limit: NOSE_CLEAR,
+  what: "pawl lift (deg) up to NOSE_CLEAR",
+};
+const TURN_BOUND: Bound = {
+  limit: PITCH,
+  what: "wheel turn (deg) up to one pitch",
+};
+
+function lowest(
+  from: number,
+  ok: (x: number) => boolean,
+  { limit, what }: Bound,
+): number {
+  let at = from;
+  while (!ok(at)) {
+    if (at >= limit) {
+      const error = new Error(`no ${what} fits, from ${from} to ${limit}`);
+      error.name = "NoFit";
+      throw error;
+    }
+    at = Math.min(limit, at + SEARCH);
+  }
+  return at === from ? from : bisect(Math.max(from, at - SEARCH), at, ok);
+}
+
+function climb(
+  length: number,
+  ok: (index: number, x: number) => boolean,
+  bound: Bound,
+): number[] {
+  const table: number[] = [];
+  for (let index = 0; index < length; index += 1) {
+    table.push(lowest(table.at(-1) ?? 0, (x) => ok(index, x), bound));
+  }
+  return table;
+}
+
+export function camTables(
+  check: (wheel: number, lift: number) => boolean = fits,
+): { ride: number[]; yield: number[] } {
+  return {
+    ride: climb(
+      Math.round(PITCH / TABLE_STEP) + 1,
+      (index, lift) => check(index * TABLE_STEP, lift),
+      LIFT_BOUND,
+    ),
+    yield: climb(
+      Math.ceil(NOSE_CLEAR / TABLE_STEP) + 1,
+      (index, at) => check(at, Math.min(index * TABLE_STEP, NOSE_CLEAR)),
+      TURN_BOUND,
+    ),
+  };
+}
 
 export function involute(
   centre: Point,

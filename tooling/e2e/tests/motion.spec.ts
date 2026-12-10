@@ -18,6 +18,7 @@ import {
   at,
   expectBars,
   expectCamera,
+  late,
   merge,
   must,
   still,
@@ -40,10 +41,14 @@ test.beforeAll(async () => {
   await seed(Object.values(who));
 });
 
+const RIDE = must(BAR.tooth.wheel);
+const FALL = must([BAR.tooth.wheel[0] + BAR.tooth.wheel[1], DUR.tick]);
+
 const TOOTH: Table = {
-  "pawl-lift": [must(BAR.tooth.lift, "out")],
   wheel: [must(BAR.tooth.wheel, "click")],
-  "pawl-drop": [must(BAR.tooth.drop)],
+  "wheel-ride": [RIDE],
+  "wheel-fall": [FALL],
+  "wheel-fall-yield": [FALL],
   hub: [must(BAR.tooth.hub)],
   "panel-out": [must(BAR.tooth.out, "in")],
   "panel-in": [must(BAR.tooth.in, "out")],
@@ -52,9 +57,10 @@ const TOOTH: Table = {
 };
 
 const PUSH: Table = {
-  "pawl-lift": [must(BAR.tooth.lift, "out")],
   wheel: [must(BAR.tooth.wheel, "click")],
-  "pawl-drop": [must(BAR.tooth.drop)],
+  "wheel-ride": [RIDE],
+  "wheel-fall": [FALL],
+  "wheel-fall-yield": [FALL],
   hub: [must(BAR.tooth.hub)],
   "panel-out": [must(BAR.push.out, "in")],
   "panel-in": [must(BAR.push.in, "out")],
@@ -74,7 +80,7 @@ const DIGIT: Table = {
 const LAST_DIGIT: Table = {
   digit: [must(BAR.digit.pop)],
   wheel: [must(BAR.digit.wheel, "click")],
-  pawl: [must(BAR.digit.pawl)],
+  "wheel-fall": [must(BAR.digit.pawl)],
 };
 
 const SLIP: Table = {
@@ -89,7 +95,7 @@ const SLIP: Table = {
 
 const ENGAGE: Table = {
   wheel: [must(BAR.engage.wheel, "click")],
-  pawl: [must(BAR.engage.pawl)],
+  "wheel-fall": [must([BAR.engage.wheel[0] + BAR.engage.wheel[1], DUR.tick])],
   hub: [must(BAR.engage.hub)],
   holder: [must(BAR.engage.holder)],
   stamp: [must([BAR.engage.stamp, DUR.stamp], "click")],
@@ -98,8 +104,8 @@ const ENGAGE: Table = {
 const TAIL = BAR.passkey.tail;
 
 const WAIT: Table = {
-  "pawl-lift": [must(BAR.wait.lift, "out")],
   wheel: [must(BAR.wait.creep, "out")],
+  "wheel-ride": [must(BAR.wait.creep)],
   tap: Array.from({ length: BAR.wait.taps }, (_, index) =>
     at([BAR.wait.lift[1] + BAR.wait.gap * index, BAR.wait.tap]),
   ),
@@ -107,9 +113,10 @@ const WAIT: Table = {
 
 const SWEEP: Table = {
   wheel: [must(BAR.passkey.sweep)],
-  pawl: BAR.passkey.clicks.map((click) => must([click, DUR.tick])),
+  "wheel-ride": [must(BAR.passkey.sweep)],
+  "wheel-fall": [must([BAR.passkey.clicks.at(-1)!, DUR.tick])],
   rack: BAR.passkey.clicks.map((click) =>
-    at([click, BAR.passkey.rack], "click"),
+    late([click, BAR.passkey.rack], DUR.tick, "click"),
   ),
   hub: [must(BAR.passkey.hub)],
   holder: [must([BAR.engage.holder[0] + TAIL, BAR.engage.holder[1]])],
@@ -123,7 +130,8 @@ const LEAVE: Table = {
 
 const TAB: Table = {
   wheel: [0, 1].map((step) => must([DUR.tooth * step, DUR.tooth], "click")),
-  pawl: [0, 1].map((step) => must([DUR.tooth * step + BAR.tab.pawl, DUR.tick])),
+  "wheel-ride": [0, 1].map((step) => must([DUR.tooth * step, DUR.tooth])),
+  "wheel-fall": [must([2 * DUR.tooth, DUR.tick])],
   hub: [must(BAR.tab.hub)],
   "panel-out": [must(BAR.tab.out, "in")],
   "panel-in": [must(BAR.tab.in, "out")],

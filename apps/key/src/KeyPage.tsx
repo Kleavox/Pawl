@@ -26,6 +26,8 @@ import { forgetAway, peekAway } from "./away";
 import { departTo } from "./depart";
 import { useEggs } from "./eggs";
 import { EggBar, EggMarks, EggRing } from "./eggs/Layer";
+import { ExplorePanel, StopLabels } from "./explore/Explore";
+import { offeredIn, useExplore } from "./explore/useExplore";
 import {
   angleOf,
   BACK,
@@ -354,15 +356,17 @@ export function KeyPage(props: {
 
   const loading = state.view === "loading";
   const section = loading ? place.section : opened;
+  const home = loading ? place.framing : framingOf(state.view);
   const cam = useCamera(camera, {
     view: state.view,
-    framing: loading ? place.framing : framingOf(state.view),
+    framing: home,
     angle: loading
       ? TOOTH_ANGLE * (place.section ?? 0)
       : angleOf(poseOf(state)),
     section,
     passkey: state.via === "passkey",
   });
+  const explore = useExplore(camera, home, state.view);
 
   useLayoutEffect(() => {
     if (!returned.current || state.view === "loading") return;
@@ -456,12 +460,13 @@ export function KeyPage(props: {
         : sceneOf(camera.current, latest.current.view, latest.current.view),
     {
       view: state.view,
-      pose: () => (loading ? place.framing : framingOf(state.view)),
+      pose: () => home,
       busy: () => {
         const world =
           camera.current?.querySelector<HTMLElement>("[data-world]");
         return (
           latest.current.busy ||
+          explore.exploring ||
           stepping() ||
           (world !== null && world !== undefined && moving(world))
         );
@@ -551,11 +556,13 @@ export function KeyPage(props: {
       <div
         ref={camera}
         data-camera=""
+        data-exploring={explore.exploring ? "" : undefined}
         className="fixed inset-0 overflow-clip bg-paper-sunk"
       >
         <World
           issuer={PASS.issuer}
           wheelAngle={initialAngle}
+          newTab
           titleBlock={titleBlock}
           revisions={revisionsOf(signIns)}
           details={
@@ -637,8 +644,14 @@ export function KeyPage(props: {
           <HoldTag />
           <EggRing {...eggs.ring} />
           <EggMarks {...eggs.marks} />
+          {explore.exploring ? <StopLabels go={explore.go} /> : null}
         </World>
         <EggBar {...eggs.bar} />
+        <ExplorePanel
+          explore={explore}
+          offered={offeredIn(state.view) && !state.busy}
+          signedIn={sectionOf(state.view) !== null}
+        />
       </div>
     </PassContext.Provider>
   );

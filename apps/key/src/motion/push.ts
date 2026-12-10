@@ -16,7 +16,7 @@ import {
   sound,
   viewportOf,
   within,
-  LIFT,
+  CLEAR,
   TOOTH,
   type MotionParts,
 } from "./parts";
@@ -30,16 +30,17 @@ function advance(
   const bars = BAR.tooth;
   const wheel = rotor(parts.wheel);
   const pawl = rotor(parts.pawl);
+  const back = delta < 0;
   const animations = [
-    pawl.by(LIFT, bars.lift, "out", "pawl-lift"),
-    wheel.by(delta, bars.wheel, "click", "wheel"),
-    pawl.by(-LIFT, bars.drop, "linear", "pawl-drop"),
+    ...(back ? [pawl.by(CLEAR, bars.lift, "out", "pawl-lift")] : []),
+    wheel.by(delta, bars.wheel, "click", "wheel", back ? undefined : "tick"),
+    ...(back ? [pawl.by(-CLEAR, bars.drop, "linear", "pawl-drop")] : []),
     ...some(camera()),
     ...flip(parts.hub, bars.hub),
     ...panels(parts, delta < 0 ? -1 : 1, BAR.push.out, BAR.push.in),
     ...rack(parts),
   ];
-  sound(parts.pawl, "tick", bars.tick);
+  if (back) sound(parts.pawl, "tick", bars.tick);
   return animations;
 }
 

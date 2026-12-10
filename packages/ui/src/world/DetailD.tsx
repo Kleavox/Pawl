@@ -1,10 +1,48 @@
 import type { ReactNode } from "react";
 
-import { DETAIL_D, engagementMarks, PAWL_SHAPE, WHEEL_PATH } from "./geometry";
+import {
+  DETAIL_D,
+  engaged,
+  engagementMarks,
+  followAbout,
+  PAWL_PIVOT,
+  PAWL_SHAPE,
+  type Point,
+  WHEEL,
+  WHEEL_PATH,
+} from "./geometry";
 
-export function DetailD(): ReactNode {
-  const { cx, cy, r, scale, at, clip, head, notes, angle, force } = DETAIL_D;
+const { cx, cy, scale, at } = DETAIL_D;
+
+const SCALED = `translate(${cx} ${cy}) scale(${scale}) translate(${-at.x} ${-at.y})`;
+
+const magnified = (p: Point): Point => ({
+  x: cx + (p.x - at.x) * scale,
+  y: cy + (p.y - at.y) * scale,
+});
+
+function Follower(props: {
+  driver: "wheel" | "pawl";
+  centre: Point;
+  angle: number;
+  children: ReactNode;
+}): ReactNode {
+  return (
+    <g
+      data-part={`detail-${props.driver}`}
+      data-follows={props.driver}
+      data-ratio={1}
+      style={followAbout(magnified(props.centre), 1, props.angle)}
+    >
+      <g transform={SCALED}>{props.children}</g>
+    </g>
+  );
+}
+
+export function DetailD(props: { wheel: number; lift: number }): ReactNode {
+  const { r, clip, head, state, notes, angle, force } = DETAIL_D;
   const marks = engagementMarks();
+  const seated = engaged(props.lift);
   return (
     <g data-part="detail-d" aria-hidden="true" className="pointer-events-none">
       <clipPath id={clip}>
@@ -18,8 +56,10 @@ export function DetailD(): ReactNode {
         strokeWidth={1.5}
       />
       <g clipPath={`url(#${clip})`}>
-        <g
-          transform={`translate(${cx} ${cy}) scale(${scale}) translate(${-at.x} ${-at.y})`}
+        <Follower
+          driver="wheel"
+          centre={{ x: WHEEL.cx, y: WHEEL.cy }}
+          angle={props.wheel}
         >
           <path
             d={WHEEL_PATH}
@@ -27,12 +67,16 @@ export function DetailD(): ReactNode {
             strokeWidth={0.8}
             strokeLinejoin="round"
           />
+        </Follower>
+        <Follower driver="pawl" centre={PAWL_PIVOT} angle={props.lift}>
           <path
             d={PAWL_SHAPE.body}
             className="fill-signal-base stroke-ink-strong"
             strokeWidth={0.7}
             strokeLinejoin="round"
           />
+        </Follower>
+        <g transform={SCALED}>
           <path
             d={marks.axis}
             className="fill-none stroke-rule-faint"
@@ -58,9 +102,26 @@ export function DetailD(): ReactNode {
       <text x={force.x} y={force.y} className="type-data fill-ink-strong">
         {force.text}
       </text>
-      <text x={head.x} y={head.y} className="type-heading-m fill-ink-strong">
+      <text
+        data-stop="D"
+        x={head.x}
+        y={head.y}
+        className="type-heading-m fill-ink-strong"
+      >
         {head.text}
       </text>
+      {(["engaged", "clear"] as const).map((shows) => (
+        <text
+          key={shows}
+          data-shows={shows}
+          x={state.x}
+          y={state.y}
+          className="type-label fill-ink-muted"
+          style={{ opacity: seated === (shows === "engaged") ? 1 : 0 }}
+        >
+          {state[shows]}
+        </text>
+      ))}
       {notes.map((note) => (
         <text
           key={note.y}

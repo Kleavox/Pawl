@@ -6,6 +6,7 @@
   "scripts": {
     "e2e": "node prepare.mjs && playwright test",
     "e2e:install": "playwright install chromium",
+    "icons": "node icons.mjs",
     "test": "node --test issuer.test.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit --checkers 1"
   },
@@ -13,7 +14,7 @@
     "@pawl/crypto": "workspace:*",
     "@pawl/typescript": "workspace:*",
     "@pawl/ui": "workspace:*",
-    "@playwright/test": "^1.61.1",
+    "@playwright/test": "^1.65.2",
     "@types/node": "catalog:",
     "jose": "catalog:",
     "typescript": "catalog:",

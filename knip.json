@@ -12,7 +12,12 @@
       "includeEntryExports": true
     },
     "apps/key": {
-      "entry": ["index.html", "src/prerender.tsx", "vite.config.ts"],
+      "entry": [
+        "index.html",
+        "src/entry.tsx",
+        "src/prerender.tsx",
+        "vite.config.ts"
+      ],
       "vite": false
     },
     "packages/crypto": {

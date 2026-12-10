@@ -97,13 +97,34 @@ export function SecurityStep(props: {
     });
   }
 
+  const none = keys !== undefined && keys.length === 0;
+  const loading = keys === undefined && props.passkeys.failed === null;
+  const addButton = (
+    <Button
+      kind={none ? "primary" : "secondary"}
+      inactive={pass.state.busy}
+      onClick={() => void add()}
+    >
+      Add a passkey
+    </Button>
+  );
+
   return (
     <Frame name="security" labelledBy="security-title" tells>
       <Title id="security-title">Security.</Title>
+      {none ? (
+        <>
+          <Banner kind="info" word="NO PASSKEY YET">
+            Sign in with this device’s fingerprint, face or PIN. Nothing to
+            type, nothing to phish.
+          </Banner>
+          {addButton}
+        </>
+      ) : null}
       {keys === undefined && props.passkeys.failed !== null ? (
         <Unread text={props.passkeys.failed} onRetry={props.passkeys.reload} />
       ) : null}
-      {keys === undefined && props.passkeys.failed === null ? <Loader /> : null}
+      {loading ? <Loader /> : null}
       <ul className={ROWS}>
         {(keys ?? []).map((key) => (
           <ListRow
@@ -180,13 +201,7 @@ export function SecurityStep(props: {
           }
         />
       </ul>
-      <Button
-        kind="secondary"
-        inactive={pass.state.busy}
-        onClick={() => void add()}
-      >
-        Add a passkey
-      </Button>
+      {none || loading ? null : addButton}
     </Frame>
   );
 }

@@ -11,7 +11,7 @@ import type {
   RegistrationResponseJSON,
 } from "@simplewebauthn/server";
 
-export type Algorithm = "ES256" | "EdDSA" | "RS256";
+export type Algorithm = "ES256" | "ES384" | "EdDSA" | "RS256";
 
 export interface CeremonyOptions {
   origin: string;
@@ -80,6 +80,17 @@ function coseKey(algorithm: Algorithm, publicKey: KeyObject): Buffer {
       ]),
     );
   }
+  if (algorithm === "ES384") {
+    return cbor(
+      new Map<number, Cbor>([
+        [1, 2],
+        [3, -35],
+        [-1, 2],
+        [-2, bytes(jwk.x)],
+        [-3, bytes(jwk.y)],
+      ]),
+    );
+  }
   if (algorithm === "EdDSA") {
     return cbor(
       new Map<number, Cbor>([
@@ -104,6 +115,9 @@ function keyPair(algorithm: Algorithm) {
   if (algorithm === "ES256") {
     return generateKeyPairSync("ec", { namedCurve: "P-256" });
   }
+  if (algorithm === "ES384") {
+    return generateKeyPairSync("ec", { namedCurve: "P-384" });
+  }
   if (algorithm === "EdDSA") return generateKeyPairSync("ed25519");
   return generateKeyPairSync("rsa", { modulusLength: 2048 });
 }
@@ -115,6 +129,9 @@ function signature(
 ): Buffer {
   if (algorithm === "ES256") {
     return sign("sha256", data, { key: privateKey, dsaEncoding: "der" });
+  }
+  if (algorithm === "ES384") {
+    return sign("sha384", data, { key: privateKey, dsaEncoding: "der" });
   }
   if (algorithm === "EdDSA") return sign(null, data, privateKey);
   return sign("sha256", data, privateKey);

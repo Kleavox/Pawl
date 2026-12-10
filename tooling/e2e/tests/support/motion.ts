@@ -1,5 +1,5 @@
 import { test as base, expect, type Page } from "@playwright/test";
-import { EASE } from "@pawl/ui/motion";
+import { DUR, EASE } from "@pawl/ui/motion";
 
 export type Ease = keyof typeof EASE | "linear";
 
@@ -20,6 +20,7 @@ export interface Spec {
   span: readonly [delay: number, duration: number];
   ease: Ease;
   must: boolean;
+  late?: number;
 }
 
 export type Table = Record<string, readonly Spec[]>;
@@ -45,6 +46,12 @@ export const at = (span: Spec["span"], ease: Ease = "linear"): Spec => ({
   must: false,
 });
 
+export const late = (
+  span: Spec["span"],
+  by: number,
+  ease: Ease = "linear",
+): Spec => ({ span, ease, must: false, late: by });
+
 export const must = (span: Spec["span"], ease: Ease = "linear"): Spec => ({
   span,
   ease,
@@ -62,17 +69,57 @@ export function merge(...tables: Table[]): Table {
 }
 
 const runs = (record: Recorded, spec: Spec): boolean =>
-  record.delay === spec.span[0] &&
+  record.delay >= spec.span[0] &&
+  record.delay <= spec.span[0] + (spec.late ?? 0) &&
   record.duration === spec.span[1] &&
   sameEase(record.easing, spec.ease);
 
 const WHEELS = ["wheel", "egg-wheel", "egg-spin"];
 const PAWLS = ["pawl", "pawl-lift", "pawl-drop", "tap", "sign", "egg-pawl"];
 
-export function following(table: Table): Table {
+function driven(table: Table): Table {
+  const more: Record<string, Spec[]> = {};
+  const add = (id: string, spec: Spec): void => {
+    (more[id] ??= []).push(spec);
+  };
+  for (const id of WHEELS) {
+    for (const { span } of table[id] ?? []) {
+      const fall = at([span[0] + span[1], DUR.tick]);
+      add(`${id}-ride`, at(span));
+      add(`${id}-yield`, at(span));
+      add(`${id}-yield`, at([0, span[0] + span[1]]));
+      add(`${id}-fall`, fall);
+      add(`${id}-fall-yield`, fall);
+    }
+  }
+  for (const id of PAWLS) {
+    for (const { span } of table[id] ?? []) add(`${id}-yield`, at(span));
+  }
+  return more;
+}
+
+export function following(bars: Table): Table {
+  const table = merge(bars, driven(bars));
   const mirror = (ids: readonly string[]): Spec[] =>
     ids.flatMap((id) => table[id] ?? []);
-  return { ...table, train: mirror(WHEELS), spring: mirror(PAWLS) };
+  const wheel = mirror([
+    ...WHEELS,
+    ...WHEELS.flatMap((id) => [`${id}-yield`, `${id}-fall-yield`]),
+    ...PAWLS.map((id) => `${id}-yield`),
+  ]);
+  const pawl = mirror([
+    ...PAWLS,
+    ...WHEELS.flatMap((id) => [`${id}-ride`, `${id}-fall`]),
+  ]);
+  return {
+    ...table,
+    train: wheel,
+    spring: pawl,
+    "detail-wheel": wheel,
+    "detail-pawl": pawl,
+    "edge-pawl": pawl.map((spec) => ({ ...spec, ease: "linear" })),
+    note: pawl.map((spec) => ({ ...spec, ease: "linear", must: false })),
+  };
 }
 
 export function missing(seen: readonly Recorded[], table: Table): string[] {

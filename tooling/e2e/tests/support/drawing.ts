@@ -98,9 +98,9 @@ export async function startSampling(page: Page): Promise<void> {
     };
     box.samples = samples;
     box.sampling = true;
-    const tick = (): void => {
+    const tick = (frame: number): void => {
       samples.push({
-        t: performance.now(),
+        t: frame,
         transform: getComputedStyle(layer).transform,
         framing: document.documentElement.dataset.framing ?? "",
       });

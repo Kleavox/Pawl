@@ -1073,6 +1073,54 @@ describe("X5 · add a passkey, once", () => {
     expect(view("engaged")).toBeVisible();
   });
 
+  it("is offered after a code sign-in whose answer was lost but whose session is open", async () => {
+    vi.mocked(verifyOtpCode).mockRejectedValue(
+      new ApiError("No connection. Try again.", 0, "offline"),
+    );
+    serve({ "/api/session": { authenticated: true, user: USER } });
+    renderPass({ view: "code", email: "a@b.test" });
+    await userEvent.keyboard("123456");
+    await waitFor(() => expect(view("offer")).toBeVisible());
+    expect(departTo).not.toHaveBeenCalled();
+  });
+
+  it("is not offered after a new key's username is picked", async () => {
+    serve({ "/api/account/setup": { ok: true, user: USER } });
+    renderPass({ view: "welcome-key" }, { user: { ...USER, username: null } });
+    await userEvent.click(screen.getByRole("button", { name: "Skip" }));
+    await waitFor(() => expect(view("engaged")).toBeVisible());
+    expect(view("offer")).not.toBeVisible();
+    expect(departTo).toHaveBeenCalledExactlyOnceWith(RETURN_TO, 240);
+  });
+
+  it.each(["google", "github"])(
+    "is not offered after a %s sign-in",
+    async (provider) => {
+      sessionStorage.setItem(
+        "pawl.away",
+        JSON.stringify({ provider, at: Date.now() }),
+      );
+      serve({ "/api/session": { authenticated: true, user: USER } });
+      draw(<KeyPage siteName="Fixture" />);
+      await waitFor(() => expect(view("engaged")).toBeVisible());
+      expect(view("offer")).not.toBeVisible();
+      expect(departTo).toHaveBeenCalledOnce();
+    },
+  );
+
+  it("is not offered when an app asked the person to sign in again", async () => {
+    flags.returnTo = `${RETURN_TO}&pawl_reauth=1.mac`;
+    window.history.replaceState(
+      null,
+      "",
+      `/?returnTo=${encodeURIComponent(flags.returnTo)}&reauth=1`,
+    );
+    await signInByCode();
+    await waitFor(() => expect(departTo).toHaveBeenCalledOnce());
+    expect(view("offer")).not.toBeVisible();
+    expect(localStorage.getItem(OFFER_KEY)).toBeNull();
+  });
+
   it("is not offered within thirty days of Not now", async () => {
     localStorage.setItem(
       OFFER_KEY,

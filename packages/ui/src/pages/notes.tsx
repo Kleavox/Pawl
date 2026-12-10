@@ -2,6 +2,12 @@ import type { ReactNode } from "react";
 
 export const EFFECTIVE = { long: "10 December 2026", short: "10 DEC 2026" };
 
+export const AGREEMENT = {
+  before: (host: string): string =>
+    `By making a key or signing in at ${host}, you accept these terms and the `,
+  link: "privacy note",
+};
+
 export interface NotesFacts {
   root: string;
   host: string;
@@ -884,9 +890,9 @@ export function Terms(props: NotesFacts): ReactNode {
       <Tolerances />
       <Clause n={1} title="Agreement">
         <Sub at="1.1">
-          {`By making a key or signing in at ${host}, you accept these terms and the `}
+          {AGREEMENT.before(host)}
           <a href="/privacy" className="underline">
-            privacy note
+            {AGREEMENT.link}
           </a>
           . If you do not accept them, do not use Pawl.
         </Sub>

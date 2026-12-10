@@ -6,3 +6,19 @@
 
 /fonts/*
   Cache-Control: public, max-age=86400
+
+/favicon.svg
+  Cross-Origin-Resource-Policy: cross-origin
+  Cache-Control: public, max-age=604800
+
+/icon-120.png
+  Cross-Origin-Resource-Policy: cross-origin
+  Cache-Control: public, max-age=604800
+
+/icon-192.png
+  Cross-Origin-Resource-Policy: cross-origin
+  Cache-Control: public, max-age=604800
+
+/icon-512.png
+  Cross-Origin-Resource-Policy: cross-origin
+  Cache-Control: public, max-age=604800

@@ -1,18 +1,23 @@
-import { transformFor } from "@pawl/ui";
+import { BACKLASH_DEG, NOSE_CLEAR, transformFor } from "@pawl/ui";
 import { EASE } from "@pawl/ui/motion";
 import { act, fireEvent, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { degreesOf, restAngle } from "../motion/parts";
+import { release } from "../motion";
+import { degreesOf, restAngle, setAngle, stepping } from "../motion/parts";
+import { sceneOf } from "../motion/scene";
+import { overlap, worstPose } from "../motion/sweep-kit";
 import { play } from "../sound";
 import { isAprilFirst } from "./april";
 import {
   aim,
   at,
+  cutting,
   drag,
   fakeAnimate,
   key,
   made,
+  type Made,
   mount,
   ofId,
   pawl,
@@ -34,6 +39,7 @@ const VIEWPORT = { width: window.innerWidth, height: window.innerHeight };
 beforeEach(() => {
   vi.useFakeTimers({ now: new Date(2026, 5, 15, 12, 0, 0) });
   fakeAnimate();
+  cutting.atPeak = false;
   reset();
   localStorage.clear();
   sessionStorage.clear();
@@ -54,8 +60,8 @@ const train = (): HTMLElement[] => [
 ];
 const spring = (): Element => document.querySelector('[data-part="spring"]')!;
 const ratioOf = (el: Element): number => Number(el.getAttribute("data-ratio"));
-const turnsOf = (el: Element): number[] =>
-  made
+const turnsOf = (el: Element, from: readonly Made[] = made): number[] =>
+  from
     .filter((each) => each.el === el)
     .flatMap((each) =>
       each.keys.map((frame) => degreesOf(String(frame.transform))!),
@@ -667,6 +673,11 @@ describe("E2 · turning the wheel by hand", () => {
       "rotate(15deg)",
     ]);
     expect(snaps[0]!.opts).toMatchObject({ duration: 80, easing: EASE.click });
+    const fall = ofId("egg-wheel-fall")[0]!;
+    const landing = Number(fall.opts.delay) + Number(fall.opts.duration);
+    wait(landing - 1);
+    expect(vi.mocked(play)).not.toHaveBeenCalledWith("click");
+    wait(1);
     expect(vi.mocked(play)).toHaveBeenCalledWith("click");
     expect(hubText()).toBe("TEETH1/24");
     expect(wheel().getAttribute("data-angle")).toBe("15");
@@ -678,13 +689,14 @@ describe("E2 · turning the wheel by hand", () => {
     drag(-90, -90 + 7.5, 7.5);
     const [snap] = ofId("egg-wheel");
     expect(train()).toHaveLength(4);
-    expect(ofId("train")).toHaveLength(4);
+    const turning = made.filter((each) => each.opts.composite !== "add");
+    expect(turning.filter((each) => each.id() === "train")).toHaveLength(4);
     for (const el of train()) {
-      const [step, ...more] = made.filter((each) => each.el === el);
+      const [step, ...more] = turning.filter((each) => each.el === el);
       expect(more).toEqual([]);
       expect(step!.id()).toBe("train");
       expect(step!.opts).toEqual(snap!.opts);
-      const [from, to] = turnsOf(el);
+      const [from, to] = turnsOf(el, turning);
       expect(from).toBeCloseTo(0, 9);
       expect(to).toBeCloseTo(ratioOf(el) * 15, 9);
     }
@@ -699,13 +711,15 @@ describe("E2 · turning the wheel by hand", () => {
     fireEvent.pointerMove(document, at(-90 + 11));
     fireEvent.pointerUp(document);
     const [, knock] = ofId("egg-wheel");
-    expect(
-      knock!.keys.map((frame) => degreesOf(String(frame.transform))),
-    ).toEqual([12, 15]);
+    const [from, to] = knock!.keys.map((frame) =>
+      degreesOf(String(frame.transform)),
+    );
+    expect(from).toBeCloseTo(15 - BACKLASH_DEG, 9);
+    expect(to).toBe(15);
     for (const el of train()) {
-      const [from, to] = turnsOf(el).slice(-2);
-      expect(from).toBeCloseTo(ratioOf(el) * 12, 9);
-      expect(to).toBeCloseTo(ratioOf(el) * 15, 9);
+      const [back, home] = turnsOf(el).slice(-2);
+      expect(back).toBeCloseTo(ratioOf(el) * (15 - BACKLASH_DEG), 9);
+      expect(home).toBeCloseTo(ratioOf(el) * 15, 9);
     }
   });
 
@@ -792,27 +806,99 @@ describe("E2 · turning the wheel by hand", () => {
   });
 });
 
+describe("E2 · the pawl rides each tooth and drops back", () => {
+  it("rides each tooth to the tip and no higher, falls into every gap and seats again, for three turns", () => {
+    mount();
+    aim();
+    cutting.atPeak = true;
+    drag(-90, -90 + 72 * 15, 7.5);
+    expect(ofId("egg-wheel")).toHaveLength(72);
+    const rides = ofId("egg-wheel-ride");
+    const falls = ofId("egg-wheel-fall");
+    expect(rides).toHaveLength(72);
+    expect(falls).toHaveLength(72);
+    const leaf = ratioOf(spring());
+    const sags = made.filter((each) => each.el === spring());
+    expect(sags).toHaveLength(144);
+    for (const [one, top] of [
+      [rides, NOSE_CLEAR],
+      [falls, NOSE_CLEAR],
+      [sags, NOSE_CLEAR * leaf],
+    ] as const) {
+      for (const each of one) {
+        const turns = each.keys.map((frame) =>
+          degreesOf(String(frame.transform))!,
+        );
+        expect(Math.max(...turns)).toBeCloseTo(top, 9);
+        for (const turn of turns) {
+          expect(turn).toBeGreaterThanOrEqual(-1e-9);
+          expect(turn).toBeLessThanOrEqual(top + 1e-9);
+        }
+      }
+    }
+    for (const fall of falls) {
+      expect(degreesOf(String(fall.keys.at(-1)!.transform))).toBeCloseTo(0, 9);
+    }
+    expect(restAngle(pawl())).toBe(0);
+  });
+
+  it("leaves the pawl and the spring alone while a lifted pawl lets the wheel run", () => {
+    mount();
+    aim();
+    cutting.atPeak = true;
+    setAngle(pawl(), 24);
+    made.length = 0;
+    drag(-90, -90 + 72 * 15, 7.5);
+    expect(made.filter((each) => each.el === pawl())).toHaveLength(0);
+    expect(made.filter((each) => each.el === spring())).toHaveLength(0);
+    expect(degreesOf((pawl() as HTMLElement).style.transform)).toBe(24);
+    expect(restAngle(wheel())).toBeCloseTo(72 * 15, 6);
+  });
+});
+
 describe("E3 · turning it backwards", () => {
-  it("gives 3 degrees, knocks back to the same angle, and nods the pawl", () => {
+  it("gives only the backlash and knocks back to the same angle, the pawl riding nothing", () => {
     mount();
     aim();
     const home = restAngle(wheel());
     drag(-90, -120, 5);
     const knocks = ofId("egg-wheel");
     expect(knocks).toHaveLength(1);
-    expect(knocks[0]!.keys.map((frame) => frame.transform)).toEqual([
-      "rotate(-3deg)",
-      "rotate(0deg)",
-    ]);
+    const [from, to] = knocks[0]!.keys.map((frame) =>
+      degreesOf(String(frame.transform)),
+    );
+    expect(from).toBeCloseTo(-BACKLASH_DEG, 9);
+    expect(to).toBe(0);
     expect(knocks[0]!.opts).toMatchObject({ duration: 120, easing: EASE.in });
     expect(restAngle(wheel())).toBe(home);
-    const nod = ofId("egg-pawl")[0]!;
-    expect(nod.keys.map((frame) => frame.transform)).toEqual([
-      "rotate(0deg)",
-      "rotate(2deg)",
-      "rotate(0deg)",
-    ]);
+    expect(made.filter((each) => each.el === pawl())).toHaveLength(0);
     expect(hubText()).toBe("TEETHNO");
+  });
+
+  it("never drives a locking face into the pawl, however far the finger pulls back", () => {
+    mount();
+    aim();
+    drag(-90, -180, 5);
+    const knocks = ofId("egg-wheel");
+    expect(knocks).toHaveLength(1);
+    const worst = worstPose(
+      made,
+      { wheel: wheel(), pawl: pawl() },
+      { wheel: 0, pawl: 0 },
+    );
+    expect(worst.overlap, JSON.stringify(worst)).toBeLessThanOrEqual(0.25);
+  });
+
+  it("stops at the face of the tooth behind when the wheel stands between seats", () => {
+    mount();
+    aim();
+    setAngle(wheel(), 2.5);
+    drag(-90, -120, 5);
+    const [from, to] = ofId("egg-wheel")[0]!.keys.map((frame) =>
+      degreesOf(String(frame.transform)),
+    );
+    expect(from).toBeCloseTo(2.5 - Math.min(2.5 + BACKLASH_DEG, 3), 9);
+    expect(to).toBe(2.5);
   });
 
   it("says its line once per page, and takes it away after 2.5 s", () => {
@@ -841,6 +927,111 @@ describe("E3 · turning it backwards", () => {
     fireEvent.pointerMove(document, { clientX: 500, clientY: 400 });
     fireEvent.pointerUp(document);
     expect(wheel().getAttribute("data-angle")).toBe("15");
+  });
+});
+
+describe("E3 · a lifted pawl leaves the wheel free", () => {
+  it("refuses a drag while the release is still lifting the pawl, then lets the wheel run", () => {
+    mount({ busy: stepping });
+    aim();
+    release(
+      sceneOf(document.querySelector("[data-camera]")!, "methods", "methods"),
+    );
+    expect(restAngle(pawl())).toBeGreaterThan(NOSE_CLEAR);
+    expect(stepping()).toBe(true);
+    const home = restAngle(wheel());
+    made.length = 0;
+    drag(-90, -50, 5);
+    expect(restAngle(wheel())).toBe(home);
+    expect(made.filter((each) => each.el === wheel())).toHaveLength(0);
+    for (let guard = 0; stepping() && guard < 200; guard += 1) wait(500);
+    expect(stepping()).toBe(false);
+    drag(-90, -50, 5);
+    expect(restAngle(wheel())).toBeCloseTo(home + 40, 9);
+  });
+
+  const lifted = (lift = 24): void => {
+    setAngle(pawl(), lift);
+    made.length = 0;
+  };
+
+  it("turns the wheel with the finger, forwards, with no nod, no click and no count", () => {
+    mount();
+    aim();
+    lifted();
+    drag(-90, -90 + 40, 5);
+    expect(restAngle(wheel())).toBeCloseTo(40, 9);
+    expect(ofId("egg-pawl")).toHaveLength(0);
+    expect(made.filter((each) => each.el === pawl())).toHaveLength(0);
+    expect(vi.mocked(play)).not.toHaveBeenCalled();
+    expect(hubText()).toBe("TOOTH01/03");
+  });
+
+  it("turns it backwards just as freely, with no stop, no knock and no thunk", () => {
+    mount();
+    aim();
+    lifted();
+    drag(-90, -90 - 50, 5);
+    expect(restAngle(wheel())).toBeCloseTo(-50, 9);
+    expect(ofId("egg-wheel")).toHaveLength(0);
+    expect(ofId("egg-pawl")).toHaveLength(0);
+    expect(vi.mocked(play)).not.toHaveBeenCalled();
+    expect(callout()).toBeNull();
+    expect(hubText()).toBe("TOOTH01/03");
+  });
+
+  it("takes the train and leaves the spring where the pawl is, both ways", () => {
+    mount();
+    aim();
+    lifted();
+    const target = wheel().querySelector("path")!;
+    fireEvent.pointerDown(target, { button: 0, ...at(-90) });
+    fireEvent.pointerMove(document, at(-90 + 33));
+    for (const el of train()) {
+      expect(degreesOf(el.style.transform)).toBeCloseTo(ratioOf(el) * 33, 9);
+    }
+    fireEvent.pointerMove(document, at(-90 - 21));
+    fireEvent.pointerUp(document);
+    for (const el of train()) {
+      expect(degreesOf(el.style.transform)).toBeCloseTo(ratioOf(el) * -21, 9);
+    }
+    expect(degreesOf((spring() as HTMLElement).style.transform)).toBeCloseTo(
+      ratioOf(spring()) * 24,
+      9,
+    );
+  });
+
+  it("lets go of the wheel when the pawl comes down mid-drag, so a pull back never cuts a tooth", () => {
+    mount();
+    aim();
+    lifted();
+    const target = wheel().querySelector("path")!;
+    fireEvent.pointerDown(target, { button: 0, ...at(-90) });
+    fireEvent.pointerMove(document, at(-90 + 30));
+    expect(restAngle(wheel())).toBeCloseTo(30, 9);
+    setAngle(pawl(), 0);
+    fireEvent.pointerMove(document, at(-90 - 50));
+    fireEvent.pointerMove(document, at(-90 - 80));
+    fireEvent.pointerUp(document);
+    expect(restAngle(wheel())).toBeCloseTo(30, 9);
+    expect(overlap(restAngle(wheel()), restAngle(pawl()))).toBeLessThanOrEqual(
+      0.25,
+    );
+    expect(ofId("egg-wheel")).toHaveLength(0);
+  });
+
+  it("is free once the nose clears the tip circle, and held while it does not", () => {
+    mount();
+    aim();
+    lifted(20);
+    drag(-90, -120, 5);
+    expect(ofId("egg-wheel")).toHaveLength(0);
+    expect(restAngle(wheel())).toBeCloseTo(-30, 9);
+    setAngle(wheel(), 0);
+    lifted(6);
+    drag(-90, -120, 5);
+    expect(ofId("egg-wheel")).toHaveLength(1);
+    expect(restAngle(wheel())).toBe(0);
   });
 });
 
@@ -1140,6 +1331,8 @@ describe("E7 · the Konami code", () => {
     expect(vi.mocked(play)).toHaveBeenCalledWith("whirr");
     wait(1400);
     expect(vi.mocked(play)).toHaveBeenCalledWith("thud");
+    expect(vi.mocked(play)).not.toHaveBeenCalledWith("click");
+    wait(60);
     expect(vi.mocked(play)).toHaveBeenCalledWith("click");
   });
 

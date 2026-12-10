@@ -7,13 +7,10 @@ import {
   sound,
   within,
   DIGIT,
-  RIDE,
   TOOTH,
   type MotionParts,
   type Span,
 } from "./parts";
-
-const LAST = 5;
 
 const cellsOf = (parts: MotionParts): Element[] => [
   ...within(parts).querySelectorAll('[data-part="cell"]'),
@@ -35,40 +32,26 @@ export function digit(parts: MotionParts, index: number): Animation[] {
   const cell = cellsOf(parts)[index];
   const animations = [
     ...(cell ? [pop(cell, bars.pop)] : []),
-    wheel.by(DIGIT, bars.wheel, "click", "wheel"),
+    wheel.by(DIGIT, bars.wheel, "click", "wheel", "click"),
   ];
   sound(parts.wheel, "tick");
-  if (index === LAST) {
-    const pawl = rotor(parts.pawl);
-    animations.push(pawl.kick(RIDE, bars.pawl, "linear", "pawl"));
-    sound(parts.pawl, "click", bars.click);
-  }
   return animations;
 }
 
 export function backspace(parts: MotionParts): Animation[] {
   begin();
   const bars = BAR.backspace;
-  const wheel = rotor(parts.wheel);
-  const pawl = rotor(parts.pawl);
-  return [
-    pawl.by(RIDE, bars.lift, "out", "pawl-lift"),
-    wheel.by(-DIGIT, bars.wheel, "linear", "wheel"),
-    pawl.by(-RIDE, bars.drop, "linear", "pawl-drop"),
-  ];
+  return [rotor(parts.wheel).by(-DIGIT, bars.wheel, "linear", "wheel")];
 }
 
 export function pasteWind(parts: MotionParts): Animation[] {
   begin();
   const bars = BAR.paste;
   const wheel = rotor(parts.wheel);
-  const pawl = rotor(parts.pawl);
   const into = ((wheel.rest % TOOTH) + TOOTH) % TOOTH;
   const animations = [
     ...cellsOf(parts).map((cell, at) => pop(cell, [CELL_GAP * at, DUR.flick])),
-    wheel.by(TOOTH - into, bars.wheel, "click", "wheel"),
-    pawl.kick(RIDE, bars.pawl, "linear", "pawl"),
+    wheel.by(TOOTH - into, bars.wheel, "click", "wheel", "click"),
   ];
-  sound(parts.pawl, "click", bars.click);
   return animations;
 }

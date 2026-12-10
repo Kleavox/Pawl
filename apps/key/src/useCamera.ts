@@ -57,7 +57,7 @@ function glide(parts: MotionParts, from: Pose, to: Pose): void {
   if (from.angle !== to.angle) setAngle(parts.wheel, to.angle);
 }
 
-function stepFor(from: Pose, to: Pose): Step | null {
+export function stepFor(from: Pose, to: Pose): Step | null {
   const a = from.view;
   const b = to.view;
   if (b === "engaged") {
@@ -65,7 +65,6 @@ function stepFor(from: Pose, to: Pose): Step | null {
       const passkey = to.passkey === true;
       if (a === "code") setAngle(parts.wheel, from.angle);
       if (a === "loading") setAngle(parts.wheel, LAST_TOOTH);
-      if (a === "passkey") setAngle(parts.pawl, 0);
       if (a === "loading" && restAngle(parts.pawl) > 0) {
         lower(parts);
         later(

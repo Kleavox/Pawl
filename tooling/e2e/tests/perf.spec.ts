@@ -213,3 +213,47 @@ test("at 4x CPU on a phone: the release stays inside the frame budget", async ({
     await still(page);
   });
 });
+
+test.describe("on a desktop", () => {
+  test.use({ viewport: { width: 1440, height: 900 } });
+
+  test("at 4x CPU on 1440 x 900: every glide of explore, between any two stops, stays inside the frame budget", async ({
+    page,
+  }) => {
+    test.setTimeout(240_000);
+    await throttled(page);
+    const long = await watchLong(page);
+    await page.goto(`${PROVIDER}/`);
+    await expect(view(page, "methods")).toBeVisible({ timeout: 60_000 });
+    await still(page);
+    const stops = page.getByRole("navigation", { name: "Views on the sheet" });
+
+    await worstSince(page, long, "entering explore", async () => {
+      await page.getByRole("button", { name: "View sheet" }).click();
+      await expect(stops).toBeVisible();
+      await still(page);
+    });
+    for (const name of [
+      "MAIN VIEW",
+      "DETAIL D",
+      "VIEW X",
+      "PARTS LIST",
+      "SECTION C–C",
+      "NOTES",
+      "DETAIL A",
+      "REVISIONS",
+      "DETAIL B",
+      "WHOLE SHEET",
+    ]) {
+      await worstSince(page, long, `the glide to ${name}`, async () => {
+        await stops.getByRole("button", { name, exact: true }).click();
+        await still(page);
+      });
+    }
+    await worstSince(page, long, "leaving explore", async () => {
+      await page.getByRole("button", { name: "Back to sign-in" }).click();
+      await expect(view(page, "methods")).toBeVisible();
+      await still(page);
+    });
+  });
+});

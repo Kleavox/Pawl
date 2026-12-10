@@ -22,7 +22,12 @@ export function PartsList(): ReactNode {
       aria-hidden="true"
       className="pointer-events-none"
     >
-      <text x={x} y={y - title} className="type-label fill-ink-strong">
+      <text
+        data-stop="PARTS"
+        x={x}
+        y={y - title}
+        className="type-label fill-ink-strong"
+      >
         PARTS LIST
       </text>
       {ROWS.map((cells, at) => (

@@ -8,10 +8,11 @@ publish.workspace = true
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-argon2.workspace = true
+argon2 = { workspace = true, features = ["alloc"] }
 wasm-bindgen.workspace = true
 
 [dev-dependencies]
+sha2.workspace = true
 wasm-bindgen-test.workspace = true
 
 [package.metadata.wasm-pack.profile.release]

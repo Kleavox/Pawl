@@ -97,6 +97,55 @@ export async function wheelTurn(page: Page): Promise<number> {
   });
 }
 
+export interface Turned {
+  t: number;
+  wheel: number;
+  pawl: number;
+  detail: number;
+  gear: number;
+  pinion: number;
+  drive: number;
+}
+
+export async function startTurning(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    const angle = (selector: string): number => {
+      const css = getComputedStyle(document.querySelector(selector)!).transform;
+      const matrix = /^matrix\(([^)]+)\)$/u.exec(css);
+      if (matrix === null) return 0;
+      const [a = 0, b = 0] = matrix[1]!.split(",").map(Number);
+      return (Math.atan2(b, a) * 180) / Math.PI;
+    };
+    const box = window as unknown as { turned: Turned[]; turning: boolean };
+    box.turned = [];
+    box.turning = true;
+    const tick = (t: number): void => {
+      box.turned.push({
+        t,
+        wheel: angle('[data-part="wheel"]'),
+        pawl: angle('[data-part="pawl"]'),
+        detail: angle('[data-part="detail-wheel"]'),
+        gear: angle('[data-part="train"][data-name="gear-4"]'),
+        pinion: angle('[data-part="train"][data-name="pinion-5"]'),
+        drive: angle('[data-part="train"][data-name="drive-6"]'),
+      });
+      if (box.turning) requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  });
+}
+
+export async function stopTurning(page: Page): Promise<Turned[]> {
+  return page.evaluate(() => {
+    const box = window as unknown as { turned: Turned[]; turning: boolean };
+    box.turning = false;
+    return box.turned.slice();
+  });
+}
+
+export const apartBy = (from: number, to: number): number =>
+  ((((to - from) % 360) + 540) % 360) - 180;
+
 export async function hubText(page: Page): Promise<string> {
   return (
     (await page.locator('[data-part="hub-bottom"]').first().textContent()) ?? ""

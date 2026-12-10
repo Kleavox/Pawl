@@ -66,7 +66,19 @@ function WorldPage(props: WorldPageProps): ReactNode {
         <meta name="viewport" content="width=device-width, initial-scale=1" />
         <meta name="robots" content="noindex" />
         <meta name="theme-color" content="#efebe2" />
-        <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+        <link
+          rel="icon"
+          type="image/png"
+          sizes="192x192"
+          href="/icon-192.png"
+        />
+        <link
+          rel="icon"
+          type="image/png"
+          sizes="512x512"
+          href="/icon-512.png"
+        />
+        <link rel="icon" type="image/svg+xml" sizes="any" href="/favicon.svg" />
         {props.refresh === undefined ? null : (
           <meta httpEquiv="refresh" content={props.refresh} />
         )}

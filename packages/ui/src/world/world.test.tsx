@@ -5,18 +5,25 @@ import type { ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 
+import { DUR, EASE } from "../motion";
 import { PAGE_CSS } from "../page-css";
 import { Detail } from "./Detail";
 import {
+  BACKLASH_DEG,
+  backlash,
   CALLOUT,
   CRANK,
+  CUT,
   crankOf,
   crossPath,
   DETAIL,
   DETAIL_D,
   DETAIL_N,
   DETAIL_TABLE,
+  camTables,
+  engaged,
   EDGE_VIEW,
+  fits,
   FRAME_LUG,
   GEAR_DETAILS,
   type Gear,
@@ -29,13 +36,17 @@ import {
   involute,
   ITEM_BALLOONS,
   MARK,
+  NOSE_CLEAR,
   NOTES,
   outlineOf,
   PARTS_LIST,
   PAWL_BOX,
+  PAWL_LIFT_SCALE,
   PAWL_PIVOT,
   PAWL_SHAPE,
   PAWL_TIP,
+  pawlOutline,
+  pawlReach,
   type Point,
   POINTER_D,
   ratchetPath,
@@ -50,6 +61,8 @@ import {
   WHEEL_PATH,
   WORLD,
 } from "./geometry";
+import { RIDE, YIELD } from "./cam";
+import { dropAt, rideAt, yieldAt } from "./ride";
 import { World, type WorldProps } from "./World";
 
 const TITLE = {
@@ -254,10 +267,17 @@ describe("the brand mark and the favicon", () => {
       `${MARK.hub.cx} ${MARK.hub.cy} ${MARK.hub.r}`,
       MARK.pawl,
       `${MARK.pin.cx} ${MARK.pin.cy} ${MARK.pin.r}`,
+      `${MARK.dot.cx} ${MARK.dot.cy} ${MARK.dot.r}`,
     ]);
+    expect(favicon).toContain(
+      `<circle cx="${MARK.hub.cx}" cy="${MARK.hub.cy}" r="${MARK.hub.r}" fill="none" stroke="${token("ink-strong")}" stroke-width="${MARK.wheelStroke}"/>`,
+    );
+    expect(favicon).toContain(
+      `<circle cx="${MARK.pin.cx}" cy="${MARK.pin.cy}" r="${MARK.pin.r}" fill="${token("signal-base")}" stroke="${token("ink-strong")}" stroke-width="${MARK.pawlStroke}"/>`,
+    );
   });
 
-  it("draws the favicon's four shapes in the header, as high as the brand, in theme classes", () => {
+  it("draws the favicon's five shapes in the header, as high as the brand, in theme classes", () => {
     const brand = part(drawn(), "brand");
     const nodes = [...brand.querySelectorAll("path, circle")];
     expect(
@@ -274,9 +294,13 @@ describe("the brand mark and the favicon", () => {
       `translate(${x} ${y}) scale(${h / MARK.size})`,
     );
     expect(nodes[0]).toHaveClass("fill-paper-raised", "stroke-ink-strong");
-    expect(nodes[1]).toHaveClass("fill-ink-strong");
+    expect(nodes[1]).toHaveClass("fill-none", "stroke-ink-strong");
+    expect(nodes[1]).toHaveAttribute("stroke-width", `${MARK.wheelStroke}`);
     expect(nodes[2]).toHaveClass("fill-signal-base", "stroke-ink-strong");
-    expect(nodes[3]).toHaveClass("fill-ink-strong");
+    expect(nodes[3]).toHaveClass("fill-signal-base", "stroke-ink-strong");
+    expect(nodes[3]).toHaveAttribute("stroke-width", `${MARK.pawlStroke}`);
+    expect(nodes[4]).toHaveClass("fill-ink-strong");
+    expect(nodes).toHaveLength(5);
     expect(brand.innerHTML).not.toMatch(/#[0-9a-f]{3,6}\b/iu);
     expect(brand.querySelector("text")).toHaveAttribute("x", `${x + h + 8}`);
   });
@@ -292,6 +316,32 @@ describe("World", () => {
     expect(root.querySelector("[data-world]")).not.toHaveAttribute(
       "data-framing",
     );
+  });
+
+  it("marks each view's label with the stop it names, as plain text with no control", () => {
+    const root = drawn();
+    const labels = [...root.querySelectorAll("[data-stop]")];
+    expect(
+      Object.fromEntries(
+        labels.map((el) => [el.getAttribute("data-stop"), el.textContent]),
+      ),
+    ).toEqual({
+      A: "DETAIL A",
+      B: "DETAIL B",
+      C: "SECTION C–C",
+      MAIN: "MAIN VIEW · SCALE 1 : 1",
+      X: "VIEW X",
+      D: "DETAIL D",
+      N: "NOTES",
+      PARTS: "PARTS LIST",
+      TABLE: "REVISIONS · RECENT SIGN-INS",
+    });
+    expect(labels).toHaveLength(9);
+    for (const label of labels) {
+      expect(label.tagName.toLowerCase()).toBe("text");
+      expect(label).not.toHaveAttribute("role");
+      expect(label).not.toHaveAttribute("tabindex");
+    }
   });
 
   it("holds no header and no footer element", () => {
@@ -672,6 +722,136 @@ describe("World", () => {
   });
 });
 
+describe("View X and section line C–C", () => {
+  type Box = { x: number; y: number; w: number; h: number };
+  const LETTER = { size: 26, step: 14.5 };
+  const LIFTS = [-8, 0, 4, NOSE_CLEAR, 12, 20, 24, 28];
+  const meets = (a: Box, b: Box): boolean =>
+    a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+  const num = (el: Element, name: string): number =>
+    Number(el.getAttribute(name));
+  const rise = (lift: number): number =>
+    PAWL_TIP.y - about(PAWL_TIP, PAWL_PIVOT, lift).y;
+  const slidOf = (el: Element): number => {
+    const found = /translateY\((-?[\d.e+-]+)px\)/u.exec(
+      el.getAttribute("style") ?? "",
+    );
+    expect(found, el.getAttribute("style") ?? "").not.toBeNull();
+    return Number(found![1]);
+  };
+  const plateAt = (lift: number): Box => {
+    const plate = part(drawn({ pawlLift: lift }), "edge-pawl");
+    return {
+      x: num(plate, "x"),
+      y: num(plate, "y") + slidOf(plate),
+      w: num(plate, "width"),
+      h: num(plate, "height"),
+    };
+  };
+  const viewX = (): Box => {
+    const { disc, boss, axis } = EDGE_VIEW;
+    const boxes: Box[] = [
+      disc,
+      boss,
+      { x: axis.x1, y: axis.y, w: axis.x2 - axis.x1, h: 0 },
+    ];
+    for (const lift of LIFTS) boxes.push(plateAt(lift));
+    const x = Math.min(...boxes.map((b) => b.x));
+    const y = Math.min(...boxes.map((b) => b.y));
+    return {
+      x,
+      y,
+      w: Math.max(...boxes.map((b) => b.x + b.w)) - x,
+      h: Math.max(...boxes.map((b) => b.y + b.h)) - y,
+    };
+  };
+
+  it("cuts at y 1110 still, through the whole wheel, and lets no line, bar, arrow or letter of it meet View X", () => {
+    expect(CUT.y).toBe(1110);
+    const cut = part(drawn(), "cut-plane");
+    const boxes: [string, Box][] = [];
+    for (const line of cut.querySelectorAll("line")) {
+      const half = num(line, "stroke-width") / 2;
+      const [x1, x2] = [num(line, "x1"), num(line, "x2")].sort((a, b) => a - b);
+      boxes.push([
+        `line ${x1}-${x2}`,
+        { x: x1!, y: num(line, "y1") - half, w: x2! - x1!, h: 2 * half },
+      ]);
+    }
+    for (const x of CUT.arrows) {
+      boxes.push([
+        `arrow ${x}`,
+        { x, y: CUT.y + CUT.arrow.dy, w: CUT.arrow.w, h: CUT.arrow.h },
+      ]);
+    }
+    for (const letter of cut.querySelectorAll("text")) {
+      boxes.push([
+        `letter ${num(letter, "x")}`,
+        {
+          x: num(letter, "x"),
+          y: num(letter, "y") - LETTER.size,
+          w: (letter.textContent ?? "").length * LETTER.step,
+          h: LETTER.size * 1.25,
+        },
+      ]);
+    }
+    expect(boxes).toHaveLength(2 + 2 + 2 + 1);
+    const view = viewX();
+    for (const [name, box] of boxes) {
+      expect(meets(box, view), `${name} over View X`).toBe(false);
+    }
+    const reach = Math.sqrt(WHEEL.tip ** 2 - (CUT.y - WHEEL.cy) ** 2);
+    expect(CUT.x1).toBeLessThan(WHEEL.cx - reach);
+    expect(CUT.ends[1]).toBeGreaterThan(WHEEL.cx + reach);
+    expect(CUT.x2).toBe(CUT.ends[1] + CUT.end);
+  });
+
+  it("draws the pawl's plate edge-on in View X, orange, sitting on the rim when seated", () => {
+    const root = drawn();
+    const plate = part(root, "edge-pawl");
+    expect(part(root, "edge-view")).toContainElement(plate);
+    expect(plate.tagName.toLowerCase()).toBe("rect");
+    expect(plate.getAttribute("class")).toContain("fill-signal-base");
+    expect(num(plate, "y") + num(plate, "height")).toBe(EDGE_VIEW.disc.y);
+    expect(num(plate, "height")).toBe(WHEEL.cy - WHEEL.tip - PAWL_BOX.y);
+    expect(num(plate, "x")).toBeGreaterThan(EDGE_VIEW.disc.x);
+    expect(num(plate, "x") + num(plate, "width")).toBeLessThan(
+      EDGE_VIEW.disc.x + EDGE_VIEW.disc.w,
+    );
+    expect(slidOf(plate)).toBe(0);
+  });
+
+  it("makes the plate a follower of the pawl that slides up by the lift scale times the sine of the lift", () => {
+    const plate = part(drawn({ pawlLift: 20 }), "edge-pawl");
+    expect(plate).toHaveAttribute("data-follows", "pawl");
+    expect(plate).toHaveAttribute("data-slide");
+    expect(plate).toHaveAttribute("data-ratio", String(-PAWL_LIFT_SCALE));
+    expect(plate.style.getPropertyValue("--ratio")).toBe(
+      String(-PAWL_LIFT_SCALE),
+    );
+    expect(plate.getAttribute("style")).not.toContain("rotate");
+    expect(slidOf(plate)).toBeCloseTo(
+      -PAWL_LIFT_SCALE * Math.sin((20 * Math.PI) / 180),
+      3,
+    );
+  });
+
+  it("derives the lift scale from the nose's real rise: exact where the nose clears the tip, within 3.1 units from -8 to 28 degrees", () => {
+    expect(
+      PAWL_LIFT_SCALE * Math.sin((NOSE_CLEAR * Math.PI) / 180),
+    ).toBeCloseTo(rise(NOSE_CLEAR), 9);
+    for (let lift = -8; lift <= 28; lift += 0.5) {
+      const slid = PAWL_LIFT_SCALE * Math.sin((lift * Math.PI) / 180);
+      expect(Math.abs(slid - rise(lift)), `at ${lift}`).toBeLessThan(3.1);
+    }
+    const clear = plateAt(NOSE_CLEAR);
+    expect(EDGE_VIEW.disc.y - (clear.y + clear.h)).toBeCloseTo(
+      rise(NOSE_CLEAR),
+      3,
+    );
+  });
+});
+
 describe("the section's hatch", () => {
   it("clips 45 degree lines to the rectangle and draws no zero-length segment", () => {
     const d = hatchPath({ x: 0, y: 0, w: 20, h: 10 }, 8);
@@ -836,6 +1016,215 @@ describe("the frame lug and the leaf spring", () => {
   });
 });
 
+function about(p: Pt, centre: Pt, degrees: number): Pt {
+  const turn = (degrees * Math.PI) / 180;
+  const dx = p.x - centre.x;
+  const dy = p.y - centre.y;
+  return {
+    x: centre.x + dx * Math.cos(turn) - dy * Math.sin(turn),
+    y: centre.y + dx * Math.sin(turn) + dy * Math.cos(turn),
+  };
+}
+
+function overlap(wheel: number, lift: number): number {
+  const polygon = wheelPolygon();
+  const pawl = outline(PAWL_SHAPE.body).map((p) => about(p, PAWL_PIVOT, lift));
+  let deepest = 0;
+  for (const p of pawl) {
+    const seen = about(p, HUB, -wheel);
+    if (enclosed(polygon, seen)) {
+      deepest = Math.max(deepest, toEdge(polygon, seen));
+    }
+  }
+  for (const corner of polygon) {
+    const seen = about(corner, HUB, wheel);
+    if (enclosed(pawl, seen)) deepest = Math.max(deepest, toEdge(pawl, seen));
+  }
+  return deepest;
+}
+
+describe("the backlash and the lifted pawl", () => {
+  it("lets the wheel back from its seat only until the locking face meets the nose", () => {
+    expect(BACKLASH_DEG).toBe(backlash());
+    expect(BACKLASH_DEG).toBeGreaterThan(0);
+    expect(BACKLASH_DEG).toBeLessThan(0.1);
+    for (let step = 0; step <= 20; step += 1) {
+      expect(overlap((-BACKLASH_DEG * step) / 20, 0)).toBeLessThanOrEqual(0.25);
+    }
+    expect(overlap(-BACKLASH_DEG - 0.1, 0)).toBeGreaterThan(0.25);
+  });
+
+  it("measures the room from wherever the wheel stands, a tooth apart", () => {
+    for (const seat of [-90, -15, 15, 345]) {
+      expect(backlash(seat)).toBeCloseTo(BACKLASH_DEG, 6);
+    }
+    expect(backlash(2.5)).toBeCloseTo(2.5 + BACKLASH_DEG, 6);
+    expect(backlash(7.5)).toBeCloseTo(7.5 + BACKLASH_DEG, 6);
+  });
+
+  it("frees the wheel once the pawl's nose has left the tip circle", () => {
+    expect(pawlReach(0)).toBeLessThan(WHEEL.tip);
+    expect(pawlReach(6)).toBeLessThan(WHEEL.tip);
+    for (const lift of [12, 20, 24]) {
+      expect(pawlReach(lift)).toBeGreaterThanOrEqual(WHEEL.tip);
+      expect(backlash(0, lift)).toBe(Infinity);
+      for (let wheel = -30; wheel <= 30; wheel += 0.5) {
+        expect(overlap(wheel, lift)).toBe(0);
+      }
+    }
+    expect(backlash(0, 6)).toBeLessThan(0.1);
+  });
+
+  it("is the drawn outline that it turns about the pivot", () => {
+    const drawn = outline(PAWL_SHAPE.body);
+    const lifted = pawlOutline(10);
+    for (const p of pawlOutline(0)) {
+      expect(drawn.some((q) => Math.hypot(p.x - q.x, p.y - q.y) < 1)).toBe(
+        true,
+      );
+    }
+    for (const [index, p] of pawlOutline(0).entries()) {
+      const q = about(p, PAWL_PIVOT, 10);
+      expect(lifted[index]!.x).toBeCloseTo(q.x, 9);
+      expect(lifted[index]!.y).toBeCloseTo(q.y, 9);
+    }
+  });
+});
+
+describe("the pawl as a follower of the teeth", () => {
+  it("clears the tip circle at the lift the nose reaches it, and not before", () => {
+    expect(pawlReach(NOSE_CLEAR)).toBeCloseTo(WHEEL.tip, 6);
+    expect(pawlReach(NOSE_CLEAR - 0.01)).toBeLessThan(WHEEL.tip);
+    expect(NOSE_CLEAR).toBeGreaterThan(6);
+    expect(NOSE_CLEAR).toBeLessThan(12);
+  });
+
+  it("reads the cam from tables built from the outline; pnpm --filter @pawl/ui cam rebuilds them", () => {
+    const built = camTables();
+    expect(RIDE).toEqual(built.ride);
+    expect(YIELD).toEqual(built.yield);
+  });
+
+  it("names the failure when no lift up to the clear one fits", () => {
+    expect(() => camTables(() => false)).toThrow(
+      expect.objectContaining({
+        name: "NoFit",
+        message: expect.stringContaining("pawl lift"),
+      }),
+    );
+    expect(() => camTables((_wheel, lift) => lift >= NOSE_CLEAR)).toThrow(
+      expect.objectContaining({
+        name: "NoFit",
+        message: expect.stringContaining("wheel turn (deg) up to one pitch"),
+      }),
+    );
+  });
+
+  it("rides the back of the tooth from the seat to the tip, never lower than it fits and never cutting it", () => {
+    expect(rideAt(0)).toBe(0);
+    expect(rideAt(-BACKLASH_DEG)).toBe(0);
+    expect(rideAt(15)).toBe(NOSE_CLEAR);
+    let last = 0;
+    for (let at = 0; at <= 15; at += 0.05) {
+      const lift = rideAt(at);
+      expect(lift).toBeGreaterThanOrEqual(last - 1e-9);
+      expect(lift).toBeLessThanOrEqual(NOSE_CLEAR);
+      expect(overlap(at, lift), `at ${at}`).toBeLessThanOrEqual(0.25);
+      if (lift > 0.1) {
+        expect(overlap(at, lift - 0.1), `under at ${at}`).toBeGreaterThan(0);
+      }
+      last = lift;
+    }
+  });
+
+  it("gives the wheel the turn the hooked face needs for the nose to lift off the seat", () => {
+    expect(yieldAt(0)).toBe(0);
+    expect(yieldAt(NOSE_CLEAR)).toBe(0);
+    expect(dropAt()).toBeGreaterThan(0.5);
+    expect(dropAt()).toBeLessThan(2);
+    for (let lift = 0.25; lift < NOSE_CLEAR; lift += 0.25) {
+      expect(yieldAt(lift)).toBeLessThanOrEqual(dropAt() + 1e-9);
+      expect(overlap(yieldAt(lift), lift), `lift ${lift}`).toBeLessThanOrEqual(
+        0.25,
+      );
+      if (lift >= 1 && lift <= NOSE_CLEAR - 1) {
+        expect(overlap(0, lift), `static at ${lift}`).toBeGreaterThan(0.25);
+      }
+    }
+  });
+
+  it("knows a fit as the drawn outlines do", () => {
+    expect(fits(0, 0)).toBe(true);
+    expect(fits(0, 2)).toBe(false);
+    expect(fits(dropAt(), 10)).toBe(true);
+    expect(fits(7.5, NOSE_CLEAR)).toBe(true);
+    expect(fits(-1, 0)).toBe(false);
+  });
+});
+
+function eased(css: string): (x: number) => number {
+  const [x1, y1, x2, y2] = css.match(/-?\d*\.?\d+/gu)!.map(Number) as [
+    number,
+    number,
+    number,
+    number,
+  ];
+  const along = (a: number, b: number, s: number): number =>
+    3 * a * s * (1 - s) ** 2 + 3 * b * s * s * (1 - s) + s ** 3;
+  return (x) => {
+    let [low, high] = [0, 1];
+    for (let step = 0; step < 40; step += 1) {
+      const s = (low + high) / 2;
+      if (along(x1, x2, s) < x) low = s;
+      else high = s;
+    }
+    return along(y1, y2, (low + high) / 2);
+  };
+}
+
+describe("the Worker's pages, where the pawl moves in CSS", () => {
+  const theme = readFileSync(resolve(process.cwd(), "src/theme.css"), "utf8");
+  const turn = (name: string): number =>
+    Number(new RegExp(`--turn-${name}:\\s*([\\d.]+)deg`, "u").exec(theme)![1]);
+  const span = (x: number): number => Math.min(1, Math.max(0, x));
+
+  it("states the wheel's give and the overtravel the geometry needs, rounded up", () => {
+    let most = 0;
+    for (let lift = 0.01; lift <= turn("hold"); lift += 0.01) {
+      most = Math.max(most, yieldAt(lift) / lift);
+    }
+    expect(turn("yield")).toBeGreaterThanOrEqual(turn("hold") * most);
+    expect(turn("yield")).toBeCloseTo(turn("hold") * most, 2);
+    expect(turn("drop")).toBeGreaterThanOrEqual(dropAt());
+    expect(turn("drop")).toBeCloseTo(dropAt(), 2);
+  });
+
+  it("asks: the pawl is tried and the wheel gives under it, never cutting a tooth", () => {
+    const out = eased(EASE.out);
+    for (let t = 0; t <= DUR.pawl; t += 1) {
+      const half = t / DUR.pawl < 0.5;
+      const local = half ? (2 * t) / DUR.pawl : 2 - (2 * t) / DUR.pawl;
+      const share = half ? out(span(local)) : 1 - out(span(1 - local));
+      const lift = turn("hold") * share;
+      const wheel = 45 + turn("yield") * share;
+      expect(overlap(wheel, lift), `at ${t}`).toBeLessThanOrEqual(0.25);
+    }
+  });
+
+  it("lets go: the pawl clears before the wheel runs back, never cutting a tooth", () => {
+    const out = eased(EASE.out);
+    const free = eased(EASE.free);
+    const end = DUR.tick + DUR.coast;
+    for (let t = 0; t <= end; t += 2) {
+      const lift = 24 * out(span(t / DUR.pawl));
+      const coasted = free(span((t - DUR.tick) / DUR.coast));
+      const from = 45 + turn("drop");
+      const wheel = from + (-45 - from) * coasted;
+      expect(overlap(wheel, lift), `at ${t}`).toBeLessThanOrEqual(0.25);
+    }
+  });
+});
+
 describe("involute", () => {
   it("draws a module 20 gear of 28 teeth between its root and tip circles", () => {
     const c = { x: 100, y: 200 };
@@ -973,9 +1362,11 @@ describe("the gear train", () => {
         expect(el).toHaveAttribute("data-follows", "wheel");
         expect(el).toHaveAttribute("data-ratio", String(gear.ratio));
         expect(el.style.transformBox).toBe("view-box");
-        expect(el.style.transformOrigin).toBe(
-          `${gear.centre.x}px ${gear.centre.y}px`,
-        );
+        const [originX, originY] = el.style.transformOrigin
+          .split(" ")
+          .map((value) => Number.parseFloat(value));
+        expect(originX).toBeCloseTo(gear.centre.x, 2);
+        expect(originY).toBeCloseTo(gear.centre.y, 2);
         expect(turnOf(el)).toBeCloseTo(0, 6);
         expect(el.style.getPropertyValue("--ratio")).toBe(String(gear.ratio));
       }
@@ -1234,6 +1625,17 @@ describe("Detail D, the parts list, the pitch dimension, the balloons and the po
     ["edge disc", EDGE_VIEW.disc],
     ["edge boss", EDGE_VIEW.boss],
     ["edge label", { ...EDGE_VIEW.label, w: 50, h: 16 }],
+    [
+      "edge pawl, at every lift",
+      {
+        ...EDGE_VIEW.pawl,
+        y: EDGE_VIEW.pawl.y - PAWL_LIFT_SCALE * Math.sin((28 * Math.PI) / 180),
+        h:
+          EDGE_VIEW.pawl.h +
+          PAWL_LIFT_SCALE *
+            (Math.sin((28 * Math.PI) / 180) + Math.sin((8 * Math.PI) / 180)),
+      },
+    ],
   ];
   const CALLOUTS = (["A", "B"] as const).map((id) => {
     const at = CALLOUT[id];
@@ -1288,6 +1690,7 @@ describe("Detail D, the parts list, the pitch dimension, the balloons and the po
     ]) {
       for (const el of part(root, name).querySelectorAll("text")) {
         if (el.getAttribute("dominant-baseline") === "central") continue;
+        if (el.style.opacity === "0") continue;
         found.push([`${name} "${el.textContent}"`, textBox(el)]);
       }
     }
@@ -1314,11 +1717,14 @@ describe("Detail D, the parts list, the pitch dimension, the balloons and the po
       r: 165,
     });
     const clipped = detail.querySelector(`[clip-path="url(#${clip.id})"]`)!;
-    const shown = clipped.querySelector("g")!;
-    expect(shown.getAttribute("transform")).toBe(
-      "translate(1780 1760) scale(2.6) translate(-756 -556)",
-    );
-    const paths = [...shown.querySelectorAll("path")];
+    const scaled = [...clipped.querySelectorAll("g[transform]")];
+    expect(scaled.length).toBeGreaterThan(0);
+    for (const shown of scaled) {
+      expect(shown.getAttribute("transform")).toBe(
+        "translate(1780 1760) scale(2.6) translate(-756 -556)",
+      );
+    }
+    const paths = [...clipped.querySelectorAll("path")];
     const wheel = part(root, "wheel").querySelector("path")!;
     expect(paths[0]).toHaveAttribute("d", wheel.getAttribute("d")!);
     expect(WHEEL_PATH).toBe(
@@ -1348,6 +1754,123 @@ describe("Detail D, the parts list, the pitch dimension, the balloons and the po
     ]) {
       expect(text).toContain(line);
     }
+  });
+
+  const magnified = (p: Pt): Pt => ({
+    x: DETAIL_D.cx + (p.x - DETAIL_D.at.x) * DETAIL_D.scale,
+    y: DETAIL_D.cy + (p.y - DETAIL_D.at.y) * DETAIL_D.scale,
+  });
+
+  it.each([
+    ["wheel", HUB, 30],
+    ["pawl", PAWL_PIVOT, 4],
+  ] as const)(
+    "turns its %s with the main one, 1 : 1, about the magnified centre",
+    (driver, centre, degrees) => {
+      const root = drawn({ wheelAngle: 30, pawlLift: 4 });
+      const detail = part(root, "detail-d");
+      const found = [
+        ...detail.querySelectorAll<HTMLElement>(`[data-follows="${driver}"]`),
+      ];
+      expect(found).toHaveLength(1);
+      const el = found[0]!;
+      expect(el).toHaveAttribute("data-part", `detail-${driver}`);
+      expect(el).toHaveAttribute("data-ratio", "1");
+      expect(el.style.transformBox).toBe("view-box");
+      const [x, y] = el.style.transformOrigin
+        .split(" ")
+        .map((value) => Number.parseFloat(value));
+      expect(x).toBeCloseTo(magnified(centre).x, 6);
+      expect(y).toBeCloseTo(magnified(centre).y, 6);
+      expect(el.style.getPropertyValue("--ratio")).toBe("1");
+      expect(turnOf(el)).toBeCloseTo(degrees, 6);
+      expect(el.closest(`[clip-path="url(#${DETAIL_D.clip})"]`)).not.toBeNull();
+      const inner = el.querySelector("g[transform]")!;
+      expect(inner.getAttribute("transform")).toBe(
+        "translate(1780 1760) scale(2.6) translate(-756 -556)",
+      );
+      expect(inner.querySelector("path")).toHaveAttribute(
+        "d",
+        driver === "wheel" ? WHEEL_PATH : PAWL_SHAPE.body,
+      );
+    },
+  );
+
+  it("puts the wheel's magnified centre outside the circle and the nose inside it", () => {
+    const centre = { x: DETAIL_D.cx, y: DETAIL_D.cy };
+    expect(radius(magnified(HUB), centre)).toBeGreaterThan(DETAIL_D.r);
+    expect(radius(magnified(PAWL_TIP), centre)).toBeLessThan(DETAIL_D.r);
+  });
+
+  it("draws nothing of its parts outside its circle", () => {
+    const detail = part(drawn({ wheelAngle: 30, pawlLift: 20 }), "detail-d");
+    const clipped = detail.querySelector(
+      `[clip-path="url(#${DETAIL_D.clip})"]`,
+    )!;
+    for (const el of detail.querySelectorAll("path, [data-follows]")) {
+      expect(clipped.contains(el), el.outerHTML.slice(0, 80)).toBe(true);
+    }
+    const free = [...detail.querySelectorAll("circle")].filter(
+      (el) => !el.closest("clipPath"),
+    );
+    expect(free).toHaveLength(1);
+    expect(discOf(free[0]!)).toEqual({
+      c: { x: DETAIL_D.cx, y: DETAIL_D.cy },
+      r: DETAIL_D.r,
+    });
+  });
+
+  const shownNote = (lift: number): string[] =>
+    [...part(drawn({ pawlLift: lift }), "detail-d").querySelectorAll("text")]
+      .filter((el) => el.style.opacity !== "0")
+      .map((el) => el.textContent ?? "")
+      .filter((text) => text.startsWith("PAWL"));
+
+  it.each([
+    [0, "PAWL ENGAGED · SCALE 2.6 : 1"],
+    [NOSE_CLEAR, "PAWL ENGAGED · SCALE 2.6 : 1"],
+    [NOSE_CLEAR + 0.01, "PAWL CLEAR · SCALE 2.6 : 1"],
+    [24, "PAWL CLEAR · SCALE 2.6 : 1"],
+  ])("reads the pawl's state at a lift of %f: %s", (lift, note) => {
+    expect(shownNote(lift)).toEqual([note]);
+  });
+
+  it("lets the pawl's lift choose the note, by opacity alone", () => {
+    const detail = part(drawn(), "detail-d");
+    const signs = [...detail.querySelectorAll<HTMLElement>("[data-shows]")];
+    expect(signs.map((el) => el.getAttribute("data-shows"))).toEqual([
+      "engaged",
+      "clear",
+    ]);
+    const [engagedNote, clearNote] = signs;
+    expect(engagedNote!.getAttribute("x")).toBe(clearNote!.getAttribute("x"));
+    expect(engagedNote!.getAttribute("y")).toBe(clearNote!.getAttribute("y"));
+    expect(signs.map((el) => el.style.opacity)).toEqual(["1", "0"]);
+    for (const el of signs) expect(el.closest("[data-follows]")).toBeNull();
+  });
+
+  it("knows the pawl is engaged while its nose is inside the tip circle", () => {
+    expect(engaged(0)).toBe(true);
+    expect(engaged(NOSE_CLEAR)).toBe(true);
+    expect(engaged(NOSE_CLEAR + 0.01)).toBe(false);
+    expect(engaged(24)).toBe(false);
+    const inside = (lift: number): boolean =>
+      pawlReach(lift) < WHEEL.tip + 1e-3;
+    let checked = 0;
+    for (let lift = -400; lift <= 400; lift += 0.25) {
+      if (inside(lift - 1e-6) !== inside(lift + 1e-6)) continue;
+      expect(engaged(lift), String(lift)).toBe(inside(lift));
+      checked += 1;
+    }
+    expect(checked).toBeGreaterThan(3_000);
+    expect(engaged(-150)).toBe(false);
+    expect(engaged(360)).toBe(true);
+  });
+
+  it("tells engaged from clear at once, many times in a frame", () => {
+    const start = performance.now();
+    for (let at = 0; at < 10_000; at += 1) engaged((at % 300) / 10);
+    expect(performance.now() - start).toBeLessThan(50);
   });
 
   it("lists the seven parts under a header, at (2393, 1010)", () => {
@@ -1732,6 +2255,22 @@ describe("TitleBlock", () => {
     expect(block.getAllByRole("link")).toHaveLength(2);
   });
 
+  it("keeps the PRIVACY and TERMS cells in the same tab, and opens them in a new one when the page asks", () => {
+    const plain = within(part(drawn(), "title-block")).getAllByRole("link");
+    for (const link of plain) {
+      expect(link).not.toHaveAttribute("target");
+      expect(link).not.toHaveAttribute("rel");
+    }
+    const apart = within(
+      part(drawn({ newTab: true }), "title-block"),
+    ).getAllByRole("link");
+    expect(apart).toHaveLength(2);
+    for (const link of apart) {
+      expect(link).toHaveAttribute("target", "_blank");
+      expect(link).toHaveAttribute("rel", "noopener noreferrer");
+    }
+  });
+
   it("divides its first row between the title, the drawing number and the sheet, without growing", () => {
     const block = part(drawn(), "title-block");
     const row = block.querySelector('[data-cell="title"]')!.parentElement!;
@@ -1837,6 +2376,67 @@ describe("Notes", () => {
       "6. SIX.",
       "7. SEVEN.",
     ]);
+    expect(root.querySelectorAll("[data-note] a")).toHaveLength(0);
+  });
+
+  it("links note 4 to sheet 2 and note 5 to sheet 3, by name and by address, and nothing else", () => {
+    const notes = within(part(drawn(), "notes"));
+    const privacy = notes.getByRole("link", { name: "See sheet 2: privacy" });
+    const terms = notes.getByRole("link", {
+      name: "See sheet 3: terms of use",
+    });
+    expect(privacy).toHaveAttribute("href", "/privacy");
+    expect(terms).toHaveAttribute("href", "/terms");
+    expect(privacy.textContent).toBe("SEE SHEET 2");
+    expect(terms.textContent).toBe("SEE SHEET 3");
+    expect(privacy.closest("[data-note]")).toHaveAttribute("data-note", "4");
+    expect(terms.closest("[data-note]")).toHaveAttribute("data-note", "5");
+    expect(privacy.previousSibling?.textContent).toBe("4. PRIVACY — ");
+    expect(privacy.nextSibling?.textContent).toBe(".");
+    expect(terms.previousSibling?.textContent).toBe("5. TERMS OF USE — ");
+    expect(terms.nextSibling?.textContent).toBe(".");
+    expect(notes.getAllByRole("link")).toHaveLength(2);
+  });
+
+  it("keeps notes 4 and 5 in the same tab, and opens them in a new one when the page asks", () => {
+    for (const link of within(part(drawn(), "notes")).getAllByRole("link")) {
+      expect(link).not.toHaveAttribute("target");
+      expect(link).not.toHaveAttribute("rel");
+    }
+    const apart = within(part(drawn({ newTab: true }), "notes")).getAllByRole(
+      "link",
+    );
+    expect(apart).toHaveLength(2);
+    for (const link of apart) {
+      expect(link).toHaveAttribute("target", "_blank");
+      expect(link).toHaveAttribute("rel", "noopener noreferrer");
+    }
+  });
+
+  it("puts each link in the tab order and underlines it, so it reads as a link without a pointer", () => {
+    const notes = within(part(drawn(), "notes"));
+    for (const link of notes.getAllByRole("link")) {
+      expect(link.getAttribute("tabindex")).toBeNull();
+      expect(link.tabIndex).toBe(0);
+      link.focus();
+      expect(document.activeElement).toBe(link);
+      expect(link.className).toContain("underline");
+    }
+  });
+
+  it("changes the colour of the underline on hover and on focus, and moves nothing", () => {
+    const notes = within(part(drawn(), "notes"));
+    for (const link of notes.getAllByRole("link")) {
+      const tokens = link.className.split(/\s+/u);
+      expect(tokens).toContain("decoration-ink-muted");
+      expect(tokens).toContain("hover:decoration-signal-base");
+      expect(tokens).toContain("focus-visible:decoration-signal-base");
+      expect(link.className).not.toMatch(
+        /transition|animate|duration|ease|translate|scale|rotate/u,
+      );
+    }
+    expect(PAGE_CSS).toContain("hover\\:decoration-signal-base");
+    expect(PAGE_CSS).toContain("focus-visible\\:decoration-signal-base");
   });
 });
 

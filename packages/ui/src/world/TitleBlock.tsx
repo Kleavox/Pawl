@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 
+import { NEW_TAB } from "../parts/SheetLinks";
 import { TITLE_BLOCK } from "./geometry";
 
 export interface TitleBlockProps {
@@ -30,6 +31,7 @@ export function Cell(props: {
   label: string;
   value: string;
   href?: string;
+  newTab?: boolean;
   strike?: boolean;
   press?: {
     run: () => void;
@@ -85,13 +87,20 @@ export function Cell(props: {
       {inside}
     </div>
   ) : (
-    <a data-cell={props.id} href={props.href} className={CELL}>
+    <a
+      data-cell={props.id}
+      href={props.href}
+      {...(props.newTab === true ? NEW_TAB : undefined)}
+      className={CELL}
+    >
       {inside}
     </a>
   );
 }
 
-export function TitleBlock(props: TitleBlockProps): ReactNode {
+export function TitleBlock(
+  props: TitleBlockProps & { newTab?: boolean },
+): ReactNode {
   const { x, y, w, h } = TITLE_BLOCK;
   return (
     <>
@@ -140,8 +149,15 @@ export function TitleBlock(props: TitleBlockProps): ReactNode {
               label="PRIVACY"
               value="SHEET 2"
               href="/privacy"
+              newTab={props.newTab}
             />
-            <Cell id="terms" label="TERMS" value="SHEET 3" href="/terms" />
+            <Cell
+              id="terms"
+              label="TERMS"
+              value="SHEET 3"
+              href="/terms"
+              newTab={props.newTab}
+            />
             <Cell
               id="rev"
               label="REV"

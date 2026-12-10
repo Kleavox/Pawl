@@ -1,0 +1,507 @@
+import {
+  BACKLASH_DEG,
+  DETAIL_D,
+  engaged,
+  NOSE_CLEAR,
+  PAWL_LIFT_SCALE,
+  rideAt,
+} from "@pawl/ui";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import {
+  backspace,
+  consent,
+  digit,
+  engage,
+  leave,
+  loose,
+  lower,
+  passkeyCancel,
+  passkeyWait,
+  pasteWind,
+  pullBack,
+  pushIn,
+  release,
+  setAngle,
+  sign,
+  slip,
+  strikeFold,
+  tab,
+  tooth,
+  wind,
+  type MotionParts,
+} from "./index";
+import { bar, CLEAR, DIGIT, restAngle, rotor, TOOTH } from "./parts";
+import { play } from "../sound";
+import { FAKED, overlap, sweep, timeline, type Timeline } from "./sweep-kit";
+
+vi.mock("../sound", () => ({ play: vi.fn() }));
+
+let line: Timeline;
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: FAKED });
+  line = timeline((ms) => vi.advanceTimersByTime(ms));
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+  Reflect.deleteProperty(Element.prototype, "animate");
+  document.body.innerHTML = "";
+});
+
+function scene(): MotionParts {
+  document.body.innerHTML = `
+    <div data-world>
+      <svg>
+        <g data-part="wheel" style="transform: rotate(0deg)"></g>
+        <g data-part="pawl" style="transform: rotate(0deg)"></g>
+        <g data-part="detail-d">
+          <g data-part="detail-wheel" data-follows="wheel" data-ratio="1" style="transform: rotate(0deg)"></g>
+          <g data-part="detail-pawl" data-follows="pawl" data-ratio="1" style="transform: rotate(0deg)"></g>
+          <text data-shows="engaged" style="opacity: 1"></text>
+          <text data-shows="clear" style="opacity: 0"></text>
+        </g>
+        <g data-part="edge-view">
+          <rect data-part="edge-pawl" data-follows="pawl" data-slide="" data-ratio="${-PAWL_LIFT_SCALE}" style="transform: translateY(0px)"></rect>
+        </g>
+      </svg>
+      <div data-part="hub"></div>
+      <div data-name="out"></div>
+      <div data-name="in"><input data-part="cell"></div>
+      <div data-row></div>
+    </div>`;
+  const find = (selector: string): HTMLElement =>
+    document.querySelector<HTMLElement>(selector)!;
+  return {
+    world: find("[data-world]"),
+    wheel: find('[data-part="wheel"]'),
+    pawl: find('[data-part="pawl"]'),
+    hub: find('[data-part="hub"]'),
+    panelOut: find('[data-name="out"]'),
+    panelIn: find('[data-name="in"]'),
+  };
+}
+
+type Act = (parts: MotionParts) => unknown;
+
+const JUMP = 0.05;
+
+let hashing: { stop: () => number } | undefined;
+
+function swept(
+  wheel: number,
+  pawl: number,
+  ...steps: (readonly [at: number, act: Act])[]
+): ReturnType<typeof sweep> {
+  const parts = scene();
+  setAngle(parts.pawl, pawl);
+  setAngle(parts.wheel, wheel);
+  return sweep(
+    line,
+    parts,
+    steps.map(([at, act]) => [at, () => void act(parts)] as const),
+    () => line.idle() && vi.getTimerCount() === 0,
+  );
+}
+
+const row = (): HTMLElement =>
+  document.querySelector<HTMLElement>("[data-row]")!;
+
+const now = (act: Act): (readonly [number, Act])[] => [[0, act]];
+
+const CASES: readonly [
+  name: string,
+  wheel: number,
+  pawl: number,
+  steps: (readonly [number, Act])[],
+][] = [
+  ["a slip at a seat", 0, 0, now((parts) => slip(parts, []))],
+  ["a slip a tooth on", TOOTH, 0, now((parts) => slip(parts, []))],
+  ["a tooth on", 0, 0, now((parts) => tooth(parts, { from: 0, to: 1 }))],
+  ["two teeth on", 0, 0, now((parts) => tooth(parts, { from: 0, to: 2 }))],
+  ["a tooth back", TOOTH, 0, now((parts) => tooth(parts, { from: 1, to: 0 }))],
+  [
+    "two teeth back",
+    2 * TOOTH,
+    0,
+    now((parts) => tooth(parts, { from: 2, to: 0 })),
+  ],
+  ["a push in", 0, 0, now(pushIn)],
+  ["a consent", 0, 0, now(consent)],
+  ["a pull back", TOOTH, 0, now((parts) => pullBack(parts))],
+  [
+    "a pull back to an angle",
+    2 * TOOTH,
+    0,
+    now((parts) => pullBack(parts, { to: 0 })),
+  ],
+  ["a tab on", 0, 0, now((parts) => tab(parts, { from: 0, to: 2 }))],
+  ["a tab back", 2 * TOOTH, 0, now((parts) => tab(parts, { from: 2, to: 0 }))],
+  [
+    "a tab back by one",
+    TOOTH,
+    0,
+    now((parts) => tab(parts, { from: 1, to: 0 })),
+  ],
+  ["a first digit", 0, 0, now((parts) => digit(parts, 0))],
+  ["a middle digit", 2 * DIGIT, 0, now((parts) => digit(parts, 2))],
+  ["the last digit", 5 * DIGIT, 0, now((parts) => digit(parts, 5))],
+  ["a backspace to the seat", DIGIT, 0, now(backspace)],
+  ["a backspace between seats", 2 * DIGIT, 0, now(backspace)],
+  ["a paste", 2 * DIGIT, 0, now(pasteWind)],
+  ["an engage", 0, 0, now((parts) => engage(parts))],
+  ["a passkey engage", 0, 0, now((parts) => engage(parts, { passkey: true }))],
+  ["a passkey wait", 0, 0, now(passkeyWait)],
+  [
+    "a passkey wait and its cancel",
+    0,
+    0,
+    [
+      [0, passkeyWait],
+      [700, passkeyCancel],
+    ],
+  ],
+  [
+    "a passkey wait cut by the sweep",
+    0,
+    0,
+    [
+      [0, passkeyWait],
+      [450, (parts) => engage(parts, { passkey: true })],
+    ],
+  ],
+  ["a wind", 0, 0, now(wind)],
+  [
+    "a wind cut mid-tooth",
+    0,
+    0,
+    [
+      [0, (parts) => (hashing = wind(parts))],
+      [500, () => hashing?.stop()],
+    ],
+  ],
+  ["the release", 0, 0, now(release)],
+  ["a leave", 0, 0, now(leave)],
+  ["a lower", 0, 20, now(lower)],
+  ["a loose pawl", 0, 0, now(loose)],
+  ["a sign", 0, 0, now(sign)],
+  [
+    "a struck row",
+    0,
+    0,
+    now((parts) => strikeFold(row(), { pawl: parts.pawl })),
+  ],
+  [
+    "a lifted tooth back",
+    TOOTH,
+    CLEAR,
+    now((parts) => tooth(parts, { from: 1, to: 0 })),
+  ],
+  ["a lower over a wheel turned freely between seats", 7, 20, now(lower)],
+  [
+    "the next view after the release and a free turn",
+    -38,
+    24,
+    now((parts) => {
+      lower(parts);
+      tooth(parts, { from: -38 / TOOTH, to: 1 });
+    }),
+  ],
+  [
+    "the next view straight after the release",
+    0,
+    0,
+    [
+      [0, release],
+      [
+        600,
+        (parts) => {
+          lower(parts);
+          tooth(parts, { from: restAngle(parts.wheel) / TOOTH, to: 1 });
+        },
+      ],
+    ],
+  ],
+  [
+    "a sign cut by a digit",
+    0,
+    0,
+    [
+      [0, sign],
+      [60, (parts) => digit(parts, 0)],
+    ],
+  ],
+  [
+    "a lift cut by a digit",
+    0,
+    0,
+    [
+      [0, (parts) => rotor(parts.pawl).by(5, [0, 300], "out", "pawl")],
+      [400, (parts) => digit(parts, 0)],
+    ],
+  ],
+  [
+    "a loose pawl cut by a tooth",
+    0,
+    0,
+    [
+      [0, loose],
+      [100, (parts) => tooth(parts, { from: 0, to: 1 })],
+    ],
+  ],
+  [
+    "a tooth cut mid-turn by the next",
+    0,
+    0,
+    [
+      [0, (parts) => tooth(parts, { from: 0, to: 1 })],
+      [120, (parts) => tooth(parts, { from: 1, to: 2 })],
+    ],
+  ],
+  [
+    "a tooth cut mid-turn by a step back",
+    0,
+    0,
+    [
+      [0, (parts) => tooth(parts, { from: 0, to: 1 })],
+      [120, (parts) => tooth(parts, { from: 1, to: 0 })],
+    ],
+  ],
+  [
+    "a step back cut by a tooth on",
+    TOOTH,
+    0,
+    [
+      [0, (parts) => tooth(parts, { from: 1, to: 0 })],
+      [60, (parts) => tooth(parts, { from: 0, to: 1 })],
+    ],
+  ],
+  [
+    "a digit cut by a backspace",
+    2 * DIGIT,
+    0,
+    [
+      [0, (parts) => digit(parts, 2)],
+      [50, backspace],
+    ],
+  ],
+  [
+    "the last digit cut by a slip",
+    5 * DIGIT,
+    0,
+    [
+      [0, (parts) => digit(parts, 5)],
+      [150, (parts) => slip(parts, [])],
+    ],
+  ],
+  [
+    "the return from away",
+    0,
+    0,
+    [
+      [0, leave],
+      [400, lower],
+    ],
+  ],
+  [
+    "a lower, then the engage",
+    0,
+    20,
+    [
+      [0, lower],
+      [140, (parts) => engage(parts)],
+    ],
+  ],
+];
+
+describe("every motion of the wheel and the pawl", () => {
+  it.each(CASES)(
+    "%s never puts the pawl into a tooth",
+    (_name, wheel, pawl, steps) => {
+      const worst = swept(wheel, pawl, ...steps);
+      expect(worst.overlap, JSON.stringify(worst)).toBeLessThanOrEqual(0.25);
+    },
+  );
+
+  it.each(CASES)(
+    "%s turns Detail D with them, cuts nothing there, and says when the pawl is clear",
+    (_name, wheel, pawl, steps) => {
+      const { detail } = swept(wheel, pawl, ...steps);
+      expect(detail.drift, JSON.stringify(detail)).toBeLessThanOrEqual(0.01);
+      expect(detail.overlap, JSON.stringify(detail)).toBeLessThanOrEqual(
+        0.25 * DETAIL_D.scale,
+      );
+      expect(detail.lag, JSON.stringify(detail)).toBeLessThanOrEqual(2);
+    },
+  );
+
+  it.each(CASES)(
+    "%s slides View X's pawl with the lift, cut or not",
+    (_name, wheel, pawl, steps) => {
+      const { detail } = swept(wheel, pawl, ...steps);
+      expect(detail.slide, JSON.stringify(detail)).toBeLessThanOrEqual(0.05);
+    },
+  );
+
+  it.each(CASES)(
+    "%s cuts nothing short with a jump",
+    (_name, wheel, pawl, steps) => {
+      const { jumps } = swept(wheel, pawl, ...steps);
+      expect(jumps.lift, JSON.stringify(jumps)).toBeLessThanOrEqual(JUMP);
+      expect(jumps.wheel, JSON.stringify(jumps)).toBeLessThanOrEqual(JUMP);
+    },
+  );
+
+  it("is caught by the sweep when it turns through the nose or lifts at a seat", () => {
+    const turn = swept(0, 0, [
+      0,
+      (parts) => rotor(parts.wheel).by(-3, [0, 100], "linear", "egg-test"),
+    ]);
+    expect(turn.overlap).toBeGreaterThan(5);
+    const parts = scene();
+    const lift = sweep(
+      line,
+      parts,
+      [
+        [
+          0,
+          () =>
+            void bar(
+              parts.pawl,
+              [{ transform: "rotate(0deg)" }, { transform: "rotate(4deg)" }],
+              [0, 100],
+              "linear",
+              { driven: true },
+            ),
+        ],
+      ],
+      () => line.idle(),
+    );
+    expect(lift.overlap).toBeGreaterThan(1);
+    expect(lift.detail.overlap).toBeGreaterThan(DETAIL_D.scale);
+    expect(overlap(-BACKLASH_DEG, 0)).toBeLessThanOrEqual(0.25);
+  });
+});
+
+function landings(steps: (readonly [number, Act])[], wheel = 0) {
+  const parts = scene();
+  setAngle(parts.pawl, 0);
+  setAngle(parts.wheel, wheel);
+  const heard: [at: number, name: string][] = [];
+  vi.mocked(play).mockImplementation((name) => {
+    heard.push([line.now(), name]);
+  });
+  const lifts: [at: number, lift: number, floor: number][] = [];
+  const watch = (now: number, settled: boolean): void => {
+    if (!settled) return;
+    const turned = line.pose(parts.wheel);
+    const seat = TOOTH * Math.floor((turned + BACKLASH_DEG + 1e-3) / TOOTH);
+    lifts.push([now, line.pose(parts.pawl), rideAt(turned - seat)]);
+  };
+  for (const [at, act] of steps) {
+    line.run(at, watch);
+    act(parts);
+  }
+  let guard = 0;
+  while ((!line.idle() || vi.getTimerCount() > 0) && guard < 100) {
+    line.run(line.now() + 50, watch);
+    guard += 1;
+  }
+  const landed: number[] = [];
+  let up = false;
+  for (const [at, lift, floor] of lifts) {
+    if (lift >= NOSE_CLEAR - 0.1) up = true;
+    if (up && lift < NOSE_CLEAR - 0.5 && lift <= floor + 0.05) {
+      landed.push(at);
+      up = false;
+    }
+  }
+  return { landed, heard };
+}
+
+describe("the strike of the pawl", () => {
+  it.each([
+    ["a tooth on", 0, "tick", now((parts) => tooth(parts, { from: 0, to: 1 }))],
+    [
+      "two teeth on",
+      0,
+      "tick",
+      now((parts) => tooth(parts, { from: 0, to: 2 })),
+    ],
+    ["a tab on", 0, "click", now((parts) => tab(parts, { from: 0, to: 2 }))],
+    ["the last digit", 5 * DIGIT, "click", now((parts) => digit(parts, 5))],
+    ["a paste", 2 * DIGIT, "click", now(pasteWind)],
+    ["an engage", 0, "click", now((parts) => engage(parts))],
+    [
+      "a passkey engage",
+      0,
+      "click",
+      now((parts) => engage(parts, { passkey: true })),
+    ],
+    [
+      "a tooth cut by the next at 235 ms, in the hold",
+      0,
+      "tick",
+      [
+        [0, (parts: MotionParts) => tooth(parts, { from: 0, to: 1 })],
+        [235, (parts: MotionParts) => tooth(parts, { from: 1, to: 2 })],
+      ] as (readonly [number, Act])[],
+    ],
+    [
+      "a tooth cut by the next at 250 ms, mid-fall",
+      0,
+      "tick",
+      [
+        [0, (parts: MotionParts) => tooth(parts, { from: 0, to: 1 })],
+        [250, (parts: MotionParts) => tooth(parts, { from: 1, to: 2 })],
+      ] as (readonly [number, Act])[],
+    ],
+    [
+      "a tooth cut by the next at 262 ms, mid-fall",
+      0,
+      "tick",
+      [
+        [0, (parts: MotionParts) => tooth(parts, { from: 0, to: 1 })],
+        [262, (parts: MotionParts) => tooth(parts, { from: 1, to: 2 })],
+      ] as (readonly [number, Act])[],
+    ],
+    [
+      "a tooth cut by the next at 280 ms, as it lands",
+      0,
+      "tick",
+      [
+        [0, (parts: MotionParts) => tooth(parts, { from: 0, to: 1 })],
+        [280, (parts: MotionParts) => tooth(parts, { from: 1, to: 2 })],
+      ] as (readonly [number, Act])[],
+    ],
+    [
+      "a tooth cut mid-turn by the next",
+      0,
+      "tick",
+      [
+        [0, (parts: MotionParts) => tooth(parts, { from: 0, to: 1 })],
+        [120, (parts: MotionParts) => tooth(parts, { from: 1, to: 2 })],
+      ] as (readonly [number, Act])[],
+    ],
+  ] as const)(
+    "is heard when %s lands the nose, and only then",
+    (_name, wheel, name, steps) => {
+      const { landed, heard } = landings([...steps], wheel);
+      const struck = heard.filter(([, sound]) => sound === name);
+      expect(landed.length).toBeGreaterThan(0);
+      expect(struck.map(([at]) => at)).toEqual(landed);
+    },
+  );
+});
+
+describe("engaged", () => {
+  it("is the pawl's nose inside the tip circle at the lift, not a page", () => {
+    expect(engaged(0)).toBe(true);
+    expect(engaged(4)).toBe(true);
+    expect(engaged(6)).toBe(true);
+    expect(engaged(CLEAR)).toBe(false);
+    expect(engaged(20)).toBe(false);
+    expect(engaged(24)).toBe(false);
+  });
+});

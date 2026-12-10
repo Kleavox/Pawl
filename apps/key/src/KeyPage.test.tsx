@@ -6,6 +6,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import headers from "../public/_headers?raw";
+import indexHtml from "../index.html?raw";
 
 import { ApiError } from "./api";
 import { departTo } from "./depart";
@@ -134,6 +135,41 @@ describe("the prerendered pages", () => {
     expect(headers).toContain(
       "/fonts/*\n  Cache-Control: public, max-age=86400\n",
     );
+  });
+
+  it("let other sites draw the favicon and the three icons for a week, and nothing else", () => {
+    const rules = headers
+      .trim()
+      .split(/\n\n+/u)
+      .map((block) => {
+        const [path, ...lines] = block.split("\n");
+        return { path: path!.trim(), lines: lines.map((line) => line.trim()) };
+      })
+      .filter(({ lines }) =>
+        lines.some((line) => /^Cross-Origin-Resource-Policy:/iu.test(line)),
+      );
+    expect(rules.map(({ path }) => path)).toEqual([
+      "/favicon.svg",
+      "/icon-120.png",
+      "/icon-192.png",
+      "/icon-512.png",
+    ]);
+    for (const { lines } of rules) {
+      expect(lines).toEqual([
+        "Cross-Origin-Resource-Policy: cross-origin",
+        "Cache-Control: public, max-age=604800",
+      ]);
+    }
+  });
+});
+
+describe("the page's tab icons", () => {
+  it("offer the SVG at any size beside the two PNGs", () => {
+    expect(indexHtml.match(/<link\s+rel="icon"[^>]*>/gu)).toEqual([
+      '<link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png" />',
+      '<link rel="icon" type="image/png" sizes="512x512" href="/icon-512.png" />',
+      '<link rel="icon" type="image/svg+xml" sizes="any" href="/favicon.svg" />',
+    ]);
   });
 });
 

@@ -1,5 +1,12 @@
 import { createPasswordCredential } from "@pawl/crypto";
-import { Banner, Field, Rack, RevisionCloud, type ToothState } from "@pawl/ui";
+import {
+  Agreement,
+  Banner,
+  Field,
+  Rack,
+  RevisionCloud,
+  type ToothState,
+} from "@pawl/ui";
 import {
   useEffect,
   useLayoutEffect,
@@ -173,6 +180,7 @@ export function RegisterStep(): ReactNode {
           Sign in
         </button>
       </Note>
+      <Agreement />
     </Frame>
   );
 }

@@ -171,7 +171,9 @@ describe("the Worker's pages", () => {
       expect(html).toContain('<meta name="robots" content="noindex"/>');
       expect(html).not.toMatch(/<header\b|<footer\b/u);
       expect(head.match(/<link\b[^>]*>/gu)).toEqual([
-        '<link rel="icon" type="image/svg+xml" href="/favicon.svg"/>',
+        '<link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png"/>',
+        '<link rel="icon" type="image/png" sizes="512x512" href="/icon-512.png"/>',
+        '<link rel="icon" type="image/svg+xml" sizes="any" href="/favicon.svg"/>',
       ]);
     },
   );
@@ -186,6 +188,18 @@ describe("the Worker's pages", () => {
         expect(HASHED[text], text.slice(0, 40)).toBeDefined();
         expect(digest(text)).toBe(HASHED[text]);
       }
+    },
+  );
+
+  it.each(Object.entries(PAGES).filter(([, { page }]) => page !== "sheet"))(
+    "%s: writes notes 4 and 5 as plain links to the sheets, which work with no script",
+    (_name, { html }) => {
+      expect(html).toMatch(
+        /<p data-note="4"[^>]*>4\. PRIVACY — <a href="\/privacy"[^>]*aria-label="See sheet 2: privacy"[^>]*>SEE SHEET 2<\/a>\.<\/p>/u,
+      );
+      expect(html).toMatch(
+        /<p data-note="5"[^>]*>5\. TERMS OF USE — <a href="\/terms"[^>]*aria-label="See sheet 3: terms of use"[^>]*>SEE SHEET 3<\/a>\.<\/p>/u,
+      );
     },
   );
 
@@ -310,6 +324,47 @@ describe("the consent page (C1, C2, C3)", () => {
   it("holds the person in the title block", () => {
     expect(cellOf(html, "holder")).toBe("ana_01");
     expect(cellOf(html, "client")).toBe("Docs &lt;beta&gt;");
+  });
+
+  it("ends the card with the sheet line, shown on a phone only, whose links stay in this tab", () => {
+    const line =
+      /<div[^>]*data-part="sheet-links"[^>]*>[\s\S]*?<\/div>/u.exec(
+        html,
+      )?.[0] ?? "";
+    expect(line).toContain("hidden");
+    expect(line).toContain("max-[700px]:flex");
+    expect(line).toMatch(
+      /<a href="\/privacy"[^>]*>SHEET 2 · PRIVACY<\/a>\s*<a href="\/terms"[^>]*>SHEET 3 · TERMS<\/a>/u,
+    );
+    const card = /<div[^>]*data-detail="C"[\s\S]*$/u.exec(html)?.[0] ?? "";
+    const stamps = card.indexOf('data-stamp="denied"');
+    expect(stamps).toBeGreaterThan(-1);
+    expect(card.indexOf('data-part="sheet-links"')).toBeGreaterThan(stamps);
+    expect(html.match(/data-part="sheet-links"/gu)).toHaveLength(1);
+  });
+});
+
+describe("the links to the sheets on the Worker's pages", () => {
+  it.each(Object.entries(PAGES))(
+    "%s: every link to /privacy or /terms stays in this tab",
+    (_name, { html }) => {
+      const links = [...html.matchAll(/<a\b[^>]*>/gu)]
+        .map((found) => found[0])
+        .filter((tag) => /href="\/(?:privacy|terms)"/u.test(tag));
+      expect(links.length).toBeGreaterThan(0);
+      for (const tag of links) {
+        expect(tag).not.toContain("target=");
+        expect(tag).not.toContain("noopener");
+      }
+    },
+  );
+
+  it("only the consent page carries the phone sheet line", () => {
+    for (const [name, { html }] of Object.entries(PAGES)) {
+      expect(html.includes('data-part="sheet-links"'), name).toBe(
+        name === "consent",
+      );
+    }
   });
 });
 
@@ -470,6 +525,30 @@ describe("the released page (L2)", () => {
     expect(html).toContain(
       'content="1;url=https://docs.example/?a=1&amp;b=&quot;2&quot;"',
     );
+  });
+
+  it("says in Detail D that the pawl is clear, and turns Detail D's parts with the main ones, with no script", () => {
+    const doc = new DOMParser().parseFromString(
+      PAGES.released!.html,
+      "text/html",
+    );
+    const detail = doc.querySelector('[data-part="detail-d"]')!;
+    const shown = [...detail.querySelectorAll<SVGElement>("[data-shows]")]
+      .filter((el) => el.style.opacity !== "0")
+      .map((el) => el.textContent);
+    expect(shown).toEqual(["PAWL CLEAR · SCALE 2.6 : 1"]);
+    const turn = (selector: string): string | undefined =>
+      doc.querySelector<SVGElement>(selector)?.style.transform;
+    expect(turn('[data-part="detail-pawl"]')).toBe(turn('[data-part="pawl"]'));
+    expect(turn('[data-part="detail-wheel"]')).toBe(
+      turn('[data-part="wheel"]'),
+    );
+    const ask = new DOMParser().parseFromString(PAGES.ask!.html, "text/html");
+    expect(
+      [...ask.querySelectorAll<SVGElement>("[data-shows]")]
+        .filter((el) => el.style.opacity !== "0")
+        .map((el) => el.textContent),
+    ).toEqual(["PAWL ENGAGED · SCALE 2.6 : 1"]);
   });
 
   it("offers to sign in again, and refreshes nowhere, when it has no address", () => {

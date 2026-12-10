@@ -40,7 +40,7 @@ import {
   type PassApp,
 } from "./shared";
 
-const ALGORITHMS = [-7, -8];
+const ALGORITHMS = [-7, -8, -257];
 const TIMEOUT_MS = 60000;
 const RP_NAME = "Pawl";
 const TRANSPORTS = new Set([

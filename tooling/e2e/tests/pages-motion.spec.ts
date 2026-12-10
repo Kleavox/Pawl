@@ -195,6 +195,12 @@ test("consent: the cut line is drawn, the hatching and arrows appear, the rows s
   await context.close();
 });
 
+async function slowed(page: Page): Promise<void> {
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send("Animation.enable");
+  await cdp.send("Animation.setPlaybackRate", { playbackRate: 0.1 });
+}
+
 async function deciding(
   page: Page,
   decision: "Allow" | "Deny",
@@ -234,6 +240,7 @@ test("consent, allowed: the stamp lands, each row says it was sent, and the post
 }) => {
   const context = await browser.newContext({ storageState: allow });
   const page = await context.newPage();
+  await slowed(page);
   await watched(page);
   await page.goto(`${PROVIDER}${consentAllow}`);
   const shown = await page.locator('[data-enter="row"]').count();
@@ -266,6 +273,7 @@ test("consent, denied: the cut line is drawn back, the stamp lands, and the post
 }) => {
   const context = await browser.newContext({ storageState: deny });
   const page = await context.newPage();
+  await slowed(page);
   await watched(page);
   await page.goto(`${PROVIDER}${consentDeny}`);
   const { found, held } = await deciding(page, "Deny");
@@ -318,6 +326,20 @@ const PAGES: {
         ease: "out",
       },
       {
+        name: "raise",
+        target: "detail-pawl",
+        delay: BAR.release.pawl[0],
+        duration: BAR.release.pawl[1],
+        ease: "out",
+      },
+      {
+        name: "rise",
+        target: "edge-pawl",
+        delay: BAR.release.pawl[0],
+        duration: BAR.release.pawl[1],
+        ease: "out",
+      },
+      {
         name: "coast",
         target: "wheel",
         delay: BAR.release.wheel[0],
@@ -327,6 +349,13 @@ const PAGES: {
       {
         name: "coast",
         target: "train",
+        delay: BAR.release.wheel[0],
+        duration: BAR.release.wheel[1],
+        ease: "free",
+      },
+      {
+        name: "coast",
+        target: "detail-wheel",
         delay: BAR.release.wheel[0],
         duration: BAR.release.wheel[1],
         ease: "free",
@@ -348,6 +377,41 @@ const PAGES: {
       {
         name: "test-hold",
         target: "spring",
+        delay: BAR.fault.test[0],
+        duration: BAR.fault.test[1],
+        ease: "out",
+      },
+      {
+        name: "test-hold",
+        target: "detail-pawl",
+        delay: BAR.fault.test[0],
+        duration: BAR.fault.test[1],
+        ease: "out",
+      },
+      {
+        name: "test-rise",
+        target: "edge-pawl",
+        delay: BAR.fault.test[0],
+        duration: BAR.fault.test[1],
+        ease: "out",
+      },
+      {
+        name: "test-yield",
+        target: "wheel",
+        delay: BAR.fault.test[0],
+        duration: BAR.fault.test[1],
+        ease: "out",
+      },
+      {
+        name: "test-yield",
+        target: "train",
+        delay: BAR.fault.test[0],
+        duration: BAR.fault.test[1],
+        ease: "out",
+      },
+      {
+        name: "test-yield",
+        target: "detail-wheel",
         delay: BAR.fault.test[0],
         duration: BAR.fault.test[1],
         ease: "out",
@@ -446,3 +510,71 @@ for (const each of PAGES) {
     await context.close();
   });
 }
+
+test("the released page turns Detail D with the pawl and the wheel, and says the pawl is clear, with no script", async ({
+  browser,
+}) => {
+  const context = await browser.newContext({ javaScriptEnabled: false });
+  const page = await context.newPage();
+  await page.goto(`${PROVIDER}/oauth/logout`);
+  await expect(page.locator('[data-shows="clear"]')).toHaveCSS("opacity", "1");
+  await expect(page.locator('[data-shows="engaged"]')).toHaveCSS(
+    "opacity",
+    "0",
+  );
+  await expect(page.locator('[data-shows="clear"]')).toHaveText(
+    "PAWL CLEAR · SCALE 2.6 : 1",
+  );
+  const apart = (): Promise<number> =>
+    page.evaluate(() => {
+      const on = (m: DOMMatrix, x: number, y: number) =>
+        new DOMPoint(x, y).matrixTransform(m);
+      const matrix = (el: Element): DOMMatrix => {
+        const m = (el as SVGGraphicsElement).getCTM()!;
+        return new DOMMatrix([m.a, m.b, m.c, m.d, m.e, m.f]);
+      };
+      let worst = 0;
+      for (const [driver, points] of [
+        [
+          "pawl",
+          [
+            [760, 582],
+            [900, 540],
+          ],
+        ],
+        [
+          "wheel",
+          [
+            [760, 540],
+            [1100, 900],
+          ],
+        ],
+      ] as const) {
+        const main = document.querySelector(`[data-part="${driver}"] path`)!;
+        const follower = document.querySelector(
+          `[data-part="detail-${driver}"]`,
+        )!;
+        const inner = follower.querySelector("g[transform]")!;
+        const scale = (
+          inner as SVGGraphicsElement
+        ).transform.baseVal.consolidate()!.matrix;
+        const magnify = new DOMMatrix([
+          scale.a,
+          scale.b,
+          scale.c,
+          scale.d,
+          scale.e,
+          scale.f,
+        ]);
+        const there = matrix(inner.querySelector("path")!);
+        for (const [x, y] of points) {
+          const seen = on(there, x, y);
+          const want = on(matrix(main), x, y).matrixTransform(magnify);
+          worst = Math.max(worst, Math.hypot(seen.x - want.x, seen.y - want.y));
+        }
+      }
+      return worst;
+    });
+  await expect.poll(apart, { timeout: 10_000 }).toBeLessThan(0.5);
+  await context.close();
+});
