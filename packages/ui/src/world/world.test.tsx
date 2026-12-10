@@ -1,4 +1,6 @@
 import { fireEvent, render, within } from "@testing-library/react";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import type { ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
@@ -6,16 +8,46 @@ import { describe, expect, it, vi } from "vitest";
 import { PAGE_CSS } from "../page-css";
 import { Detail } from "./Detail";
 import {
+  CALLOUT,
+  CRANK,
+  crankOf,
+  crossPath,
   DETAIL,
+  DETAIL_D,
+  DETAIL_N,
+  DETAIL_TABLE,
+  EDGE_VIEW,
+  FRAME_LUG,
+  GEAR_DETAILS,
+  type Gear,
   HATCH,
+  HATCHING,
   hatchPath,
+  HEADER,
+  HIDDEN_DASH,
+  holeCentres,
+  involute,
+  ITEM_BALLOONS,
+  MARK,
   NOTES,
+  outlineOf,
+  PARTS_LIST,
   PAWL_BOX,
   PAWL_PIVOT,
+  PAWL_SHAPE,
   PAWL_TIP,
+  type Point,
+  POINTER_D,
+  ratchetPath,
   REVISIONS,
+  SCREW,
+  SPRING,
+  TAG_HANG,
   TITLE_BLOCK,
+  TRAIN,
+  TRAIN_CLIP,
   WHEEL,
+  WHEEL_PATH,
   WORLD,
 } from "./geometry";
 import { World, type WorldProps } from "./World";
@@ -45,9 +77,113 @@ function part(root: HTMLElement, name: string): HTMLElement {
   return found[0]!;
 }
 
+function turnOf(el: Element): number {
+  const found = /rotate\((-?[\d.e+-]+)deg\)/u.exec(
+    el.getAttribute("style") ?? "",
+  );
+  expect(found, el.getAttribute("style") ?? "").not.toBeNull();
+  return Number(found![1]);
+}
+
 function numbers(d: string): number[] {
   return (d.match(/-?\d+(?:\.\d+)?/g) ?? []).map(Number);
 }
+
+type Pt = Point;
+
+const HUB: Pt = { x: WHEEL.cx, y: WHEEL.cy };
+const toDegrees = (radians: number): number => (radians * 180) / Math.PI;
+const radius = (p: Pt, c: Pt = HUB): number => Math.hypot(p.x - c.x, p.y - c.y);
+const angle = (p: Pt, c: Pt = HUB): number =>
+  toDegrees(Math.atan2(p.y - c.y, p.x - c.x));
+const wrap = (degrees: number): number => ((degrees + 540) % 360) - 180;
+
+function endpoints(d: string): Pt[] {
+  const found: Pt[] = [];
+  for (const [, op, rest] of d.matchAll(/([MLAQZ])([^MLAQZ]*)/g)) {
+    if (op === "Z") continue;
+    const v = numbers(rest!);
+    found.push({ x: v.at(-2)!, y: v.at(-1)! });
+  }
+  return found;
+}
+
+function outline(d: string, steps = 200): Pt[] {
+  const samples: Pt[] = [];
+  let start: Pt = { x: 0, y: 0 };
+  let at: Pt = start;
+  for (const [, op, rest] of d.matchAll(/([MLQZ])([^MLQZ]*)/g)) {
+    const v = numbers(rest!);
+    if (op === "M") {
+      start = at = { x: v[0]!, y: v[1]! };
+      samples.push(at);
+      continue;
+    }
+    const end = op === "Z" ? start : { x: v.at(-2)!, y: v.at(-1)! };
+    const via: Pt | undefined = op === "Q" ? { x: v[0]!, y: v[1]! } : undefined;
+    for (let step = 1; step <= steps; step += 1) {
+      const t = step / steps;
+      samples.push(
+        via === undefined
+          ? { x: at.x + (end.x - at.x) * t, y: at.y + (end.y - at.y) * t }
+          : {
+              x: (1 - t) ** 2 * at.x + 2 * t * (1 - t) * via.x + t * t * end.x,
+              y: (1 - t) ** 2 * at.y + 2 * t * (1 - t) * via.y + t * t * end.y,
+            },
+      );
+    }
+    at = end;
+  }
+  return samples;
+}
+
+function enclosed(polygon: Pt[], p: Pt): boolean {
+  let inside = false;
+  for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i, i += 1) {
+    const a = polygon[i]!;
+    const b = polygon[j]!;
+    if (
+      a.y > p.y !== b.y > p.y &&
+      p.x < ((b.x - a.x) * (p.y - a.y)) / (b.y - a.y) + a.x
+    ) {
+      inside = !inside;
+    }
+  }
+  return inside;
+}
+
+function toEdge(polygon: Pt[], p: Pt): number {
+  let nearest = Infinity;
+  for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i, i += 1) {
+    const a = polygon[j]!;
+    const b = polygon[i]!;
+    const dx = b.x - a.x;
+    const dy = b.y - a.y;
+    const span = dx * dx + dy * dy;
+    const t =
+      span === 0
+        ? 0
+        : Math.max(
+            0,
+            Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / span),
+          );
+    nearest = Math.min(
+      nearest,
+      Math.hypot(p.x - a.x - t * dx, p.y - a.y - t * dy),
+    );
+  }
+  return nearest;
+}
+
+const wheelVertices = (): Pt[] =>
+  endpoints(ratchetPath(HUB, WHEEL.tip, WHEEL.root, WHEEL.teeth));
+
+const wheelPolygon = (): Pt[] => wheelVertices().slice(0, 96);
+
+const tooth = (k: number): [Pt, Pt, Pt, Pt, Pt] => {
+  const [r, t, l, s, e] = wheelVertices().slice(4 * k, 4 * k + 5);
+  return [r!, t!, l!, s!, e!];
+};
 
 describe("the geometry of §3.3, in component space", () => {
   it("holds the sheet, the wheel, the pawl, the details, the table and the title block", () => {
@@ -58,13 +194,13 @@ describe("the geometry of §3.3, in component space", () => {
       tip: 360,
       root: 318,
       teeth: 24,
-      ring: [339, 270],
+      ring: 270,
+      dashed: 306,
       hub: 100,
       bore: 44,
       holes: { r: 50, at: 205, every: 60 },
     });
-    expect(PAWL_BOX).toEqual({ x: 750, y: 472, w: 260, h: 150 });
-    expect(PAWL_PIVOT).toEqual({ x: 974, y: 514 });
+    expect(PAWL_PIVOT).toEqual({ x: 980, y: 540 });
     expect(PAWL_TIP).toEqual({ x: 760, y: 582 });
     expect(DETAIL.A).toEqual({ x: 1300, y: 120, w: 960, h: 700 });
     expect(DETAIL.B).toEqual({ x: 1300, y: 900, w: 960, h: 640 });
@@ -73,8 +209,76 @@ describe("the geometry of §3.3, in component space", () => {
     expect(TITLE_BLOCK).toEqual({ x: 2300, y: 1742.8, w: 440, h: 197.3 });
     expect(NOTES.x).toBe(2400);
     expect(NOTES.items.map((note) => note.y)).toEqual([
-      512, 554, 596, 638, 680, 708, 750,
+      512, 554, 596, 638, 666, 694, 736,
     ]);
+  });
+});
+
+describe("the brand mark and the favicon", () => {
+  const favicon = readFileSync(
+    resolve(process.cwd(), "../../tooling/vite-config/favicon.svg"),
+    "utf8",
+  );
+  const theme = readFileSync(resolve(process.cwd(), "src/theme.css"), "utf8");
+  const token = (name: string): string =>
+    new RegExp(`--color-${name}:\\s*(#[0-9a-f]{6})`, "iu").exec(theme)![1]!;
+
+  function shapes(nodes: Iterable<{ tag: string; get(name: string): string }>) {
+    return [...nodes].map(({ tag, get }) =>
+      tag === "path" ? get("d") : ["cx", "cy", "r"].map(get).join(" "),
+    );
+  }
+
+  const fromFile = [...favicon.matchAll(/<(path|circle)\b([^>]*)>/gu)].map(
+    ([, tag, attrs]) => ({
+      tag: tag!,
+      get: (name: string) =>
+        new RegExp(`\\b${name}="([^"]*)"`, "u").exec(attrs!)![1]!,
+    }),
+  );
+
+  it("is the Ratchet mark in the theme's colours, with no trace of the old chevron", () => {
+    expect(favicon).not.toMatch(/#a3e635|#070810/iu);
+    for (const name of [
+      "paper-base",
+      "paper-raised",
+      "ink-strong",
+      "signal-base",
+    ]) {
+      expect(favicon, name).toContain(token(name));
+    }
+    expect(favicon).toContain(`d="${MARK.wheel}"`);
+    expect(favicon).toContain(`d="${MARK.pawl}"`);
+    expect(shapes(fromFile)).toEqual([
+      MARK.wheel,
+      `${MARK.hub.cx} ${MARK.hub.cy} ${MARK.hub.r}`,
+      MARK.pawl,
+      `${MARK.pin.cx} ${MARK.pin.cy} ${MARK.pin.r}`,
+    ]);
+  });
+
+  it("draws the favicon's four shapes in the header, as high as the brand, in theme classes", () => {
+    const brand = part(drawn(), "brand");
+    const nodes = [...brand.querySelectorAll("path, circle")];
+    expect(
+      shapes(
+        nodes.map((node) => ({
+          tag: node.tagName.toLowerCase(),
+          get: (name: string) => node.getAttribute(name)!,
+        })),
+      ),
+    ).toEqual(shapes(fromFile));
+    const { x, y, h } = HEADER.brand;
+    expect(nodes[0]!.parentElement).toHaveAttribute(
+      "transform",
+      `translate(${x} ${y}) scale(${h / MARK.size})`,
+    );
+    expect(nodes[0]).toHaveClass("fill-paper-raised", "stroke-ink-strong");
+    expect(nodes[1]).toHaveClass("fill-ink-strong");
+    expect(nodes[2]).toHaveClass("fill-signal-base", "stroke-ink-strong");
+    expect(nodes[3]).toHaveClass("fill-ink-strong");
+    expect(brand.innerHTML).not.toMatch(/#[0-9a-f]{3,6}\b/iu);
+    expect(brand.querySelector("text")).toHaveAttribute("x", `${x + h + 8}`);
   });
 });
 
@@ -115,6 +319,8 @@ describe("World", () => {
       "title-block",
       "wheel",
       "pawl",
+      "lug",
+      "spring",
     ]) {
       part(root, name);
     }
@@ -169,38 +375,65 @@ describe("World", () => {
   it("draws the wheel with 24 teeth, tips on r 360 and roots on r 318 about the hub", () => {
     const root = drawn();
     const path = part(root, "wheel").querySelector("path")!;
-    const values = numbers(path.getAttribute("d")!);
-    expect(values).toHaveLength(96);
-    const radii: number[] = [];
-    const angles: number[] = [];
-    for (let at = 0; at < values.length; at += 2) {
-      const dx = values[at]! - WHEEL.cx;
-      const dy = values[at + 1]! - WHEEL.cy;
-      radii.push(Math.hypot(dx, dy));
-      angles.push(((Math.atan2(dx, -dy) * 180) / Math.PI + 360) % 360);
+    const d = path.getAttribute("d")!;
+    expect(d).toBe(ratchetPath(HUB, WHEEL.tip, WHEEL.root, WHEEL.teeth));
+    expect(endpoints(d)).toHaveLength(97);
+    expect(d.match(/A360 360 0 0 1/g)).toHaveLength(24);
+    expect(d.match(/A318 318 0 0 1/g)).toHaveLength(24);
+    for (let k = 0; k < 24; k += 1) {
+      const [r, t, l, s, e] = tooth(k);
+      for (const p of [r, s, e]) expect(radius(p)).toBeCloseTo(318, 1);
+      for (const p of [t, l]) expect(radius(p)).toBeCloseTo(360, 1);
+      expect(wrap(angle(r) + 90 - k * 15)).toBeCloseTo(0, 1);
+      expect(wrap(angle(e) - angle(r))).toBeCloseTo(15, 1);
+      expect(wrap(angle(l) - angle(t))).toBeCloseTo(1.6, 1);
+      expect(wrap(angle(e) - angle(s))).toBeCloseTo(2, 1);
     }
-    const roots = radii.filter((_, index) => index % 2 === 0);
-    const tips = radii.filter((_, index) => index % 2 === 1);
-    expect(roots).toHaveLength(24);
-    expect(tips).toHaveLength(24);
-    for (const radius of roots) expect(radius).toBeCloseTo(318, 1);
-    for (const radius of tips) expect(radius).toBeCloseTo(360, 1);
-    for (let tooth = 0; tooth < 24; tooth += 1) {
-      expect(angles[tooth * 2]).toBeCloseTo(tooth * 15, 1);
-      expect(angles[tooth * 2 + 1]).toBeCloseTo(tooth * 15 + 0.6, 1);
+    expect(tooth(0)[0].x).toBeCloseTo(PAWL_TIP.x, 2);
+    expect(tooth(0)[0].y).toBeCloseTo(PAWL_TIP.y, 2);
+  });
+
+  it("gives every tooth a locking face undercut 15 degrees from radial and a gentler back", () => {
+    for (let k = 0; k < 24; k += 1) {
+      const [r, t, l, s] = tooth(k);
+      const from = (a: Pt, b: Pt): number => {
+        const along = { x: b.x - a.x, y: b.y - a.y };
+        const out = { x: a.x - HUB.x, y: a.y - HUB.y };
+        return toDegrees(
+          Math.acos(
+            (along.x * out.x + along.y * out.y) /
+              (Math.hypot(along.x, along.y) * Math.hypot(out.x, out.y)),
+          ),
+        );
+      };
+      expect(Math.abs(from(r, t) - 15)).toBeLessThan(0.5);
+      expect(wrap(angle(t) - angle(r))).toBeLessThan(0);
+      expect(from(s, l)).toBeGreaterThan(45);
     }
-    const [firstX, firstY] = values;
-    expect(firstX).toBeCloseTo(PAWL_TIP.x, 2);
-    expect(firstY).toBeCloseTo(PAWL_TIP.y, 2);
+  });
+
+  it("keeps the 15 degree undercut at any size", () => {
+    const c = { x: 50, y: 60 };
+    const ends = endpoints(ratchetPath(c, 100, 80, 8));
+    expect(ends).toHaveLength(33);
+    for (let k = 0; k < 8; k += 1) {
+      const r = ends[4 * k]!;
+      const t = ends[4 * k + 1]!;
+      const along = { x: t.x - r.x, y: t.y - r.y };
+      const out = { x: r.x - c.x, y: r.y - c.y };
+      const cos =
+        (along.x * out.x + along.y * out.y) /
+        (Math.hypot(along.x, along.y) * Math.hypot(out.x, out.y));
+      expect(Math.abs(toDegrees(Math.acos(cos)) - 15)).toBeLessThan(0.5);
+    }
   });
 
   it("holds one tooth apart at the pawl tip, unseen, for the grinding cut to drop", () => {
     const root = drawn();
     const chip = part(root, "chip");
     const gap = part(root, "gap");
-    const wheel = part(root, "wheel").querySelector("path")!;
     expect(numbers(chip.getAttribute("points")!)).toEqual(
-      numbers(wheel.getAttribute("d")!).slice(0, 6),
+      tooth(0).flatMap((p) => [p.x, p.y]),
     );
     expect(chip.getAttribute("points")).toBe(gap.getAttribute("points"));
     expect(chip.classList.contains("opacity-0")).toBe(true);
@@ -215,36 +448,37 @@ describe("World", () => {
     ).toBeTruthy();
   });
 
-  it("lets a clockwise turn bring the sloped flank to the pawl tip and an anticlockwise turn the radial wall", () => {
-    const root = drawn();
-    const path = part(root, "wheel").querySelector("path")!;
-    const values = numbers(path.getAttribute("d")!);
-    const around = (vertex: number): { angle: number; radius: number } => {
-      const dx = values[vertex * 2]! - WHEEL.cx;
-      const dy = values[vertex * 2 + 1]! - WHEEL.cy;
-      const angle = (Math.atan2(dx, -dy) * 180) / Math.PI;
-      return { angle, radius: Math.hypot(dx, dy) };
-    };
-    const rootAtTop = around(0);
-    expect(rootAtTop.angle).toBeCloseTo(0, 3);
-    expect(rootAtTop.radius).toBeCloseTo(318, 1);
-    const clockwiseSide = around(1);
-    expect(clockwiseSide.radius).toBeCloseTo(360, 1);
-    expect(clockwiseSide.angle).toBeGreaterThan(0);
-    expect(clockwiseSide.angle).toBeLessThan(1);
-    const anticlockwiseSide = around(47);
-    expect(anticlockwiseSide.radius).toBeCloseTo(360, 1);
-    expect(anticlockwiseSide.angle).toBeCloseTo(-14.4, 1);
-  });
-
-  it("draws the wheel's rings, six holes and the orange index", () => {
+  it("draws the wheel's solid and dashed rings, six holes, the orange index and three hub screws", () => {
     const root = drawn();
     const wheel = part(root, "wheel");
     const circles = [...wheel.querySelectorAll("circle")];
     const radii = circles.map((circle) => Number(circle.getAttribute("r")));
-    expect(radii.filter((r) => r === 339)).toHaveLength(1);
+    expect(radii.filter((r) => r === 339)).toHaveLength(0);
     expect(radii.filter((r) => r === 270)).toHaveLength(1);
+    const dashed = circles.find(
+      (circle) => circle.getAttribute("r") === "306",
+    )!;
+    expect(dashed.getAttribute("class")).toContain("stroke-rule-faint");
+    expect(dashed).toHaveAttribute("stroke-dasharray", "6 6");
     expect(radii.filter((r) => r === 50)).toHaveLength(6);
+    const screws = [...wheel.querySelectorAll("[data-screw]")];
+    expect(screws).toHaveLength(3);
+    screws.forEach((screw, k) => {
+      const head = screw.querySelector("circle")!;
+      const at = {
+        x: Number(head.getAttribute("cx")),
+        y: Number(head.getAttribute("cy")),
+      };
+      expect(head).toHaveAttribute("r", String(SCREW.r));
+      expect(radius(at)).toBeCloseTo(72, 1);
+      expect(wrap(angle(at) - (90 + k * 120))).toBeCloseTo(0, 1);
+      const [x1, y, x2] = numbers(
+        screw.querySelector("path")!.getAttribute("d")!,
+      );
+      expect(y).toBeCloseTo(at.y, 2);
+      expect((x1! + x2!) / 2).toBeCloseTo(at.x, 2);
+      expect(x2! - x1!).toBeCloseTo(2 * SCREW.slot, 2);
+    });
     const holes = circles.filter((circle) => circle.getAttribute("r") === "50");
     holes.forEach((hole, at) => {
       const turn = (at * 60 * Math.PI) / 180;
@@ -283,6 +517,28 @@ describe("World", () => {
     expect(order.indexOf(keyway)).toBeGreaterThan(order.indexOf(bore));
   });
 
+  it("cuts the shaft with hatching and sets the key across its top edge", () => {
+    const root = drawn();
+    const wheel = part(root, "wheel");
+    const bore = wheel.querySelector("[data-bore]")!;
+    expect(bore).toHaveAttribute("fill", `url(#${HATCHING.id})`);
+    const patterns = root.querySelectorAll(`pattern#${HATCHING.id}`);
+    expect(patterns).toHaveLength(1);
+    const lining = patterns[0]!;
+    expect(lining).toHaveAttribute("patternUnits", "userSpaceOnUse");
+    expect(lining).toHaveAttribute("patternTransform", "rotate(45)");
+    expect(lining.querySelector("line")!.getAttribute("class")).toContain(
+      "stroke-ink-strong",
+    );
+    expect(root.querySelectorAll(`[id="${HATCHING.id}"]`)).toHaveLength(1);
+    expect(root.innerHTML).not.toMatch(/="#[0-9a-f]{3,8}"/i);
+    const key = wheel.querySelector("[data-keyway]")!;
+    const top = Number(key.getAttribute("y"));
+    const edge = WHEEL.cy - WHEEL.bore;
+    expect(top).toBeLessThan(edge);
+    expect(top + Number(key.getAttribute("height"))).toBeGreaterThan(edge);
+  });
+
   it("turns the wheel about the hub, and the pawl about its pivot", () => {
     const root = drawn();
     const wheelStyle = part(root, "wheel").getAttribute("style")!;
@@ -290,8 +546,8 @@ describe("World", () => {
     expect(wheelStyle).toContain("transform-origin: 760px 900px");
     const style = part(root, "pawl").getAttribute("style")!;
     expect(style).toContain("transform-box: view-box");
-    expect(style).toContain("transform-origin: 974px 514px");
-    expect(part(root, "pawl").style.transformOrigin).toBe("974px 514px");
+    expect(style).toContain("transform-origin: 980px 540px");
+    expect(part(root, "pawl").style.transformOrigin).toBe("980px 540px");
   });
 
   it("paints the angles it is given as a static rotate, and none as rotate(0deg)", () => {
@@ -303,24 +559,92 @@ describe("World", () => {
     expect(part(rest, "pawl").getAttribute("style")).toContain("rotate(0deg)");
   });
 
-  it("draws the pawl's pivot at (974, 514), orange body, tip on the wheel's root", () => {
+  it("draws the pawl orange with its boss and pin at (980, 540), all turning with it", () => {
     const root = drawn();
     const pawl = part(root, "pawl");
-    const pivot = pawl.querySelector("[data-pivot]")!;
-    expect(pivot).toHaveAttribute("cx", "974");
-    expect(pivot).toHaveAttribute("cy", "514");
-    const body = pawl.querySelector("polygon")!;
+    const body = pawl.querySelector("path")!;
+    expect(body).toHaveAttribute("d", PAWL_SHAPE.body);
     expect(body.getAttribute("class")).toContain("fill-signal-base");
-    const points = numbers(body.getAttribute("points")!);
-    expect(points.slice(0, 2)).toEqual([PAWL_TIP.x, PAWL_TIP.y]);
+    const boss = pawl.querySelector("[data-pivot]")!;
+    expect(boss.getAttribute("class")).toContain("fill-signal-base");
+    const circles = [...pawl.querySelectorAll("circle")];
+    expect(circles.map((circle) => circle.getAttribute("r"))).toEqual([
+      "28",
+      "13",
+      "5",
+    ]);
+    for (const circle of circles) {
+      expect(circle).toHaveAttribute("cx", "980");
+      expect(circle).toHaveAttribute("cy", "540");
+    }
+    expect(circles[0]).toBe(boss);
+    expect(pawl.querySelector("polygon, polyline")).toBeNull();
+    expect(root.querySelector("[data-anchor]")).toBeNull();
   });
 
-  it("turns the anchor with the rest of the pawl about its pivot", () => {
-    const root = drawn();
-    const anchor = root.querySelector("[data-anchor]")!;
-    expect(part(root, "pawl").contains(anchor)).toBe(true);
-    expect(anchor.parentElement).toBe(part(root, "pawl"));
-    expect(root.querySelectorAll("[data-anchor]")).toHaveLength(1);
+  it("keeps the pawl's nose on the wheel's root, where PAWL_TIP was", () => {
+    const nose = endpoints(PAWL_SHAPE.body)[0]!;
+    expect(PAWL_TIP).toEqual({ x: 760, y: 582 });
+    expect(Math.hypot(nose.x - PAWL_TIP.x, nose.y - PAWL_TIP.y)).toBeLessThan(
+      2,
+    );
+  });
+
+  it("seats the nose in the gap left of the top locking face and crosses the tip circle nowhere else", () => {
+    const [root0, tip0] = tooth(0);
+    const before = tooth(23)[2];
+    const nose = endpoints(PAWL_SHAPE.body)[0]!;
+    expect(radius(nose)).toBeLessThan(WHEEL.tip);
+    expect(radius(nose)).toBeGreaterThanOrEqual(WHEEL.root - 0.5);
+    const side =
+      (tip0.x - root0.x) * (nose.y - root0.y) -
+      (tip0.y - root0.y) * (nose.x - root0.x);
+    expect(side).toBeLessThan(0);
+    expect(enclosed(wheelPolygon(), nose)).toBe(false);
+    const wall = angle(root0);
+    const far = angle(before);
+    let inside = 0;
+    for (const p of outline(PAWL_SHAPE.body)) {
+      if (radius(p) >= WHEEL.tip) continue;
+      inside += 1;
+      expect(wrap(angle(p) - far)).toBeGreaterThan(0);
+      expect(wrap(angle(p) - wall)).toBeLessThan(0);
+    }
+    expect(inside).toBeGreaterThan(0);
+  });
+
+  it("cuts into no tooth and rests only its nose on the top locking face", () => {
+    const polygon = wheelPolygon();
+    const [root0, tip0] = tooth(0);
+    const samples = outline(PAWL_SHAPE.body);
+    for (const p of samples) {
+      if (enclosed(polygon, p)) {
+        expect(toEdge(polygon, p)).toBeLessThanOrEqual(0.25);
+      }
+    }
+    const face = [root0, tip0];
+    const touching = samples.filter((p) => toEdge(face, p) <= 0.25);
+    expect(touching.length).toBeGreaterThan(0);
+    const nose = endpoints(PAWL_SHAPE.body)[0]!;
+    expect(Math.hypot(nose.x - root0.x, nose.y - root0.y)).toBeLessThan(0.5);
+    for (const p of touching) {
+      expect(p.x).toBeLessThanOrEqual(root0.x);
+      expect(p.y).toBeLessThanOrEqual(root0.y);
+      expect(p.y).toBeGreaterThanOrEqual(tip0.y - 2);
+    }
+  });
+
+  it("holds the pawl, boss and all, inside PAWL_BOX", () => {
+    const { x, y, w, h } = PAWL_BOX;
+    for (const p of outline(PAWL_SHAPE.body)) {
+      expect(p.x).toBeGreaterThanOrEqual(x);
+      expect(p.x).toBeLessThanOrEqual(x + w);
+      expect(p.y).toBeGreaterThanOrEqual(y);
+      expect(p.y).toBeLessThanOrEqual(y + h);
+    }
+    expect(PAWL_PIVOT.x + PAWL_SHAPE.boss).toBeLessThanOrEqual(x + w);
+    expect(PAWL_PIVOT.y - PAWL_SHAPE.boss).toBeGreaterThanOrEqual(y);
+    expect(PAWL_PIVOT.y + PAWL_SHAPE.boss).toBeLessThanOrEqual(y + h);
   });
 
   it("draws the callouts, balloons, cutting plane, edge view and the section's hatch", () => {
@@ -383,12 +707,916 @@ describe("the section's hatch", () => {
   });
 });
 
-describe("Pawl's spring", () => {
-  it("is a part of its own that sags from its anchor", () => {
-    const spring = part(drawn(), "spring");
-    expect(spring.closest('[data-part="pawl"]')).not.toBeNull();
-    expect(spring.style.transformBox).toBe("fill-box");
-    expect(spring.style.transformOrigin).toBe("50% 0");
+describe("the frame lug and the leaf spring", () => {
+  const follows = (a: Element, b: Element): boolean =>
+    (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
+
+  it("hatches the lug, holds two screws well inside it and draws it under the wheel and the pawl", () => {
+    const root = drawn();
+    const lug = part(root, "lug");
+    const body = lug.querySelector("path")!;
+    expect(body).toHaveAttribute("d", FRAME_LUG.d);
+    expect(body).toHaveAttribute("fill", `url(#${HATCHING.id})`);
+    expect(body.getAttribute("class")).toContain("stroke-ink-strong");
+    const polygon = endpoints(FRAME_LUG.d);
+    const screws = [...lug.querySelectorAll("[data-screw]")];
+    expect(screws).toHaveLength(2);
+    for (const screw of screws) {
+      const head = screw.querySelector("circle")!;
+      const at = {
+        x: Number(head.getAttribute("cx")),
+        y: Number(head.getAttribute("cy")),
+      };
+      expect(head).toHaveAttribute("r", String(SCREW.r));
+      expect(enclosed(polygon, at)).toBe(true);
+      expect(toEdge(polygon, at)).toBeGreaterThan(SCREW.r);
+    }
+    expect(follows(lug, part(root, "wheel"))).toBe(true);
+    expect(follows(lug, part(root, "pawl"))).toBe(true);
+  });
+
+  it("notches the lug to the pawl's boss, which overlaps it and is drawn over it", () => {
+    const polygon = endpoints(FRAME_LUG.d);
+    expect(enclosed(polygon, PAWL_PIVOT)).toBe(false);
+    const gap = toEdge(polygon, PAWL_PIVOT);
+    expect(gap).toBeGreaterThan(0);
+    expect(gap).toBeLessThan(PAWL_SHAPE.boss);
+  });
+
+  it("clamps the spring to the lug, outside the pawl, and draws it over the pawl", () => {
+    const root = drawn();
+    const spring = part(root, "spring");
+    const polygon = endpoints(FRAME_LUG.d);
+    expect(spring.closest('[data-part="pawl"]')).toBeNull();
+    expect(follows(part(root, "pawl"), spring)).toBe(true);
+    expect(enclosed(polygon, SPRING.from)).toBe(true);
+    expect(enclosed(polygon, SPRING.clamp)).toBe(true);
+    const [strap, core] = [...spring.querySelectorAll("path")];
+    expect(strap).toHaveAttribute("stroke-width", String(SPRING.width));
+    expect(core).toHaveAttribute("stroke-width", String(SPRING.core));
+    for (const stroke of [strap!, core!]) {
+      expect(stroke).toHaveAttribute(
+        "d",
+        `M${SPRING.from.x} ${SPRING.from.y}Q${SPRING.control.x} ${SPRING.control.y} ${SPRING.to.x} ${SPRING.to.y}`,
+      );
+    }
+  });
+
+  it("makes the spring a follower of the pawl, turning about its clamp at ratio times the lift", () => {
+    const rest = part(drawn(), "spring");
+    expect(rest).toHaveAttribute("data-follows", "pawl");
+    expect(rest).toHaveAttribute("data-ratio", String(SPRING.ratio));
+    expect(rest.style.transformBox).toBe("view-box");
+    expect(rest.style.transformOrigin).toBe(
+      `${SPRING.clamp.x}px ${SPRING.clamp.y}px`,
+    );
+    expect(rest.style.getPropertyValue("--ratio")).toBe(String(SPRING.ratio));
+    expect(turnOf(rest)).toBeCloseTo(0, 6);
+    const lifted = part(drawn({ pawlLift: 10 }), "spring");
+    expect(turnOf(lifted)).toBeCloseTo(SPRING.ratio * 10, 6);
+  });
+
+  it("keeps the spring's free end on the pawl's top edge across the pawl's lift", () => {
+    const edge = outline(PAWL_SHAPE.body, 400);
+    const about = (p: Pt, c: Pt, degrees: number): Pt => {
+      const turn = (degrees * Math.PI) / 180;
+      const x = p.x - c.x;
+      const y = p.y - c.y;
+      return {
+        x: c.x + x * Math.cos(turn) - y * Math.sin(turn),
+        y: c.y + x * Math.sin(turn) + y * Math.cos(turn),
+      };
+    };
+    const stand = (lift: number): { end: Pt; back: Pt[] } => ({
+      end: about(SPRING.to, SPRING.clamp, SPRING.ratio * lift),
+      back: edge.map((p) => about(p, PAWL_PIVOT, lift)),
+    });
+    const gap = (lift: number): number => {
+      const { end, back } = stand(lift);
+      return Math.min(...back.map((p) => Math.hypot(p.x - end.x, p.y - end.y)));
+    };
+    for (let lift = 0; lift <= 20; lift += 0.5) {
+      expect(
+        Math.abs(gap(lift) - SPRING.width / 2),
+        `at ${lift} degrees`,
+      ).toBeLessThanOrEqual(1);
+    }
+    for (let lift = -8; lift <= 24; lift += 0.5) {
+      expect(
+        Math.abs(gap(lift) - SPRING.width / 2),
+        `at ${lift} degrees`,
+      ).toBeLessThanOrEqual(2.5);
+      const { end, back } = stand(lift);
+      expect(enclosed(back, end), `the end at ${lift} degrees`).toBe(false);
+    }
+  });
+
+  it("lets a tap on the lug or the spring reach whatever lies under it", () => {
+    const root = drawn();
+    for (const el of [part(root, "lug"), part(root, "spring").parentElement!]) {
+      expect(el.getAttribute("class")).toContain("pointer-events-none");
+    }
+  });
+
+  it("rests the spring's free end on the pawl's top edge, and not inside it", () => {
+    const edge = outline(PAWL_SHAPE.body);
+    const gap = Math.min(
+      ...edge.map((p) => Math.hypot(p.x - SPRING.to.x, p.y - SPRING.to.y)),
+    );
+    expect(gap).toBeLessThanOrEqual(SPRING.width / 2 + 0.75);
+    expect(enclosed(edge, SPRING.to)).toBe(false);
+    const nearest = edge.reduce((best, p) =>
+      Math.hypot(p.x - SPRING.to.x, p.y - SPRING.to.y) <
+      Math.hypot(best.x - SPRING.to.x, best.y - SPRING.to.y)
+        ? p
+        : best,
+    );
+    expect(nearest.y).toBeLessThan(PAWL_PIVOT.y);
+    expect(nearest.y).toBeGreaterThan(SPRING.to.y);
+  });
+});
+
+describe("involute", () => {
+  it("draws a module 20 gear of 28 teeth between its root and tip circles", () => {
+    const c = { x: 100, y: 200 };
+    const gear = involute(c, 20, 28, 0);
+    expect(gear).toMatchObject({ pitch: 280, tip: 300, root: 255 });
+    for (const p of endpoints(gear.d)) {
+      expect(radius(p, c)).toBeGreaterThanOrEqual(255 - 0.05);
+      expect(radius(p, c)).toBeLessThanOrEqual(300 + 0.05);
+    }
+    expect(gear.d.match(/A300 300 0 0 1/g)).toHaveLength(28);
+    expect(gear.d.match(/A255 255 0 0 1/g)).toHaveLength(56);
+  });
+
+  it("turns the whole gear by the rotation it is given", () => {
+    const c = { x: 0, y: 0 };
+    const at = (turn: number): Pt => endpoints(involute(c, 20, 10, turn).d)[0]!;
+    expect(wrap(angle(at(90), c) - angle(at(0), c))).toBeCloseTo(90, 1);
+    expect(radius(at(90), c)).toBeCloseTo(radius(at(0), c), 1);
+  });
+});
+
+describe("the gear train", () => {
+  const follows = (a: Element, b: Element): boolean =>
+    (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
+  const followers = (root: HTMLElement, name: string): HTMLElement[] => [
+    ...root.querySelectorAll<HTMLElement>(
+      `[data-part="train"][data-name="${name}"]`,
+    ),
+  ];
+  const pitchOf = (g: Gear): number => (20 * g.teeth) / 2;
+  const polygonOf = (g: Gear, turn = 0): Pt[] =>
+    endpoints(involute(g.centre, 20, g.teeth, g.rotation + turn).d);
+  const pitchPoint = (a: Gear, b: Gear): Pt => {
+    const reach = radius(b.centre, a.centre);
+    const k = pitchOf(a) / reach;
+    return {
+      x: a.centre.x + (b.centre.x - a.centre.x) * k,
+      y: a.centre.y + (b.centre.y - a.centre.y) * k,
+    };
+  };
+  const overlap = (a: Pt[], b: Pt[], at: Pt): number => {
+    let count = 0;
+    for (let x = at.x - 70; x <= at.x + 70; x += 1) {
+      for (let y = at.y - 70; y <= at.y + 70; y += 1) {
+        const p = { x, y };
+        if (enclosed(a, p) && enclosed(b, p)) count += 1;
+      }
+    }
+    return count;
+  };
+  const meshes: [Gear, Gear][] = [
+    [TRAIN.gear, TRAIN.pinion],
+    [TRAIN.pinion, TRAIN.drive],
+  ];
+
+  it("seats each gear on its mate's pitch radii: a = 380 and 240", () => {
+    const { gear, pinion, drive } = TRAIN;
+    expect(gear.centre).toEqual(HUB);
+    expect(pinion.centre.x).toBeCloseTo(491.3, 1);
+    expect(pinion.centre.y).toBeCloseTo(631.3, 1);
+    expect(drive.centre.x).toBeCloseTo(251.3, 1);
+    expect(drive.centre.y).toBeCloseTo(631.3, 1);
+    expect(radius(pinion.centre, gear.centre)).toBeCloseTo(
+      pitchOf(gear) + pitchOf(pinion),
+      6,
+    );
+    expect(radius(pinion.centre, gear.centre)).toBeCloseTo(380, 6);
+    expect(radius(drive.centre, pinion.centre)).toBeCloseTo(
+      pitchOf(pinion) + pitchOf(drive),
+      6,
+    );
+    expect(radius(drive.centre, pinion.centre)).toBeCloseTo(240, 6);
+    expect([gear.teeth, pinion.teeth, drive.teeth]).toEqual([28, 10, 14]);
+    expect([gear.ratio, pinion.ratio, drive.ratio]).toEqual([1, -2.8, 2]);
+  });
+
+  it("meshes each pair with a tooth facing a gap at the pitch point, on both sides of the line of centres", () => {
+    for (const [a, b] of meshes) {
+      const at = pitchPoint(a, b);
+      const along = {
+        x: b.centre.x - a.centre.x,
+        y: b.centre.y - a.centre.y,
+      };
+      const reach = Math.hypot(along.x, along.y);
+      const normal = { x: -along.y / reach, y: along.x / reach };
+      const first = polygonOf(a);
+      const second = polygonOf(b);
+      for (const side of [-1, 1]) {
+        const p = { x: at.x + side * normal.x, y: at.y + side * normal.y };
+        expect(enclosed(first, p), `${a.name} ${side}`).not.toBe(
+          enclosed(second, p),
+        );
+      }
+    }
+    const [hub, pinion] = meshes[0]!;
+    expect(enclosed(polygonOf(hub), pitchPoint(hub, pinion))).toBe(true);
+    expect(enclosed(polygonOf(pinion), pitchPoint(hub, pinion))).toBe(false);
+  });
+
+  it("never lets two meshed gears overlap, and leaves no slack, at any wheel angle", () => {
+    for (const [a, b] of meshes) {
+      const at = pitchPoint(a, b);
+      for (const wheel of [0, 7, 15, 30]) {
+        expect(
+          overlap(
+            polygonOf(a, a.ratio * wheel),
+            polygonOf(b, b.ratio * wheel),
+            at,
+          ),
+          `${a.name} and ${b.name} at ${wheel}`,
+        ).toBe(0);
+      }
+      for (const slip of [-1, 1]) {
+        expect(
+          overlap(polygonOf(a), polygonOf(b, slip), at),
+          `${b.name} slipped ${slip}`,
+        ).toBeGreaterThan(0);
+      }
+    }
+  });
+
+  it("draws gear 4, pinion 5 and drive gear 6 as followers of the wheel, each about its own centre", () => {
+    const root = drawn();
+    const all = [...root.querySelectorAll('[data-part="train"]')];
+    expect(all.map((el) => el.getAttribute("data-name")).sort()).toEqual([
+      "drive-6",
+      "gear-4",
+      "pinion-5",
+      "pinion-5",
+    ]);
+    for (const gear of Object.values(TRAIN)) {
+      const found = followers(root, gear.name);
+      expect(found.length).toBeGreaterThan(0);
+      for (const el of found) {
+        expect(el).toHaveAttribute("data-follows", "wheel");
+        expect(el).toHaveAttribute("data-ratio", String(gear.ratio));
+        expect(el.style.transformBox).toBe("view-box");
+        expect(el.style.transformOrigin).toBe(
+          `${gear.centre.x}px ${gear.centre.y}px`,
+        );
+        expect(turnOf(el)).toBeCloseTo(0, 6);
+        expect(el.style.getPropertyValue("--ratio")).toBe(String(gear.ratio));
+      }
+    }
+  });
+
+  it("paints the followers at ratio times the wheel's angle: 30, -84 and 60 degrees at 30", () => {
+    const root = drawn({ wheelAngle: 30 });
+    expect(part(root, "wheel").getAttribute("style")).toContain(
+      "rotate(30deg)",
+    );
+    for (const [name, turn] of [
+      ["gear-4", 30],
+      ["pinion-5", -84],
+      ["drive-6", 60],
+    ] as const) {
+      for (const el of followers(root, name)) {
+        expect(turnOf(el), name).toBeCloseTo(turn, 6);
+      }
+    }
+  });
+
+  it("draws gear 4 as hidden lines only, above the wheel and under the pawl", () => {
+    const root = drawn();
+    const hidden = part(root, "hidden-lines");
+    const [gear] = followers(root, "gear-4");
+    expect(followers(root, "gear-4")).toHaveLength(1);
+    expect(hidden).toContainElement(gear!);
+    expect(hidden.getAttribute("class")).toContain("stroke-ink-muted");
+    expect(hidden.getAttribute("class")).toContain("fill-none");
+    expect(hidden).toHaveAttribute("stroke-dasharray", HIDDEN_DASH);
+    expect(HIDDEN_DASH).toBe("8 5");
+    const lines = gear!.querySelectorAll("*");
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toHaveAttribute("d", outlineOf(TRAIN.gear).d);
+    expect(gear!.innerHTML).not.toContain("fill-paper");
+    expect(follows(part(root, "wheel"), hidden)).toBe(true);
+    expect(follows(hidden, part(root, "pawl"))).toBe(true);
+  });
+
+  it("draws pinion 5 solid outside the wheel's tip circle and dashed inside it", () => {
+    const root = drawn();
+    const [solid, dashed] = followers(root, "pinion-5");
+    const outside = solid!.parentElement!;
+    const inside = dashed!.parentElement!;
+    expect(outside).toHaveAttribute("clip-path", `url(#${TRAIN_CLIP.outside})`);
+    expect(inside).toHaveAttribute("clip-path", `url(#${TRAIN_CLIP.inside})`);
+    expect(outside.getAttribute("style")).toBeNull();
+    expect(inside.getAttribute("style")).toBeNull();
+    const body = solid!.querySelector("path")!;
+    expect(body).toHaveAttribute("d", outlineOf(TRAIN.pinion).d);
+    expect(body.getAttribute("class")).toContain("fill-paper-raised");
+    expect(body.getAttribute("class")).toContain("stroke-ink-strong");
+    expect(body).not.toHaveAttribute("stroke-dasharray");
+    expect(solid!.closest('[data-part="hidden-lines"]')).toBeNull();
+    const line = dashed!.querySelector("path")!;
+    expect(line).toHaveAttribute("d", outlineOf(TRAIN.pinion).d);
+    expect(dashed!.querySelectorAll("*")).toHaveLength(1);
+    expect(dashed!.closest('[data-part="hidden-lines"]')).toBe(
+      part(root, "hidden-lines"),
+    );
+    expect(follows(solid!, part(root, "wheel"))).toBe(true);
+    expect(follows(part(root, "wheel"), dashed!)).toBe(true);
+  });
+
+  it("clips on the wheel's tip circle with ids of its own, outside the turning groups", () => {
+    const root = drawn();
+    expect(TRAIN_CLIP.outside).toBe("world-outside-wheel");
+    expect(TRAIN_CLIP.inside).toBe("world-inside-wheel");
+    for (const id of Object.values(TRAIN_CLIP)) {
+      expect(root.querySelectorAll(`[id="${id}"]`)).toHaveLength(1);
+      expect(root.querySelector(`[id="${id}"]`)!.closest("[data-part]")).toBe(
+        null,
+      );
+    }
+    const circle = root.querySelector(`#${TRAIN_CLIP.inside} circle`)!;
+    expect(circle).toHaveAttribute("cx", String(WHEEL.cx));
+    expect(circle).toHaveAttribute("cy", String(WHEEL.cy));
+    expect(circle).toHaveAttribute("r", String(WHEEL.tip));
+    const cut = root.querySelector(`#${TRAIN_CLIP.outside} path`)!;
+    expect(cut).toHaveAttribute("clip-rule", "evenodd");
+    expect(cut.getAttribute("d")).toContain(
+      `M${WHEEL.cx - WHEEL.tip} ${WHEEL.cy}a${WHEEL.tip} ${WHEEL.tip} 0 1 0 ${2 * WHEEL.tip} 0a${WHEEL.tip} ${WHEEL.tip} 0 1 0 ${-2 * WHEEL.tip} 0Z`,
+    );
+  });
+
+  it("gives drive gear 6 its web, hub, bore, centre lines and a crank that turns with it", () => {
+    const root = drawn();
+    const [drive] = followers(root, "drive-6");
+    const { centre } = TRAIN.drive;
+    expect(drive!.querySelector("path")).toHaveAttribute(
+      "d",
+      outlineOf(TRAIN.drive).d,
+    );
+    const rings = [...drive!.querySelectorAll("circle")].map((c) =>
+      c.getAttribute("r"),
+    );
+    expect(rings).toEqual([
+      String(outlineOf(TRAIN.drive).pitch),
+      String(GEAR_DETAILS.drive.web),
+      String(GEAR_DETAILS.drive.hub),
+      String(GEAR_DETAILS.drive.bore),
+      String(CRANK.knob),
+      String(CRANK.pin),
+    ]);
+    const crank = crankOf(centre);
+    const strokes = [...drive!.querySelectorAll("path")].slice(1);
+    expect(strokes.map((p) => p.getAttribute("d"))).toEqual([crank.d, crank.d]);
+    expect(strokes.map((p) => p.getAttribute("stroke-width"))).toEqual([
+      String(CRANK.strap),
+      String(CRANK.core),
+    ]);
+    const knob = drive!.querySelectorAll("circle")[4]!;
+    expect(Number(knob.getAttribute("cx"))).toBeCloseTo(
+      centre.x + CRANK.to.x,
+      1,
+    );
+    expect(Number(knob.getAttribute("cy"))).toBeCloseTo(
+      centre.y + CRANK.to.y,
+      1,
+    );
+  });
+
+  it("draws the centre lines of pinion 5 and drive gear 6 still, outside the turning groups", () => {
+    const root = drawn({ wheelAngle: 30 });
+    for (const [gear, reach] of [
+      [TRAIN.pinion, GEAR_DETAILS.pinion.axis],
+      [TRAIN.drive, GEAR_DETAILS.drive.axis],
+    ] as const) {
+      const lines = root.querySelectorAll(
+        `path[d="${crossPath(gear.centre, reach)}"]`,
+      );
+      expect(lines).toHaveLength(1);
+      expect(lines[0]!.closest('[data-part="train"]')).toBeNull();
+      expect(lines[0]!.getAttribute("class")).toContain("stroke-rule-faint");
+    }
+  });
+
+  it("draws the wheel's centre lines still as well, over the hidden lines and under the pawl", () => {
+    const root = drawn({ wheelAngle: 30 });
+    const lines = root.querySelectorAll(
+      `path[d="${crossPath(HUB, WHEEL.tip + 20)}"]`,
+    );
+    expect(lines).toHaveLength(1);
+    const cross = lines[0]!;
+    expect(cross.closest('[data-part="wheel"]')).toBeNull();
+    expect(cross.closest('[data-part="train"]')).toBeNull();
+    expect(cross.getAttribute("class")).toContain("stroke-rule-faint");
+    expect(follows(part(root, "hidden-lines"), cross)).toBe(true);
+    expect(follows(cross, part(root, "pawl"))).toBe(true);
+  });
+
+  it("keeps every centre line out of a tap's way", () => {
+    const root = drawn();
+    for (const [gear, reach] of [
+      [{ centre: HUB }, WHEEL.tip + 20],
+      [TRAIN.pinion, GEAR_DETAILS.pinion.axis],
+      [TRAIN.drive, GEAR_DETAILS.drive.axis],
+    ] as const) {
+      const line = root.querySelector(
+        `path[d="${crossPath(gear.centre, reach)}"]`,
+      )!;
+      expect(line.getAttribute("class")).toContain("pointer-events-none");
+    }
+  });
+
+  it("fades the hidden lines by their stroke, not by a layer of the whole group", () => {
+    const hidden = part(drawn(), "hidden-lines");
+    expect(hidden).toHaveAttribute("stroke-opacity", "0.8");
+    expect(hidden.getAttribute("class")).not.toMatch(/(^|\s)opacity-/u);
+  });
+
+  it("hangs the HOLD and LOCKED OUT tags' string from the pawl's pivot", () => {
+    expect(TAG_HANG.x + 66).toBe(PAWL_PIVOT.x);
+    expect(TAG_HANG.y).toBe(PAWL_PIVOT.y);
+  });
+});
+
+describe("Detail D, the parts list, the pitch dimension, the balloons and the pointer", () => {
+  type Box = { x: number; y: number; w: number; h: number };
+  const FACE: Record<string, [number, number]> = {
+    "type-heading-m": [26, 14.5],
+    "type-data": [13, 7.8],
+    "type-label": [11, 7.5],
+  };
+  const around = (c: Pt, r: number): Box => ({
+    x: c.x - r,
+    y: c.y - r,
+    w: 2 * r,
+    h: 2 * r,
+  });
+  const num = (el: Element, name: string): number =>
+    Number(el.getAttribute(name));
+  const discOf = (el: Element): { c: Pt; r: number } => ({
+    c: { x: num(el, "cx"), y: num(el, "cy") },
+    r: num(el, "r"),
+  });
+  const meets = (a: Box, b: Box): boolean =>
+    a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+  const touches = (box: Box, c: Pt, r: number): boolean =>
+    Math.hypot(
+      c.x - Math.max(box.x, Math.min(c.x, box.x + box.w)),
+      c.y - Math.max(box.y, Math.min(c.y, box.y + box.h)),
+    ) < r;
+  const walk = (a: Pt, b: Pt): Pt[] =>
+    Array.from({ length: 401 }, (_, at) => ({
+      x: a.x + ((b.x - a.x) * at) / 400,
+      y: a.y + ((b.y - a.y) * at) / 400,
+    }));
+  const crosses = (a: Pt, b: Pt, c: Pt, d: Pt): boolean => {
+    const side = (p: Pt, q: Pt, r: Pt): number =>
+      Math.sign((q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x));
+    return side(a, b, c) !== side(a, b, d) && side(c, d, a) !== side(c, d, b);
+  };
+  const textBox = (el: Element): Box => {
+    const name = Object.keys(FACE).find((each) =>
+      el.getAttribute("class")?.includes(each),
+    )!;
+    const [size, step] = FACE[name]!;
+    const w = (el.textContent ?? "").length * step;
+    const x = num(el, "x");
+    return {
+      x: el.getAttribute("text-anchor") === "middle" ? x - w / 2 : x,
+      y: num(el, "y") - size,
+      w,
+      h: size * 1.25,
+    };
+  };
+  const union = (boxes: Box[]): Box => {
+    const x = Math.min(...boxes.map((b) => b.x));
+    const y = Math.min(...boxes.map((b) => b.y));
+    return {
+      x,
+      y,
+      w: Math.max(...boxes.map((b) => b.x + b.w)) - x,
+      h: Math.max(...boxes.map((b) => b.y + b.h)) - y,
+    };
+  };
+  const PANELS: [string, Box][] = [
+    ["detail A", DETAIL.A],
+    ["detail B", DETAIL.B],
+    ["section C", DETAIL.C],
+    ["title block", TITLE_BLOCK],
+    [
+      "notes",
+      {
+        x: NOTES.x,
+        y: NOTES.headingY,
+        w: NOTES.w,
+        h: NOTES.items.at(-1)!.y + 30 - NOTES.headingY,
+      },
+    ],
+    ["notes card", DETAIL_N],
+    ["revisions", REVISIONS],
+    ["revisions card", DETAIL_TABLE],
+    ["edge disc", EDGE_VIEW.disc],
+    ["edge boss", EDGE_VIEW.boss],
+    ["edge label", { ...EDGE_VIEW.label, w: 50, h: 16 }],
+  ];
+  const CALLOUTS = (["A", "B"] as const).map((id) => {
+    const at = CALLOUT[id];
+    const [from, to] = at.leader;
+    return {
+      id,
+      ring: { c: { x: at.cx, y: at.cy }, r: at.r },
+      leader: [
+        { x: from[0], y: from[1] },
+        { x: to[0], y: to[1] },
+      ] as [Pt, Pt],
+      balloon: {
+        c: { x: at.balloon.cx, y: at.balloon.cy },
+        r: CALLOUT.balloonR,
+      },
+    };
+  });
+  const leaders = (): { name: string; from: Pt; to: Pt }[] => [
+    ...ITEM_BALLOONS.map(({ item, at, to }) => ({
+      name: `balloon ${item}`,
+      from: at,
+      to,
+    })),
+    { name: "pointer D", from: POINTER_D.from, to: POINTER_D.to },
+  ];
+  const shapes = (root: HTMLElement): [string, Box][] => {
+    const found: [string, Box][] = [];
+    for (const el of root.querySelectorAll(
+      '[data-part="item-balloon"] circle',
+    )) {
+      const { c, r } = discOf(el);
+      found.push([`balloon ${c.x},${c.y}`, around(c, r)]);
+    }
+    const { c, r } = discOf(part(root, "detail-d").querySelector("circle")!);
+    found.push(["detail D", around(c, r)]);
+    found.push([
+      "parts list",
+      union(
+        [...part(root, "parts-list").querySelectorAll("rect")].map((el) => ({
+          x: num(el, "x"),
+          y: num(el, "y"),
+          w: num(el, "width"),
+          h: num(el, "height"),
+        })),
+      ),
+    ]);
+    for (const name of [
+      "detail-d",
+      "parts-list",
+      "pitch-dimension",
+      "pointer-d",
+    ]) {
+      for (const el of part(root, name).querySelectorAll("text")) {
+        if (el.getAttribute("dominant-baseline") === "central") continue;
+        found.push([`${name} "${el.textContent}"`, textBox(el)]);
+      }
+    }
+    return found;
+  };
+
+  it("draws Detail D as a circle of r 165 at (1780, 1760)", () => {
+    const detail = part(drawn(), "detail-d");
+    const ring = [...detail.children].find((el) => el.tagName === "circle")!;
+    expect(discOf(ring)).toEqual({ c: { x: 1780, y: 1760 }, r: 165 });
+    expect(DETAIL_D).toMatchObject({ cx: 1780, cy: 1760, r: 165, scale: 2.6 });
+    expect(ring.getAttribute("class")).toContain("stroke-ink-strong");
+  });
+
+  it("shows the engagement at 2.6 : 1 about (756, 556), clipped to the circle by an id of its own", () => {
+    const root = drawn();
+    const detail = part(root, "detail-d");
+    const clip = detail.querySelector("clipPath")!;
+    expect(root.querySelectorAll(`[id="${clip.id}"]`)).toHaveLength(1);
+    expect(clip.id).toBe(DETAIL_D.clip);
+    expect([...Object.values(TRAIN_CLIP), HATCHING.id]).not.toContain(clip.id);
+    expect(discOf(clip.querySelector("circle")!)).toEqual({
+      c: { x: 1780, y: 1760 },
+      r: 165,
+    });
+    const clipped = detail.querySelector(`[clip-path="url(#${clip.id})"]`)!;
+    const shown = clipped.querySelector("g")!;
+    expect(shown.getAttribute("transform")).toBe(
+      "translate(1780 1760) scale(2.6) translate(-756 -556)",
+    );
+    const paths = [...shown.querySelectorAll("path")];
+    const wheel = part(root, "wheel").querySelector("path")!;
+    expect(paths[0]).toHaveAttribute("d", wheel.getAttribute("d")!);
+    expect(WHEEL_PATH).toBe(
+      ratchetPath(HUB, WHEEL.tip, WHEEL.root, WHEEL.teeth),
+    );
+    expect(paths[1]).toHaveAttribute("d", PAWL_SHAPE.body);
+    expect(paths[0]!.getAttribute("class")).toContain("fill-paper-raised");
+    expect(paths[1]!.getAttribute("class")).toContain("fill-signal-base");
+    const onSheet = (p: Pt): Pt => ({
+      x: 1780 + (p.x - 756) * 2.6,
+      y: 1760 + (p.y - 556) * 2.6,
+    });
+    expect(onSheet({ x: 756, y: 556 })).toEqual({ x: 1780, y: 1760 });
+    for (const p of [PAWL_TIP, endpoints(PAWL_SHAPE.body)[0]!]) {
+      expect(radius(onSheet(p), { x: 1780, y: 1760 })).toBeLessThan(165);
+    }
+  });
+
+  it("writes the drawing's copy, the angle and the load on it", () => {
+    const text = part(drawn(), "detail-d").textContent;
+    for (const line of [
+      "DETAIL D",
+      "PAWL ENGAGED · SCALE 2.6 : 1",
+      "THE LOAD PULLS THE PAWL IN",
+      "15°",
+      "F",
+    ]) {
+      expect(text).toContain(line);
+    }
+  });
+
+  it("lists the seven parts under a header, at (2393, 1010)", () => {
+    const list = part(drawn(), "parts-list");
+    expect(list).toHaveTextContent("PARTS LIST");
+    const rows = [...list.querySelectorAll("[data-row]")];
+    expect(
+      rows.map((row) =>
+        [...row.querySelectorAll("text")].map((cell) => cell.textContent),
+      ),
+    ).toEqual([
+      ["ITEM", "PART", "MATL", "QTY"],
+      ["1", "RATCHET WHEEL z24", "C45", "1"],
+      ["2", "PAWL", "C45 HRD", "1"],
+      ["3", "LEAF SPRING", "SPRING STL", "1"],
+      ["4", "GEAR z28 m20", "C45", "1"],
+      ["5", "PINION z10 m20", "C45", "1"],
+      ["6", "DRIVE GEAR z14 + CRANK", "C45", "1"],
+      ["7", "FRAME LUG", "S235", "1"],
+    ]);
+    expect(PARTS_LIST).toMatchObject({ x: 2393, y: 1010, w: 350, row: 28 });
+    rows.forEach((row, at) => {
+      const rect = row.querySelector("rect")!;
+      expect(num(rect, "x")).toBe(2393);
+      expect(num(rect, "y")).toBe(1010 + 28 * at);
+      expect(num(rect, "width")).toBe(350);
+      expect(num(rect, "height")).toBe(28);
+      expect(rect.getAttribute("class")).toContain(
+        at === 0 ? "fill-paper-sunk" : "fill-paper-raised",
+      );
+    });
+  });
+
+  it("keeps every cell of the parts list inside its column", () => {
+    const list = part(drawn(), "parts-list");
+    const { x, w, columns, pad } = PARTS_LIST;
+    const edges = [x, ...columns.map((at) => x + at), x + w];
+    for (const row of list.querySelectorAll("[data-row]")) {
+      [...row.querySelectorAll("text")].forEach((cell, at) => {
+        const start = num(cell, "x");
+        expect(start, cell.textContent!).toBeGreaterThanOrEqual(
+          edges[at]! + pad,
+        );
+        expect(
+          start + cell.textContent!.length * FACE["type-label"]![1],
+          cell.textContent!,
+        ).toBeLessThan(edges[at + 1]!);
+      });
+    }
+    const rules = [...list.children]
+      .find((el) => el.tagName === "path")!
+      .getAttribute("d")!;
+    expect(
+      [...rules.matchAll(/M(\d+(?:\.\d+)?) /g)].map((found) =>
+        Number(found[1]),
+      ),
+    ).toEqual(columns.map((at) => x + at));
+  });
+
+  it("draws the 15 degree tooth pitch under the wheel, with the wheel's z and hook", () => {
+    const dimension = part(drawn(), "pitch-dimension");
+    const texts = [...dimension.querySelectorAll("text")];
+    expect(texts.map((each) => each.textContent)).toEqual([
+      "15°",
+      "z 24 · HOOK 15°",
+    ]);
+    const [arc, extensions] = [...dimension.querySelectorAll("path")];
+    const ends = endpoints(arc!.getAttribute("d")!);
+    expect(ends).toHaveLength(2);
+    expect(wrap(angle(ends[1]!) - angle(ends[0]!))).toBeCloseTo(15, 1);
+    for (const end of ends) {
+      expect(radius(end)).toBeCloseTo(395, 0);
+      expect(end.y).toBeGreaterThan(WHEEL.cy + WHEEL.tip * 0.85);
+    }
+    const lines = endpoints(extensions!.getAttribute("d")!);
+    expect(lines).toHaveLength(4);
+    [0, 1].forEach((at) => {
+      expect(radius(lines[at * 2]!)).toBeCloseTo(WHEEL.tip + 4, 0);
+      expect(wrap(angle(lines[at * 2 + 1]!) - angle(ends[at]!))).toBeCloseTo(
+        0,
+        1,
+      );
+    });
+    for (const each of texts) {
+      expect(num(each, "y")).toBeGreaterThan(WHEEL.cy + WHEEL.tip);
+      expect(num(each, "x")).toBeGreaterThan(WHEEL.cx);
+      expect(num(each, "x")).toBeLessThan(WHEEL.cx + WHEEL.tip);
+    }
+  });
+
+  it("numbers the parts 1 to 7 in balloons placed as in the design", () => {
+    const root = drawn();
+    const balloons = [...root.querySelectorAll('[data-part="item-balloon"]')];
+    expect(balloons.map((each) => each.textContent)).toEqual([
+      "1",
+      "2",
+      "3",
+      "4",
+      "5",
+      "6",
+      "7",
+    ]);
+    expect(
+      balloons.map((each) => {
+        const { c } = discOf(each.querySelector("circle")!);
+        return [c.x, c.y];
+      }),
+    ).toEqual([
+      [520, 1060],
+      [990, 395],
+      [1125, 405],
+      [700, 1080],
+      [420, 470],
+      [120, 820],
+      [1130, 640],
+    ]);
+    for (const each of balloons) {
+      expect(discOf(each.querySelector("circle")!).r).toBe(CALLOUT.balloonR);
+    }
+    expect(root.querySelectorAll('[data-part="balloon"]')).toHaveLength(2);
+  });
+
+  it("ends each balloon's leader on the part it numbers", () => {
+    const target = (item: number): Pt =>
+      ITEM_BALLOONS.find((each) => each.item === item)!.to;
+    const pawl = outline(PAWL_SHAPE.body);
+    const spring = outline(
+      `M${SPRING.from.x} ${SPRING.from.y}Q${SPRING.control.x} ${SPRING.control.y} ${SPRING.to.x} ${SPRING.to.y}`,
+    );
+    expect(enclosed(wheelPolygon(), target(1))).toBe(true);
+    expect(enclosed(pawl, target(2)) || toEdge(pawl, target(2)) <= 3).toBe(
+      true,
+    );
+    expect(
+      Math.min(...spring.map((p) => radius(p, target(3)))),
+    ).toBeLessThanOrEqual(SPRING.width / 2);
+    for (const [item, gear] of [
+      [4, TRAIN.gear],
+      [5, TRAIN.pinion],
+      [6, TRAIN.drive],
+    ] as const) {
+      expect(radius(target(item), gear.centre)).toBeLessThan(
+        outlineOf(gear).root,
+      );
+      expect(enclosed(endpoints(outlineOf(gear).d), target(item))).toBe(true);
+    }
+    expect(enclosed(endpoints(FRAME_LUG.d), target(7))).toBe(true);
+  });
+
+  it("lands dot 4 on the wheel's material, inside gear 4's root circle", () => {
+    const dot = ITEM_BALLOONS.find((each) => each.item === 4)!.to;
+    expect(enclosed(wheelPolygon(), dot)).toBe(true);
+    for (const hole of holeCentres()) {
+      expect(radius(dot, { x: hole.cx, y: hole.cy })).toBeGreaterThan(
+        WHEEL.holes.r,
+      );
+    }
+    expect(radius(dot)).toBeGreaterThan(WHEEL.hub);
+    expect(radius(dot)).toBeLessThan(outlineOf(TRAIN.gear).root);
+  });
+
+  it("keeps dot 2 on the pawl's outline at every lift, on the pivot boss rim that turns in place", () => {
+    const dot = ITEM_BALLOONS.find((each) => each.item === 2)!.to;
+    const turned = (p: Pt, degrees: number): Pt => {
+      const turn = (degrees * Math.PI) / 180;
+      const x = p.x - PAWL_PIVOT.x;
+      const y = p.y - PAWL_PIVOT.y;
+      return {
+        x: PAWL_PIVOT.x + x * Math.cos(turn) - y * Math.sin(turn),
+        y: PAWL_PIVOT.y + x * Math.sin(turn) + y * Math.cos(turn),
+      };
+    };
+    const body = outline(PAWL_SHAPE.body, 400);
+    const boss = Array.from({ length: 720 }, (_, k) => ({
+      x: PAWL_PIVOT.x + PAWL_SHAPE.boss * Math.cos((k * Math.PI) / 360),
+      y: PAWL_PIVOT.y + PAWL_SHAPE.boss * Math.sin((k * Math.PI) / 360),
+    }));
+    for (let lift = -8; lift <= 24; lift += 0.5) {
+      const near = Math.min(
+        toEdge(
+          body.map((p) => turned(p, lift)),
+          dot,
+        ),
+        toEdge(
+          boss.map((p) => turned(p, lift)),
+          dot,
+        ),
+      );
+      expect(near, `at ${lift} degrees`).toBeLessThan(1);
+    }
+    expect(radius(dot, PAWL_PIVOT)).toBeCloseTo(PAWL_SHAPE.boss, 0);
+  });
+
+  it("points D at the pawl's nose with an arrow", () => {
+    const pointer = part(drawn(), "pointer-d");
+    expect(pointer).toHaveTextContent("D");
+    expect(
+      toEdge(outline(PAWL_SHAPE.body), POINTER_D.from),
+    ).toBeLessThanOrEqual(3);
+    const [line, head] = [...pointer.querySelectorAll("path")];
+    expect(endpoints(line!.getAttribute("d")!)).toEqual([
+      POINTER_D.from,
+      POINTER_D.to,
+    ]);
+    expect(head!.getAttribute("class")).toContain("fill-ink-strong");
+    expect(endpoints(head!.getAttribute("d")!)[0]).toEqual(POINTER_D.from);
+  });
+
+  it("lets no balloon, pointer, Detail D, parts list or dimension meet a panel, the notes, the title block, the revisions or the callouts", () => {
+    const root = drawn();
+    for (const [name, box] of shapes(root)) {
+      for (const [other, panel] of PANELS) {
+        expect(meets(box, panel), `${name} over ${other}`).toBe(false);
+      }
+      for (const { id, ring, balloon } of CALLOUTS) {
+        expect(touches(box, ring.c, ring.r), `${name} over callout ${id}`).toBe(
+          false,
+        );
+        expect(
+          touches(box, balloon.c, balloon.r),
+          `${name} over balloon ${id}`,
+        ).toBe(false);
+      }
+    }
+    for (const { name, from, to } of leaders()) {
+      const along = walk(from, to);
+      for (const [other, panel] of PANELS) {
+        expect(
+          along.some(
+            (p) =>
+              p.x > panel.x &&
+              p.x < panel.x + panel.w &&
+              p.y > panel.y &&
+              p.y < panel.y + panel.h,
+          ),
+          `${name} through ${other}`,
+        ).toBe(false);
+      }
+      for (const { id, leader, balloon } of CALLOUTS) {
+        expect(
+          crosses(from, to, leader[0], leader[1]),
+          `${name} across leader ${id}`,
+        ).toBe(false);
+        expect(
+          along.some((p) => radius(p, balloon.c) < balloon.r),
+          `${name} through balloon ${id}`,
+        ).toBe(false);
+      }
+    }
+  });
+
+  it("leaves the parts list clear of the notes card above it", () => {
+    expect(DETAIL_N.y + DETAIL_N.h).toBeLessThan(PARTS_LIST.y - 11);
+  });
+
+  it("takes no tap and says nothing to assistive technology", () => {
+    const root = drawn();
+    for (const name of [
+      "detail-d",
+      "parts-list",
+      "pitch-dimension",
+      "pointer-d",
+      "items",
+    ]) {
+      expect(part(root, name).getAttribute("class")).toContain(
+        "pointer-events-none",
+      );
+      expect(part(root, name)).toHaveAttribute("aria-hidden", "true");
+    }
   });
 });
 
@@ -402,13 +1630,15 @@ describe("TitleBlock", () => {
       cell(name).querySelector("[data-value]")!.textContent;
     expect(value("title")).toBe("PAWL — IDENTITY");
     expect(value("dwg-no")).toBe("PWL-001");
+    expect(value("sheet")).toBe("1 OF 3");
+    expect(cell("sheet")).toHaveTextContent("SHEET");
     expect(value("client")).toBe("WIKI");
     expect(value("holder")).toBe("ada");
     expect(value("session")).toBe("ENGAGED · 7 DAYS");
     expect(value("scale")).toBe("1 : 1");
     expect(value("proj")).toBe("⊕◁");
-    expect(value("privacy")).toBe("NOTE 4");
-    expect(value("terms")).toBe("NOTE 5");
+    expect(value("privacy")).toBe("SHEET 2");
+    expect(value("terms")).toBe("SHEET 3");
     expect(value("rev")).toBe("D · 3ff810f");
     expect(cell("session")).toHaveTextContent("SESSION");
   });
@@ -488,18 +1718,27 @@ describe("TitleBlock", () => {
     ).toHaveAttribute("aria-pressed", "false");
   });
 
-  it("links PRIVACY and TERMS to their notes", () => {
+  it("links PRIVACY and TERMS to their sheets", () => {
     const root = drawn();
     const block = within(part(root, "title-block"));
     expect(block.getByRole("link", { name: /privacy/i })).toHaveAttribute(
       "href",
-      "/notes/privacy",
+      "/privacy",
     );
     expect(block.getByRole("link", { name: /terms/i })).toHaveAttribute(
       "href",
-      "/notes/terms",
+      "/terms",
     );
     expect(block.getAllByRole("link")).toHaveLength(2);
+  });
+
+  it("divides its first row between the title, the drawing number and the sheet, without growing", () => {
+    const block = part(drawn(), "title-block");
+    const row = block.querySelector('[data-cell="title"]')!.parentElement!;
+    expect(
+      [...row.children].map((cell) => cell.getAttribute("data-cell")),
+    ).toEqual(["title", "dwg-no", "sheet"]);
+    expect(row.className).toContain("grid-cols-[240px_100px_100px]");
   });
 
   it("truncates every cell with an ellipsis instead of widening it", () => {
@@ -508,7 +1747,7 @@ describe("TitleBlock", () => {
     });
     const block = part(root, "title-block");
     const cells = block.querySelectorAll("[data-cell]");
-    expect(cells).toHaveLength(10);
+    expect(cells).toHaveLength(11);
     for (const cell of cells) {
       expect(cell.className).toContain("min-w-0");
       expect(cell.querySelector("[data-value]")!.className).toContain(
@@ -570,6 +1809,8 @@ describe("Notes", () => {
     expect(notes[0]).toHaveTextContent(
       "1. YOUR PASSWORD IS HASHED ON YOUR DEVICE. PAWL NEVER RECEIVES IT.",
     );
+    expect(notes[3]!.textContent).toBe("4. PRIVACY — SEE SHEET 2.");
+    expect(notes[4]!.textContent).toBe("5. TERMS OF USE — SEE SHEET 3.");
     expect(notes[6]).toHaveTextContent("7. DO NOT SCALE DRAWING.");
     expect(part(root, "notes")).toHaveTextContent("NOTES");
   });
@@ -700,7 +1941,9 @@ describe("static markup", () => {
     );
     expect(html).toContain('viewBox="0 0 2800 2000"');
     expect(html).toContain("<foreignObject");
-    expect(html).toContain('href="/notes/privacy"');
+    expect(html).toContain('href="/privacy"');
+    expect(html).toContain('href="/terms"');
+    expect(html).not.toContain("/notes/");
     expect(html).not.toMatch(/<(header|footer)[\s>]/);
   });
 });
@@ -778,7 +2021,7 @@ describe("the phone's window and card", () => {
     expect(label("B")).toBe("DETAIL B · YOUR KEY");
     expect(label("C")).toBe("SECTION C–C · WHAT CROSSES OVER");
     expect(label("N")).toBe("NOTES · FROM THE DRAWING");
-    expect(label("OFF")).toBe("SHEET 2 OF 1 · NOT ON THIS DRAWING");
+    expect(label("OFF")).toBe("SHEET 4 OF 3 · NOT ON THIS DRAWING");
     expect(label("TABLE")).toBe("DETAIL B · REVISIONS");
   });
 

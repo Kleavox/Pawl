@@ -1100,7 +1100,7 @@ describe("consent", () => {
   it("guards the page with a CSP whose form reaches Pawl and secure hops only, so an app's callback can send the person on, as Cloudflare Access does", async () => {
     const response = await signedInAuthorize("docs-access");
     expect(response.headers.get("content-security-policy")).toBe(
-      `default-src 'none'; script-src ${FIT_SCRIPT_HASH} ${CONSENT_SCRIPT_HASH}; style-src 'unsafe-inline'; font-src 'self'; base-uri 'none'; form-action 'self' https:; frame-ancestors 'none'; require-trusted-types-for 'script'`,
+      `default-src 'none'; script-src ${FIT_SCRIPT_HASH} ${CONSENT_SCRIPT_HASH}; style-src 'unsafe-inline'; img-src 'self'; font-src 'self'; base-uri 'none'; form-action 'self' https:; frame-ancestors 'none'; require-trusted-types-for 'script'`,
     );
   });
 

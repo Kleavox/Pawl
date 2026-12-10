@@ -25,7 +25,7 @@ const FIRST_ANGLE = "⊕◁";
 const PRESS =
   "h-full w-full cursor-pointer border-t-0 border-r-0 border-b-0 bg-transparent p-0 text-left hover:bg-paper-sunk";
 
-function Cell(props: {
+export function Cell(props: {
   id: string;
   label: string;
   value: string;
@@ -105,9 +105,10 @@ export function TitleBlock(props: TitleBlockProps): ReactNode {
       />
       <foreignObject data-part="title-block" x={x} y={y} width={w} height={h}>
         <div className="grid h-full w-full grid-rows-4 box-border">
-          <div className={`${ROW} grid-cols-[300px_140px]`}>
+          <div className={`${ROW} grid-cols-[240px_100px_100px]`}>
             <Cell id="title" label="TITLE" value="PAWL — IDENTITY" />
             <Cell id="dwg-no" label="DWG NO" value="PWL-001" />
+            <Cell id="sheet" label="SHEET" value="1 OF 3" />
           </div>
           <div className={`${ROW} grid-cols-[220px_220px]`}>
             <Cell id="client" label="CLIENT" value={props.client} />
@@ -137,10 +138,10 @@ export function TitleBlock(props: TitleBlockProps): ReactNode {
             <Cell
               id="privacy"
               label="PRIVACY"
-              value="NOTE 4"
-              href="/notes/privacy"
+              value="SHEET 2"
+              href="/privacy"
             />
-            <Cell id="terms" label="TERMS" value="NOTE 5" href="/notes/terms" />
+            <Cell id="terms" label="TERMS" value="SHEET 3" href="/terms" />
             <Cell
               id="rev"
               label="REV"

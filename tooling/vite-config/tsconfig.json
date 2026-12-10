@@ -1,4 +1,9 @@
 {
   "extends": "@pawl/typescript/node.json",
-  "include": ["index.ts", "prerender.ts", "prerender.test.ts"]
+  "include": [
+    "index.ts",
+    "favicon.test.ts",
+    "prerender.ts",
+    "prerender.test.ts"
+  ]
 }

@@ -1176,20 +1176,20 @@ describe("the small parts", () => {
     render(
       <StickyNote
         title="NOT ON THIS DRAWING."
-        body="SEE SHEET 2 OF 1."
+        body="SEE SHEET 4 OF 3."
         signature="— the drafter"
       />,
     );
     const note = document.querySelector("[data-part='note']")!;
     expect(note).toHaveTextContent("NOT ON THIS DRAWING.");
-    expect(note).toHaveTextContent("SEE SHEET 2 OF 1.");
+    expect(note).toHaveTextContent("SEE SHEET 4 OF 3.");
     expect(note).toHaveTextContent("— the drafter");
     expect(tokens(note)).toEqual(
       expect.arrayContaining(["bg-signal-soft", "px-[20px]", "pt-[24px]"]),
     );
     expect(tokens(note).some((name) => name.startsWith("border"))).toBe(false);
     expect(tokens(note).some((name) => name.startsWith("shadow-["))).toBe(true);
-    expect(tokens(screen.getByText("SEE SHEET 2 OF 1."))).toContain(
+    expect(tokens(screen.getByText("SEE SHEET 4 OF 3."))).toContain(
       "type-data",
     );
     expect(tokens(screen.getByText("— the drafter"))).toContain("type-data");

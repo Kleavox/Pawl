@@ -271,7 +271,9 @@ beforeEach(async () => {
   } as unknown as ExecutionContext;
 });
 
-afterEach(() => {
+afterEach(async () => {
+  await vi.runAllTimersAsync();
+  await settled();
   vi.useRealTimers();
   vi.unstubAllGlobals();
 });
