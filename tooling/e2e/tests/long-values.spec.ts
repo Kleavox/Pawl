@@ -229,6 +229,12 @@ for (const size of SIZES) {
       await truncated(page, "client"),
       "the long app's name is cut with an ellipsis in the title block",
     ).toBe(true);
+    for (const fixed of ["title", "dwg-no", "sheet", "privacy", "terms"]) {
+      expect(
+        await truncated(page, fixed),
+        `the fixed ${fixed} cell of the title block is shown whole`,
+      ).toBe(false);
+    }
 
     await view(page, "methods").locator("[data-method='email']").click();
     await expect(view(page, "email")).toBeVisible();

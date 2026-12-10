@@ -117,7 +117,7 @@ describe("safeReturnTo", () => {
   });
 
   it("refuses every other path on this origin", () => {
-    for (const path of ["/", "/somewhere", "/api/session", "/notes/privacy"]) {
+    for (const path of ["/", "/somewhere", "/api/session", "/privacy"]) {
       expect(safeReturnTo(path, live), path).toBeNull();
     }
   });

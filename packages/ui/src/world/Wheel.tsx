@@ -1,18 +1,23 @@
 import type { ReactNode } from "react";
 
+import { Axes, Screw } from "./Frame";
 import {
-  CUT,
+  HATCHING,
   holeCentres,
-  toothPath,
+  screwCentres,
   turnAbout,
   WHEEL,
   WHEEL_EXTRAS,
+  WHEEL_PATH,
 } from "./geometry";
 
 const CENTRE = { x: WHEEL.cx, y: WHEEL.cy };
 
+export function WheelAxes(): ReactNode {
+  return <Axes centre={CENTRE} reach={WHEEL.tip + 20} />;
+}
+
 export function Wheel(props: { angle: number }): ReactNode {
-  const reach = WHEEL.tip + 20;
   const keyway = WHEEL_EXTRAS.keyway;
   return (
     <g
@@ -21,21 +26,26 @@ export function Wheel(props: { angle: number }): ReactNode {
       aria-hidden="true"
     >
       <path
-        d={toothPath(CENTRE, WHEEL.root, WHEEL.tip, WHEEL.teeth)}
+        d={WHEEL_PATH}
         className="fill-paper-raised stroke-ink-strong"
         strokeWidth={2}
         strokeLinejoin="round"
       />
-      {WHEEL.ring.map((radius) => (
-        <circle
-          key={radius}
-          cx={WHEEL.cx}
-          cy={WHEEL.cy}
-          r={radius}
-          className="fill-none stroke-ink-strong"
-          strokeWidth={1}
-        />
-      ))}
+      <circle
+        cx={WHEEL.cx}
+        cy={WHEEL.cy}
+        r={WHEEL.ring}
+        className="fill-none stroke-ink-strong"
+        strokeWidth={1}
+      />
+      <circle
+        cx={WHEEL.cx}
+        cy={WHEEL.cy}
+        r={WHEEL.dashed}
+        className="fill-none stroke-rule-faint"
+        strokeWidth={1}
+        strokeDasharray="6 6"
+      />
       {holeCentres().map((hole) => (
         <circle
           key={`${hole.cx},${hole.cy}`}
@@ -46,12 +56,6 @@ export function Wheel(props: { angle: number }): ReactNode {
           strokeWidth={1.5}
         />
       ))}
-      <path
-        d={`M${WHEEL.cx - reach} ${WHEEL.cy}H${WHEEL.cx + reach}M${WHEEL.cx} ${WHEEL.cy - reach}V${WHEEL.cy + reach}`}
-        className="fill-none stroke-rule-faint"
-        strokeWidth={1}
-        strokeDasharray={CUT.dash}
-      />
       <circle
         data-index=""
         cx={WHEEL.cx}
@@ -72,7 +76,8 @@ export function Wheel(props: { angle: number }): ReactNode {
         cx={WHEEL.cx}
         cy={WHEEL.cy}
         r={WHEEL.bore}
-        className="fill-paper-sunk stroke-ink-strong"
+        fill={`url(#${HATCHING.id})`}
+        className="stroke-ink-strong"
         strokeWidth={1.5}
       />
       <rect
@@ -81,13 +86,12 @@ export function Wheel(props: { angle: number }): ReactNode {
         y={keyway.y}
         width={keyway.w}
         height={keyway.h}
-        className="fill-paper-sunk"
-      />
-      <path
-        d={`M${keyway.x} ${keyway.y + keyway.h}V${keyway.y}H${keyway.x + keyway.w}V${keyway.y + keyway.h}`}
-        className="fill-none stroke-ink-strong"
+        className="fill-paper-sunk stroke-ink-strong"
         strokeWidth={1.5}
       />
+      {screwCentres().map((at) => (
+        <Screw key={`${at.x},${at.y}`} x={at.x} y={at.y} />
+      ))}
     </g>
   );
 }

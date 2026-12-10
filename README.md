@@ -20,9 +20,10 @@ proxies nothing, and hands no identity header to anyone.
 - **The owner** is the account promoted to `ADMIN`. Only an owner session
   registers clients. Nobody can delete another account or promote anyone
   through the API.
-- **The interface** is one engineering drawing of a ratchet: signing in turns
-  the wheel a tooth per step while the camera moves over the drawing. React,
-  Vite and Tailwind CSS v4, written once and prerendered.
+- **The interface** is one engineering drawing of a ratchet and its gear train:
+  signing in turns the wheel a tooth per step, the train turns with it, and the
+  camera moves over the drawing. The privacy policy and the terms are its sheets
+  2 and 3. React, Vite and Tailwind CSS v4, written once and prerendered.
 
 ## Connect an app
 
@@ -44,11 +45,17 @@ https://pawl.<ROOT_DOMAIN>/.well-known/openid-configuration
 | `POST /oauth/revoke`                    | Revoke an access or refresh token, and with it the grant                       |
 | `GET`, `POST /oauth/logout`             | RP-initiated logout (`end_session_endpoint`)                                   |
 | `GET /.well-known/webfinger`            | Issuer discovery (RFC 7033)                                                    |
+| `GET /privacy`, `GET /terms`            | The privacy policy and the terms of use, sheets 2 and 3 of the drawing         |
+| `GET /notes/privacy`, `/notes/terms`    | `301` to `/privacy` and `/terms`                                               |
 | `GET /.well-known/security.txt`         | The privacy contact (RFC 9116)                                                 |
 | `GET /health`, `GET /ready`             | `{"service":"pawl",…}`; `/ready` also checks that every migrated table answers |
 
 Everything under `/api/` is the sign-in page's own JSON and answers the page's
 origin only. It is not an API for apps.
+
+For an OAuth consent screen (Google, GitHub and the like) that asks for a privacy
+policy and terms of service URL, give `https://pawl.<ROOT_DOMAIN>/privacy` and
+`https://pawl.<ROOT_DOMAIN>/terms`.
 
 ### Register a client
 
@@ -300,9 +307,13 @@ hand.
 ### Reset
 
 A reset starts Pawl over: every account, client, grant and session is gone and
-every key and secret is new. Nothing is exported. It is irreversible, it is the
-owner's call, and it is how Pawl moved to `pawl.<ROOT_DOMAIN>` in December 2026.
-Do not merge to `main` before it: the deploy would run the new migration
+every key and secret is new. Nothing is exported. It is irreversible and it is
+the owner's call. Pawl moved to `pawl.<ROOT_DOMAIN>` this way in December 2026:
+the merge of pull request 1 to `main` deployed it, and that deploy job created
+D1 `pawl` and made the five secrets in the CI runner, the owner's choice over
+placing them by hand. The steps below place them by hand, which is how to do
+the next reset when no runner should ever hold a key. Do not merge a change
+that needs a reset to `main` before it: the deploy would run the new migration
 against the old database and fail.
 
 1. **Delete the old secrets, then place the new ones.** List them with

@@ -66,6 +66,15 @@ const runs = (record: Recorded, spec: Spec): boolean =>
   record.duration === spec.span[1] &&
   sameEase(record.easing, spec.ease);
 
+const WHEELS = ["wheel", "egg-wheel", "egg-spin"];
+const PAWLS = ["pawl", "pawl-lift", "pawl-drop", "tap", "sign", "egg-pawl"];
+
+export function following(table: Table): Table {
+  const mirror = (ids: readonly string[]): Spec[] =>
+    ids.flatMap((id) => table[id] ?? []);
+  return { ...table, train: mirror(WHEELS), spring: mirror(PAWLS) };
+}
+
 export function missing(seen: readonly Recorded[], table: Table): string[] {
   return Object.entries(table).flatMap(([id, specs]) =>
     specs
@@ -110,7 +119,8 @@ export function describeAll(seen: readonly Recorded[]): string {
     .join("\n");
 }
 
-export function expectBars(seen: readonly Recorded[], table: Table): void {
+export function expectBars(seen: readonly Recorded[], bars: Table): void {
+  const table = following(bars);
   for (const record of seen) {
     if (record.id === "") continue;
     const allowed = table[record.id];
@@ -224,8 +234,9 @@ export async function watchAnimations(page: Page): Promise<Motion> {
     seen,
     mark: () => seen.length,
     after: async (from, table) => {
+      const wanted = following(table);
       await expect
-        .poll(() => missing(seen.slice(from), table), {
+        .poll(() => missing(seen.slice(from), wanted), {
           timeout: 8_000,
           intervals: [50],
         })

@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 
 import { domainOf } from "../domain";
 import {
+  arrowhead,
   BASELINE,
   BORDER,
   CALLOUT,
@@ -10,19 +11,27 @@ import {
   DETAIL_LABELS,
   EDGE_VIEW,
   HATCH,
+  HATCHING,
   HEADER,
   hatchPath,
+  ITEM_BALLOONS,
   MAIN_VIEW,
-  toothPath,
+  MARK,
+  pitchDimension,
+  POINTER_D,
   WORLD,
   ZONES,
 } from "./geometry";
 import { Chip } from "./Chip";
+import { DetailD } from "./DetailD";
+import { Lug, Spring } from "./Frame";
 import { Notes } from "./Notes";
+import { PartsList } from "./PartsList";
 import { Pawl } from "./Pawl";
 import { Revisions, type RevisionRow } from "./Revisions";
 import { TitleBlock, type TitleBlockProps } from "./TitleBlock";
-import { Wheel } from "./Wheel";
+import { HiddenLines, Train, TrainClips } from "./Train";
+import { Wheel, WheelAxes } from "./Wheel";
 
 export interface WorldProps {
   issuer: string;
@@ -105,14 +114,24 @@ function Zones(): ReactNode {
 
 function Brand(): ReactNode {
   const { x, y, h } = HEADER.brand;
-  const centre = { x: x + h / 2, y: y + h / 2 };
   return (
     <g data-part="brand">
-      <path
-        d={toothPath(centre, h / 2 - 4, h / 2, 8)}
-        className="fill-ink-strong"
-      />
-      <circle cx={centre.x} cy={centre.y} r={4} className="fill-paper-base" />
+      <g transform={`translate(${x} ${y}) scale(${h / MARK.size})`}>
+        <path
+          d={MARK.wheel}
+          className="fill-paper-raised stroke-ink-strong"
+          strokeWidth={MARK.wheelStroke}
+          strokeLinejoin="round"
+        />
+        <circle {...MARK.hub} className="fill-ink-strong" />
+        <path
+          d={MARK.pawl}
+          className="fill-signal-base stroke-ink-strong"
+          strokeWidth={MARK.pawlStroke}
+          strokeLinejoin="round"
+        />
+        <circle {...MARK.pin} className="fill-ink-strong" />
+      </g>
       <text
         x={x + h + 8}
         y={y + 25}
@@ -197,9 +216,14 @@ function EdgeView(): ReactNode {
   );
 }
 
-function Balloon(props: { cx: number; cy: number; letter: string }): ReactNode {
+function Balloon(props: {
+  cx: number;
+  cy: number;
+  letter: string;
+  part?: string;
+}): ReactNode {
   return (
-    <g data-part="balloon">
+    <g data-part={props.part ?? "balloon"}>
       <circle
         cx={props.cx}
         cy={props.cy}
@@ -232,6 +256,73 @@ function Callout(props: { id: "A" | "B" }): ReactNode {
         strokeWidth={1}
       />
       <Balloon cx={balloon.cx} cy={balloon.cy} letter={props.id} />
+    </g>
+  );
+}
+
+function Items(): ReactNode {
+  return (
+    <g data-part="items" aria-hidden="true" className="pointer-events-none">
+      {ITEM_BALLOONS.map(({ item, at, to }) => (
+        <g key={item}>
+          <path
+            d={`M${to.x} ${to.y}L${at.x} ${at.y}`}
+            className={LINE}
+            strokeWidth={1}
+          />
+          <circle cx={to.x} cy={to.y} r={3} className="fill-ink-strong" />
+          <Balloon
+            cx={at.x}
+            cy={at.y}
+            letter={String(item)}
+            part="item-balloon"
+          />
+        </g>
+      ))}
+    </g>
+  );
+}
+
+function Pointer(): ReactNode {
+  const { from, to, head, label } = POINTER_D;
+  return (
+    <g data-part="pointer-d" aria-hidden="true" className="pointer-events-none">
+      <path
+        d={`M${from.x} ${from.y}L${to.x} ${to.y}`}
+        className={LINE}
+        strokeWidth={1}
+      />
+      <path
+        d={arrowhead(from, to, head.length, head.half)}
+        className="fill-ink-strong"
+      />
+      <text x={label.x} y={label.y} className="type-heading-m fill-ink-strong">
+        D
+      </text>
+    </g>
+  );
+}
+
+function PitchDimension(): ReactNode {
+  const { arc, extensions, angle, note } = pitchDimension();
+  return (
+    <g
+      data-part="pitch-dimension"
+      aria-hidden="true"
+      className="pointer-events-none"
+    >
+      <path d={arc} className={LINE} strokeWidth={1} />
+      <path
+        d={extensions}
+        className="fill-none stroke-rule-faint"
+        strokeWidth={1}
+      />
+      <text x={angle.x} y={angle.y} className="type-data fill-ink-body">
+        {angle.text}
+      </text>
+      <text x={note.x} y={note.y} className="type-data fill-ink-muted">
+        {note.text}
+      </text>
     </g>
   );
 }
@@ -370,6 +461,25 @@ export function World(props: WorldProps): ReactNode {
           height={WORLD.h}
           className="absolute top-0 left-0 block max-[700px]:touch-none"
         >
+          <defs>
+            <pattern
+              id={HATCHING.id}
+              width={HATCHING.pitch}
+              height={HATCHING.pitch}
+              patternUnits="userSpaceOnUse"
+              patternTransform={`rotate(${HATCHING.angle})`}
+            >
+              <line
+                x1={0}
+                y1={0}
+                x2={0}
+                y2={HATCHING.pitch}
+                className="stroke-ink-strong"
+                strokeWidth={1}
+              />
+            </pattern>
+            <TrainClips />
+          </defs>
           <rect width={WORLD.w} height={WORLD.h} className="fill-paper-base" />
           <g data-part="border" aria-hidden="true">
             <rect
@@ -411,14 +521,24 @@ export function World(props: WorldProps): ReactNode {
             <DetailLabel id="B" />
           </g>
           <Section />
+          <DetailD />
           <Notes notes={props.notes} />
           <Revisions rows={props.revisions} />
+          <PartsList />
           <TitleBlock {...props.titleBlock} />
+          <Train angle={props.wheelAngle ?? 0} />
+          <Lug />
           <Wheel angle={props.wheelAngle ?? 0} />
+          <HiddenLines angle={props.wheelAngle ?? 0} />
+          <WheelAxes />
           <Chip />
           <Pawl lift={props.pawlLift ?? 0} />
+          <Spring lift={props.pawlLift ?? 0} />
           <Callout id="A" />
           <Callout id="B" />
+          <PitchDimension />
+          <Pointer />
+          <Items />
         </svg>
         <div
           data-layer=""

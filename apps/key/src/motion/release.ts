@@ -20,28 +20,12 @@ export function release(parts: MotionParts): Animation[] {
   begin(parts, ["hub"]);
   const bars = BAR.release;
   const { world } = parts;
-  const spring = parts.pawl.querySelector("polyline") as SVGElement | null;
   const strike = world.querySelector(
     '[data-cell="holder"] [data-part="strike"]',
   );
-  if (spring) {
-    spring.style.transformBox = "fill-box";
-    spring.style.transformOrigin = "50% 0";
-  }
   const wheel = rotor(parts.wheel);
   const animations = [
     rotor(parts.pawl).by(UP, bars.pawl, "out", "pawl"),
-    ...(spring
-      ? [
-          bar(
-            spring,
-            [{ transform: "scaleY(1)" }, { transform: "scaleY(1.25)" }],
-            bars.spring,
-            "linear",
-            { id: "spring" },
-          ),
-        ]
-      : []),
     ...some(
       moveTo(world, framingOf(world), "WHOLE", viewportOf(world), bars.camera),
     ),

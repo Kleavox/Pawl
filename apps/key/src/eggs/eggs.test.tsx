@@ -3,7 +3,7 @@ import { EASE } from "@pawl/ui/motion";
 import { act, fireEvent, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { restAngle } from "../motion/parts";
+import { degreesOf, restAngle } from "../motion/parts";
 import { play } from "../sound";
 import { isAprilFirst } from "./april";
 import {
@@ -48,6 +48,18 @@ afterEach(() => {
   Reflect.deleteProperty(Element.prototype, "getBBox");
   Reflect.deleteProperty(document, "visibilityState");
 });
+
+const train = (): HTMLElement[] => [
+  ...document.querySelectorAll<HTMLElement>('[data-part="train"]'),
+];
+const spring = (): Element => document.querySelector('[data-part="spring"]')!;
+const ratioOf = (el: Element): number => Number(el.getAttribute("data-ratio"));
+const turnsOf = (el: Element): number[] =>
+  made
+    .filter((each) => each.el === el)
+    .flatMap((each) =>
+      each.keys.map((frame) => degreesOf(String(frame.transform))!),
+    );
 
 const bar = (): Element | null =>
   document.querySelector('[data-egg="command"]');
@@ -105,7 +117,7 @@ function clickStain(
 }
 
 function tap(count: number, every: number): void {
-  const body = pawl().querySelector("polygon")!;
+  const body = pawl().querySelector("path")!;
   for (let at = 0; at < count; at += 1) {
     fireEvent.click(body);
     if (at < count - 1) wait(every);
@@ -364,6 +376,20 @@ describe("E1 · the command line", () => {
     expect(Math.max(...delays) + 200).toBeLessThanOrEqual(600);
     expect(delays.at(-1)).toBeGreaterThan(delays[0]!);
     expect(history()).toEqual(["Command: regen", "Regenerating model."]);
+  });
+
+  it("re-inks the wheel and the pawl once each, and leaves the train and the spring to their parents' fade", () => {
+    mount();
+    key("9", { ctrlKey: true });
+    run("regen");
+    for (const part of [wheel(), pawl()]) {
+      expect(made.filter((each) => each.el === part)).toHaveLength(1);
+    }
+    expect(ofId("train")).toHaveLength(0);
+    expect(ofId("spring")).toHaveLength(0);
+    for (const el of [...train(), spring()]) {
+      expect(made.filter((each) => each.el === el)).toHaveLength(0);
+    }
   });
 
   it("Z asks for an option, and E zooms to the whole sheet in 700 ms", () => {
@@ -646,6 +672,43 @@ describe("E2 · turning the wheel by hand", () => {
     expect(wheel().getAttribute("data-angle")).toBe("15");
   });
 
+  it("turns the train with the wheel: every follower by its ratio, on the wheel's span and easing", () => {
+    mount();
+    aim();
+    drag(-90, -90 + 7.5, 7.5);
+    const [snap] = ofId("egg-wheel");
+    expect(train()).toHaveLength(4);
+    expect(ofId("train")).toHaveLength(4);
+    for (const el of train()) {
+      const [step, ...more] = made.filter((each) => each.el === el);
+      expect(more).toEqual([]);
+      expect(step!.id()).toBe("train");
+      expect(step!.opts).toEqual(snap!.opts);
+      const [from, to] = turnsOf(el);
+      expect(from).toBeCloseTo(0, 9);
+      expect(to).toBeCloseTo(ratioOf(el) * 15, 9);
+    }
+  });
+
+  it("knocks the train back with the wheel when the finger turns the wrong way", () => {
+    mount();
+    aim();
+    const target = wheel().querySelector("path")!;
+    fireEvent.pointerDown(target, { button: 0, ...at(-90) });
+    fireEvent.pointerMove(document, at(-90 + 15));
+    fireEvent.pointerMove(document, at(-90 + 11));
+    fireEvent.pointerUp(document);
+    const [, knock] = ofId("egg-wheel");
+    expect(
+      knock!.keys.map((frame) => degreesOf(String(frame.transform))),
+    ).toEqual([12, 15]);
+    for (const el of train()) {
+      const [from, to] = turnsOf(el).slice(-2);
+      expect(from).toBeCloseTo(ratioOf(el) * 12, 9);
+      expect(to).toBeCloseTo(ratioOf(el) * 15, 9);
+    }
+  });
+
   it("follows one finger, and lets go of the page when it unmounts mid-drag", () => {
     const shown = mount();
     aim();
@@ -795,19 +858,19 @@ describe("E4 · spring fatigue", () => {
     expect(notice()).toBeNull();
   });
 
-  it("sags the spring and hangs the NOTICE tag on the seventh tap within 3 s", () => {
+  it("sags the pawl and the spring with it, and hangs the NOTICE tag on the seventh tap within 3 s", () => {
     mount();
     tap(7, 400);
-    const sag = ofId("egg-spring");
-    expect(sag).toHaveLength(1);
-    expect(sag[0]!.keys).toEqual([
-      { transform: "scaleY(1)" },
-      { transform: "scaleY(0.7)" },
-    ]);
-    expect(sag[0]!.opts).toMatchObject({ duration: 300 });
-    expect(sag[0]!.el).toHaveAttribute("data-part", "spring");
     const loose = ofId("egg-pawl").at(-1)!;
     expect(loose.keys.at(-1)).toEqual({ transform: "rotate(5deg)" });
+    const sag = made.filter((each) => each.el === spring()).at(-1)!;
+    expect(sag.id()).toBe("spring");
+    expect(sag.opts).toEqual(loose.opts);
+    expect(degreesOf(String(sag.keys.at(-1)!.transform))).toBeCloseTo(
+      5 * ratioOf(spring()),
+      9,
+    );
+    expect(ofId("egg-spring")).toHaveLength(0);
     expect(notice()).toHaveTextContent("NOTICE");
     expect(notice()).toHaveTextContent("REPLACE");
     expect(notice()).toHaveTextContent("SIGNED: QA");
@@ -817,7 +880,7 @@ describe("E4 · spring fatigue", () => {
   it("does nothing on a slower seventh", () => {
     mount();
     tap(7, 600);
-    expect(ofId("egg-spring")).toHaveLength(0);
+    expect(ofId("egg-pawl")).toHaveLength(7);
     expect(notice()).toBeNull();
   });
 
@@ -827,28 +890,25 @@ describe("E4 · spring fatigue", () => {
     wait(3900);
     state.busy = true;
     wait(100);
-    expect(ofId("egg-spring")).toHaveLength(1);
+    expect(ofId("egg-pawl")).toHaveLength(8);
     wait(1000);
-    expect(ofId("egg-spring")).toHaveLength(1);
+    expect(ofId("egg-pawl")).toHaveLength(8);
     expect(notice()).not.toBeNull();
     state.busy = false;
     wait(250);
-    expect(ofId("egg-spring")).toHaveLength(2);
+    expect(ofId("egg-pawl")).toHaveLength(9);
   });
 
   it("snaps back with a boing after 4 s and drops the tag", () => {
     mount();
     tap(7, 200);
     wait(3999);
-    expect(ofId("egg-spring")).toHaveLength(1);
+    expect(ofId("egg-pawl")).toHaveLength(8);
     wait(1);
-    const snap = ofId("egg-spring")[1]!;
-    expect(snap.keys).toEqual([
-      { transform: "scaleY(0.7)" },
-      { transform: "scaleY(1.1)", offset: 0.6 },
-      { transform: "scaleY(1)" },
-    ]);
-    expect(snap.opts).toMatchObject({ duration: 360 });
+    const snap = made.filter((each) => each.el === spring()).at(-1)!;
+    expect(snap.id()).toBe("spring");
+    expect(snap.keys.at(-1)!.transform).toBe("rotate(0deg)");
+    expect(snap.opts).toMatchObject({ duration: 300 });
     expect(vi.mocked(play)).toHaveBeenCalledWith("boing");
     const drop = ofId("tag").at(-1)!;
     expect(drop.keys[0]!.opacity).toBe(0);
@@ -866,7 +926,7 @@ describe("E4 · spring fatigue", () => {
     wait(4000);
     ofId("tag").at(-1)!.finish();
     tap(7, 100);
-    expect(ofId("egg-spring")).toHaveLength(3);
+    expect(ofId("egg-pawl")).toHaveLength(17);
   });
 });
 
