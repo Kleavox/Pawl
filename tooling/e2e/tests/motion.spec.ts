@@ -146,7 +146,6 @@ const STRIKE: Table = {
 
 const RELEASE: Table = {
   pawl: [must(BAR.release.pawl, "out")],
-  spring: [must(BAR.release.spring)],
   wheel: [must(BAR.release.wheel, "free")],
   hub: [must(BAR.release.hub)],
   strike: [must(BAR.release.strike)],

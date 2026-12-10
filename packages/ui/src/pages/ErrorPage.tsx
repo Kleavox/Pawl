@@ -137,7 +137,7 @@ export function renderNotFoundPage(options: NotFoundOptions): string {
           <div data-enter="note" className="rotate-[-4deg]">
             <StickyNote
               title="NOT ON THIS DRAWING."
-              body="SEE SHEET 2 OF 1."
+              body="SEE SHEET 4 OF 3."
               signature="— the drafter"
             />
           </div>

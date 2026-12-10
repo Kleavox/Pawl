@@ -10,10 +10,10 @@ import { FIRST_LETTER, revisionOf } from "../world/revision";
 import type { TitleBlockProps } from "../world/TitleBlock";
 import { World } from "../world/World";
 
-type Framing = "WHOLE" | "A" | "C" | "N" | "OFF";
+type Framing = "WHOLE" | "A" | "C" | "OFF" | "SHEET";
 
 type PageKind =
-  "consent" | "ask" | "released" | "bad" | "lost" | "fault" | "notes";
+  "consent" | "ask" | "released" | "bad" | "lost" | "fault" | "sheet";
 
 export interface WorldPageProps {
   title: string;
@@ -66,6 +66,7 @@ function WorldPage(props: WorldPageProps): ReactNode {
         <meta name="viewport" content="width=device-width, initial-scale=1" />
         <meta name="robots" content="noindex" />
         <meta name="theme-color" content="#efebe2" />
+        <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
         {props.refresh === undefined ? null : (
           <meta httpEquiv="refresh" content={props.refresh} />
         )}

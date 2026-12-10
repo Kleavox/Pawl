@@ -16,7 +16,15 @@ import {
   type Viewport,
 } from "./camera";
 import { DUR, EASE } from "./motion";
-import { DETAIL, DETAIL_N, PAWL_TIP, REVISIONS } from "./world/geometry";
+import {
+  DETAIL,
+  DETAIL_N,
+  DETAIL_OFF,
+  PAWL_TIP,
+  REVISIONS,
+  SHEETS,
+  WORLD,
+} from "./world/geometry";
 import { FIT_SCRIPT, FIT_SCRIPT_HASH } from "./world/fit-script";
 
 const theme = readFileSync(resolve(process.cwd(), "src/theme.css"), "utf8");
@@ -24,7 +32,17 @@ const flat = theme.replace(/\s+/g, " ");
 
 const DESKTOP: Viewport = { width: 1440, height: 900 };
 const PHONE: Viewport = { width: 390, height: 844 };
-const ALL: Framing[] = ["WHOLE", "A", "A2", "B", "C", "N", "OFF", "TABLE"];
+const ALL: Framing[] = [
+  "WHOLE",
+  "A",
+  "A2",
+  "B",
+  "C",
+  "N",
+  "OFF",
+  "TABLE",
+  "SHEET",
+];
 
 function pose(transform: string): { x: number; y: number; s: number } {
   const found =
@@ -66,6 +84,7 @@ describe("the framings of the camera map", () => {
       N: { s: 1.6, x: 2120, y: 430 },
       OFF: { s: 0.857, x: 2500, y: 1300 },
       TABLE: { s: 1.2, x: 1970, y: -105 },
+      SHEET: { s: 0.8, x: 4127, y: -60 },
     });
   });
 
@@ -83,6 +102,7 @@ describe("the framings of the camera map", () => {
       N: "translate(-3392px, -688px) scale(1.6)",
       OFF: "translate(-2142.5px, -1114.1px) scale(0.857)",
       TABLE: "translate(-2364px, 126px) scale(1.2)",
+      SHEET: "translate(-3301.6px, 48px) scale(0.8)",
     });
   });
 
@@ -117,6 +137,60 @@ describe("the framings of the camera map", () => {
     expect(panel.top).toBeCloseTo(640, 6);
     expect(panel.right - panel.left).toBeCloseTo(560, 6);
     expect(panel.bottom - panel.top).toBeCloseTo(217, 6);
+  });
+});
+
+describe("sheets 2 and 3 on the table", () => {
+  type Rect = { x: number; y: number; w: number; h: number };
+  const LONG = 20_000;
+  const top: Rect = { x: SHEETS.x, y: SHEETS.y, w: SHEETS.w, h: LONG };
+  const under: Rect = {
+    x: SHEETS.x + SHEETS.under,
+    y: SHEETS.y + SHEETS.under,
+    w: SHEETS.w,
+    h: LONG,
+  };
+  const overlaps = (a: Rect, b: Rect): boolean =>
+    a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+  const seen = (
+    pose: { s: number; x: number; y: number },
+    w: number,
+    h: number,
+  ): Rect => ({
+    x: pose.x,
+    y: pose.y,
+    w: w / pose.s,
+    h: h / pose.s,
+  });
+
+  it("are portrait A-series sheets, 1414 wide and at least 2000 long, the other one 40 down and right", () => {
+    expect(SHEETS).toMatchObject({ w: 1414, h: 2000, under: 40 });
+    expect(SHEETS.h / SHEETS.w).toBeCloseTo(Math.SQRT2, 3);
+  });
+
+  it("lie to the right of sheet 1, clear of the OFF panel and of what TABLE shows, on a desk and on a phone, however long they run", () => {
+    expect(SHEETS.x).toBeGreaterThan(WORLD.w);
+    for (const sheet of [top, under]) {
+      expect(overlaps(sheet, DETAIL_OFF)).toBe(false);
+      expect(overlaps(sheet, seen(FRAMINGS.TABLE, 1440, 900))).toBe(false);
+      expect(overlaps(sheet, seen(PHONE_FRAMINGS.TABLE, 390, 290))).toBe(false);
+      expect(overlaps(sheet, seen(FRAMINGS.OFF, 1440, 900))).toBe(false);
+    }
+  });
+
+  it("frames the top of the set at SHEET, the whole width on the desk with the table around it", () => {
+    const sheet = onScreen("SHEET", DESKTOP, { ...top, h: SHEETS.h });
+    const stack = onScreen("SHEET", DESKTOP, {
+      x: top.x,
+      y: top.y,
+      w: SHEETS.w + SHEETS.under,
+      h: SHEETS.h,
+    });
+    expect(stack.left).toBeGreaterThan(100);
+    expect(1440 - stack.right).toBeGreaterThan(100);
+    expect(Math.abs(stack.left - (1440 - stack.right))).toBeLessThan(1);
+    expect(sheet.top).toBeGreaterThan(0);
+    expect(sheet.top).toBeLessThan(80);
   });
 });
 
@@ -824,6 +898,7 @@ describe("where a phone's card sits", () => {
       N: 290,
       OFF: 290,
       TABLE: 290,
+      SHEET: 290,
     });
   });
 
@@ -851,6 +926,7 @@ describe("where a phone's card sits", () => {
     shown("N", ["N"]);
     shown("OFF", ["OFF"]);
     shown("TABLE", ["TABLE"]);
+    shown("SHEET", ["SHEET"]);
     expect(flat).toMatch(
       /@media \(width < 700px\) \{ \[data-detail\] \{ display: none; \}/,
     );

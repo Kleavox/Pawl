@@ -41,7 +41,7 @@ import {
   wind,
   type MotionParts,
 } from "./index";
-import { degreesOf } from "./parts";
+import { bar, calm, degreesOf, rotor, stepping } from "./parts";
 
 vi.mock("../sound", () => ({ play: vi.fn() }));
 
@@ -152,9 +152,7 @@ function scene(): Scene {
     <div data-name="world" data-world>
       <svg>
         <g data-name="wheel" data-part="wheel" style="transform: rotate(0deg)"></g>
-        <g data-name="pawl" data-part="pawl" style="transform: rotate(0deg)">
-          <polyline data-name="spring"></polyline>
-        </g>
+        <g data-name="pawl" data-part="pawl" style="transform: rotate(0deg)"></g>
         <polygon data-name="chip" data-part="chip"></polygon>
         <polygon data-name="gap" data-part="gap"></polygon>
         <g data-part="cut-plane">
@@ -763,7 +761,6 @@ describe("T12 · released", () => {
       list,
       [
         ["pawl", 0, 240, "out"],
-        ["spring", 0, 240, "·"],
         ["world", 60, 700, "draft"],
         ["wheel", 60, 900, "free"],
         ["hub", 120, 160, "·"],
@@ -773,10 +770,6 @@ describe("T12 · released", () => {
     );
     expect(turnsOf(list[0]!)).toEqual([0, 24]);
     expect(turnsOf(byId(list, "wheel"))).toEqual([45, -45]);
-    expect(byId(list, "spring").keys).toEqual([
-      { transform: "scaleY(1)" },
-      { transform: "scaleY(1.25)" },
-    ]);
     expect(document.documentElement.dataset.framing).toBe("WHOLE");
     vi.advanceTimersByTime(59);
     expect(play).not.toHaveBeenCalled();
@@ -1991,5 +1984,307 @@ describe("S10 · a sign of life", () => {
     const { list, got } = run(() => sign(parts));
     expectRows(list, [["pawl", 0, 160, "·"]], got);
     expect(turnsOf(list[0]!)).toEqual([0, 3, 0]);
+  });
+});
+
+const GEARS = [
+  ["gear-4", 1],
+  ["pinion-5", -2.8],
+  ["pinion-5", -2.8],
+  ["drive-6", 2],
+] as const;
+
+const LEAF = 0.77;
+
+interface Followed {
+  parts: Scene;
+  train: HTMLElement[];
+  spring: HTMLElement;
+}
+
+function followed(): Followed {
+  const parts = scene();
+  const svg = parts.wheel.closest("svg")!;
+  svg.insertAdjacentHTML(
+    "beforeend",
+    GEARS.map(
+      ([name, ratio]) =>
+        `<g data-part="train" data-follows="wheel" data-name="${name}" data-ratio="${ratio}" style="transform: rotate(0deg)"></g>`,
+    ).join("") +
+      `<g data-part="spring" data-follows="pawl" data-ratio="${LEAF}" style="transform: rotate(0deg)"></g>`,
+  );
+  return {
+    parts,
+    train: [...svg.querySelectorAll<HTMLElement>('[data-part="train"]')],
+    spring: svg.querySelector<HTMLElement>('[data-part="spring"]')!,
+  };
+}
+
+const ratioOf = (el: Element): number => Number(el.getAttribute("data-ratio"));
+
+const onElement = (list: readonly Recorded[], el: Element): Recorded[] =>
+  list.filter((entry) => entry.el === el);
+
+function expectMirror(
+  list: readonly Recorded[],
+  el: Element,
+  of: Recorded,
+  id: string,
+): Recorded {
+  const [entry, ...more] = onElement(list, el);
+  expect(more, `one animation on ${el.getAttribute("data-name")}`).toEqual([]);
+  expect(entry!.animation.id).toBe(id);
+  expect(entry!.opts).toEqual(of.opts);
+  expect(entry!.keys).toHaveLength(of.keys.length);
+  of.keys.forEach((frame, at) => {
+    expect(entry!.keys[at]!.offset).toBe(frame.offset);
+    expect(entry!.keys[at]!.easing).toBe(frame.easing);
+    expect(degreesOf(String(entry!.keys[at]!.transform))).toBeCloseTo(
+      ratioOf(el) * degreesOf(String(frame.transform))!,
+      9,
+    );
+  });
+  return entry!;
+}
+
+describe("the train and the leaf spring follow the wheel and the pawl", () => {
+  it("turns pinion 5 from -2.8 a to -2.8 (a + 15) in a tooth step, and the others by their ratios", () => {
+    const { parts, train } = followed();
+    setAngle(parts.wheel, 30);
+    const { list } = run(() => tooth(parts, { from: 3, to: 4 }));
+    expect(turnsOf(byId(list, "wheel"))).toEqual([30, 45]);
+    for (const el of train) {
+      const [step, ...more] = onElement(list, el);
+      expect(more).toEqual([]);
+      const [from, to] = turnsOf(step!);
+      expect(from).toBeCloseTo(ratioOf(el) * 30, 9);
+      expect(to).toBeCloseTo(ratioOf(el) * 45, 9);
+    }
+    const pinion = train.filter((el) => ratioOf(el) === -2.8);
+    expect(pinion).toHaveLength(2);
+    for (const el of pinion) {
+      expect(turnsOf(onElement(list, el)[0]!)[0]).toBeCloseTo(-84, 9);
+      expect(turnsOf(onElement(list, el)[0]!)[1]).toBeCloseTo(-126, 9);
+    }
+  });
+
+  it("gives every follower the wheel's span, easing and fill, under the id train", () => {
+    const { parts, train } = followed();
+    const { list } = run(() => tooth(parts, { from: 1, to: 2 }));
+    const wheel = byId(list, "wheel");
+    for (const el of train) expectMirror(list, el, wheel, "train");
+    expect(wheel.opts.easing).toBe(EASE.click);
+    expect(wheel.opts.delay).toBe(40);
+    expect(wheel.opts.duration).toBe(180);
+  });
+
+  it("finds the followers by what they follow and not by name", () => {
+    const { parts, train } = followed();
+    parts.wheel
+      .closest("svg")!
+      .insertAdjacentHTML(
+        "beforeend",
+        `<g data-part="train" data-follows="wheel" data-ratio="5" data-name="anything"></g>`,
+      );
+    const { list } = run(() => [rotor(parts.wheel).by(15, [0, 100], "click")]);
+    const extra = parts.wheel.closest("svg")!.lastElementChild!;
+    expect(onElement(list, extra)).toHaveLength(1);
+    expect(turnsOf(onElement(list, extra)[0]!)).toEqual([0, 75]);
+    expect(list).toHaveLength(2 + train.length);
+  });
+
+  it("mirrors a kick and a nod of the wheel with the ratio", () => {
+    const { parts, train } = followed();
+    setAngle(parts.wheel, 30);
+    const kick = run(
+      () =>
+        [
+          rotor(parts.wheel).kick(-3, [0, 80], "in", "egg-wheel"),
+        ] as Animation[],
+    );
+    const kicked = onElement(kick.list, parts.wheel)[0]!;
+    expect(turnsOf(kicked)).toEqual([27, 30]);
+    for (const el of train) {
+      const entry = expectMirror(kick.list, el, kicked, "train");
+      expect(entry.opts.fill).toBe("forwards");
+    }
+    const nod = run(
+      () => [rotor(parts.wheel).nod(2, [0, 120], "egg-wheel")] as Animation[],
+    );
+    const nodded = onElement(nod.list, parts.wheel)[0]!;
+    expect(turnsOf(nodded)).toEqual([30, 28, 30]);
+    for (const el of train) expectMirror(nod.list, el, nodded, "train");
+  });
+
+  it("mirrors the pawl's lift in the leaf spring, at the spring's own ratio, under the id spring", () => {
+    const { parts, spring, train } = followed();
+    const { list } = run(() => tooth(parts, { from: 1, to: 2 }));
+    const lift = byId(list, "pawl-lift");
+    const drop = byId(list, "pawl-drop");
+    const [first, second, ...more] = onElement(list, spring);
+    expect(more).toEqual([]);
+    expect(first!.animation.id).toBe("spring");
+    expect(second!.animation.id).toBe("spring");
+    expect(first!.opts).toEqual(lift.opts);
+    expect(second!.opts).toEqual(drop.opts);
+    expect(turnsOf(first!)[0]).toBeCloseTo(0, 9);
+    expect(turnsOf(first!)[1]).toBeCloseTo(6 * LEAF, 9);
+    expect(turnsOf(second!)[0]).toBeCloseTo(6 * LEAF, 9);
+    expect(turnsOf(second!)[1]).toBeCloseTo(0, 9);
+    for (const el of train) expect(onElement(list, el)).toHaveLength(1);
+  });
+
+  it("mirrors a bar that lays several turns down at once, offsets and easings kept", () => {
+    const { parts, train, spring } = followed();
+    setAngle(parts.wheel, 15);
+    const hashing = wind(parts);
+    const wheel = made.find((entry) => entry.el === parts.wheel)!;
+    const pawl = made.find((entry) => entry.el === parts.pawl)!;
+    for (const el of train) expectMirror(made, el, wheel, "train");
+    const [leaf] = onElement(made, spring);
+    expect(leaf!.keys).toHaveLength(pawl.keys.length);
+    expect(leaf!.animation.id).toBe("spring");
+    hashing.stop();
+  });
+
+  it("mirrors the slip's wobble about the pose the wheel stands in", () => {
+    const { parts, train } = followed();
+    setAngle(parts.wheel, 45);
+    const { list } = run(() => slip(parts, [parts["cell-0"]!]));
+    const wobble = byId(list, "wheel");
+    for (const el of train) expectMirror(list, el, wobble, "train");
+  });
+
+  it("lets the pawl go and the wheel run free, and the spring and the train go with them", () => {
+    const { parts, spring, train } = followed();
+    setAngle(parts.wheel, 45);
+    document.documentElement.dataset.framing = "B";
+    const { list } = run(() => release(parts));
+    const pawl = byId(list, "pawl");
+    const wheel = byId(list, "wheel");
+    const leaf = onElement(list, spring)[0]!;
+    expect(leaf.animation.id).toBe("spring");
+    expect(leaf.opts).toEqual(pawl.opts);
+    expect(turnsOf(leaf)[1]).toBeCloseTo(24 * LEAF, 9);
+    expect(list.map((entry) => entry.keys[0]?.transform)).not.toContain(
+      "scaleY(1)",
+    );
+    for (const el of train) expectMirror(list, el, wheel, "train");
+  });
+
+  it("makes no follower animation for a bar that does not turn", () => {
+    const { parts, train, spring } = followed();
+    const { list } = run(() => [
+      bar(parts.wheel, [{ opacity: 0.2 }, { opacity: 1 }], [0, 100], "out"),
+      bar(parts.pawl, [{ opacity: 0.2 }, { opacity: 1 }], [0, 100], "out"),
+      bar(parts.wheel, [{ transform: "scale(1)" }], [0, 100]),
+    ]);
+    expect(list).toHaveLength(3);
+    for (const el of [...train, spring]) {
+      expect(onElement(list, el)).toEqual([]);
+    }
+  });
+
+  it("hands a follower only the turn, the offset and the easing of a bar that turns and does more", () => {
+    const { parts, train } = followed();
+    const { list } = run(() => [
+      bar(
+        parts.wheel,
+        [
+          {
+            transform: "rotate(10deg)",
+            opacity: 0.5,
+            offset: 0,
+            easing: EASE.click,
+          },
+          { transform: "rotate(20deg)", opacity: 1, offset: 1 },
+        ],
+        [0, 100],
+      ),
+    ]);
+    for (const el of train) {
+      const [step] = onElement(list, el);
+      expect(Object.keys(step!.keys[0]!).sort()).toEqual([
+        "easing",
+        "offset",
+        "transform",
+      ]);
+      expect(Object.keys(step!.keys[1]!).sort()).toEqual([
+        "offset",
+        "transform",
+      ]);
+    }
+  });
+
+  it("starts nothing quiet from an egg's wheel, as the egg's own bar does not", () => {
+    const { parts } = followed();
+    vi.advanceTimersByTime(60_000);
+    expect(stepping()).toBe(false);
+    rotor(parts.wheel).by(15, [0, 100], "click", "egg-wheel");
+    rotor(parts.pawl).nod(-8, [0, 100], "egg-pawl");
+    expect(stepping()).toBe(false);
+    rotor(parts.wheel).by(15, [0, 100], "click", "wheel");
+    expect(stepping()).toBe(true);
+  });
+
+  it("sets every follower to its ratio times the angle", () => {
+    const { parts, train, spring } = followed();
+    setAngle(parts.wheel, 30);
+    for (const el of train) {
+      expect(degreesOf(el.style.transform)).toBeCloseTo(ratioOf(el) * 30, 9);
+    }
+    setAngle(parts.pawl, 10);
+    expect(degreesOf(spring.style.transform)).toBeCloseTo(10 * LEAF, 9);
+    expect(made).toHaveLength(0);
+  });
+
+  it("cuts the followers with the wheel, which restart from ratio times the pose it was cut at", () => {
+    const { parts, train } = followed();
+    const first = run(() => tooth(parts, { from: 1, to: 2 }));
+    byId(first.list, "wheel").animation.pose = "rotate(7deg)";
+    for (const el of train) {
+      onElement(first.list, el)[0]!.animation.pose =
+        `rotate(${ratioOf(el) * 7 + 0.003}deg)`;
+    }
+    const second = run(() => tooth(parts, { from: 2, to: 3 }));
+    expect(turnsOf(byId(second.list, "wheel"))).toEqual([7, 30]);
+    for (const el of train) {
+      const cut = onElement(first.list, el)[0]!.animation;
+      expect(cut.cancelled).toBe(1);
+      expect(cut.committed).toBe(1);
+      const [from, to] = turnsOf(onElement(second.list, el)[0]!);
+      expect(from).toBeCloseTo(ratioOf(el) * 7, 9);
+      expect(to).toBeCloseTo(ratioOf(el) * 30, 9);
+    }
+  });
+
+  it("leaves every follower at exactly ratio times the wheel's pose when it is cut", () => {
+    const { parts, train } = followed();
+    const first = run(() => tooth(parts, { from: 1, to: 2 }));
+    byId(first.list, "wheel").animation.pose = "rotate(7deg)";
+    for (const el of train) {
+      onElement(first.list, el)[0]!.animation.pose =
+        `rotate(${ratioOf(el) * 7 + 0.003}deg)`;
+    }
+    rotor(parts.wheel);
+    for (const el of train) {
+      expect(degreesOf(el.style.transform)).toBeCloseTo(ratioOf(el) * 7, 9);
+    }
+  });
+
+  it("cuts the leaf spring with the pawl", () => {
+    const { parts, spring } = followed();
+    const first = run(() => tooth(parts, { from: 1, to: 2 }));
+    expect(calm(parts.pawl)).toBe(true);
+    for (const entry of onElement(first.list, spring)) {
+      expect(entry.animation.cancelled).toBe(1);
+    }
+  });
+
+  it("does not touch a follower when nothing it follows was moving", () => {
+    const { parts, train } = followed();
+    for (const el of train) el.style.transform = "rotate(11deg)";
+    rotor(parts.wheel);
+    for (const el of train) expect(el.style.transform).toBe("rotate(11deg)");
   });
 });

@@ -1087,7 +1087,7 @@ describe("the app's files", () => {
     expect(await sheet("3ff810f")).toBe("A · 3ff810f");
     expect(await sheet()).toBe("A · dev");
     const notes = await app.request(
-      "https://pass.product.test/notes/privacy",
+      "https://pass.product.test/privacy",
       undefined,
       { ...baseEnv, BUILD: "3ff810f" } as unknown as Env,
     );
@@ -1368,6 +1368,7 @@ describe("security.txt", () => {
     );
     const text = await response.text();
     expect(text).toContain("Contact: mailto:privacy@product.test");
+    expect(text).not.toMatch(/^Policy:/mu);
     expect(text).toContain(`Canonical: ${url}`);
   });
 
@@ -1458,28 +1459,28 @@ describe("the Worker's own pages", () => {
   });
 
   it.each([
-    ["privacy", "NOTE 4 · PRIVACY", "a hash of a hash of your password"],
-    ["terms", "NOTE 5 · TERMS", "Acceptable use"],
+    ["privacy", "SHEET 2 OF 3 · PRIVACY", "a hash of a hash of your password"],
+    ["terms", "SHEET 3 OF 3 · TERMS OF USE", "Acceptable use"],
   ])(
-    "lays the %s note down the notes column, in full, with no script but the hashed one",
-    async (which, tag, line) => {
+    "lays the %s sheet on the table, in full, with no script but the hashed one",
+    async (which, strip, line) => {
       const response = await app.request(
-        `https://pass.product.test/notes/${which}`,
+        `https://pass.product.test/${which}`,
         html,
         baseEnv,
       );
       expect(response.status).toBe(200);
       expect(response.headers.get("content-type")).toContain("text/html");
       const body = await response.text();
-      expect(body).toContain('data-framing="N"');
-      expect(body).toContain(tag);
+      expect(body).toContain('data-framing="SHEET"');
+      expect(body).toContain(strip);
       expect(body).toContain(line);
       expect(body).toContain("privacy@product.test");
       expect(body).toContain("pass.product.test");
-      expect(body).not.toMatch(/<header|<footer/u);
+      expect(body).not.toMatch(/<header|<footer/u);
       await expectScriptsHashed(response, body);
       for (let part = 1; part <= (which === "privacy" ? 12 : 13); part += 1) {
-        expect(body, `section ${part}`).toContain(`id="note-${part}"`);
+        expect(body, `clause ${part}`).toContain(`id="clause-${part}"`);
       }
     },
   );

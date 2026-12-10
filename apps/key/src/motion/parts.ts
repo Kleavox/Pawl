@@ -77,16 +77,58 @@ export function degreesOf(css: string): number | undefined {
   return (Math.atan2(Number(matrix[2]), Number(matrix[1])) * 180) / Math.PI;
 }
 
-export function bar(
+interface Follower {
+  el: Element;
+  ratio: number;
+  id: string;
+}
+
+function followersOf(el: Element): Follower[] {
+  const part = el.getAttribute("data-part");
+  if (part !== "wheel" && part !== "pawl") return [];
+  const id = part === "wheel" ? "train" : "spring";
+  const scope = el.closest("[data-world]") ?? el.ownerDocument;
+  return Array.from(
+    scope.querySelectorAll(`[data-follows="${part}"][data-ratio]`),
+    (follower) => ({
+      el: follower,
+      ratio: Number(follower.getAttribute("data-ratio")),
+      id,
+    }),
+  );
+}
+
+const turnOf = (key: Keyframe): number | undefined =>
+  typeof key.transform === "string" ? degreesOf(key.transform) : undefined;
+
+const turns = (keys: Keyframe[]): boolean =>
+  keys.some((key) => turnOf(key) !== undefined);
+
+function mirrored(keys: Keyframe[], ratio: number): Keyframe[] {
+  return keys.map((key) => {
+    const degrees = turnOf(key);
+    return {
+      ...(degrees === undefined ? {} : { transform: spin(ratio * degrees) }),
+      ...(key.offset === undefined ? {} : { offset: key.offset }),
+      ...(key.easing === undefined ? {} : { easing: key.easing }),
+    };
+  });
+}
+
+function follow(el: Element, degrees: number): void {
+  for (const { el: follower, ratio } of followersOf(el)) {
+    styleOf(follower).transform = spin(ratio * degrees);
+  }
+}
+
+function launch(
   el: Element,
   keys: Keyframe[],
   [start, dur]: Span,
-  ease: Ease = "linear",
-  { id = "", keep = true, hold = false, fill }: BarOptions = {},
+  ease: Ease,
+  id: string,
+  { keep = true, hold = false, fill }: BarOptions,
 ): Animation {
-  if (!QUIET.test(id)) {
-    settles = Math.max(settles, performance.now() + start + dur);
-  }
   const animation = el.animate(keys, {
     delay: start,
     duration: dur,
@@ -110,8 +152,34 @@ export function bar(
   return animation;
 }
 
+export function bar(
+  el: Element,
+  keys: Keyframe[],
+  span: Span,
+  ease: Ease = "linear",
+  options: BarOptions = {},
+): Animation {
+  const id = options.id ?? "";
+  if (!QUIET.test(id)) {
+    settles = Math.max(settles, performance.now() + span[0] + span[1]);
+  }
+  const animation = launch(el, keys, span, ease, id, options);
+  for (const follower of turns(keys) ? followersOf(el) : []) {
+    launch(
+      follower.el,
+      mirrored(keys, follower.ratio),
+      span,
+      ease,
+      follower.id,
+      options,
+    );
+  }
+  return animation;
+}
+
 export function calm(el: Element | null | undefined): boolean {
   if (!el) return false;
+  for (const follower of followersOf(el)) calm(follower.el);
   for (const timer of timers.get(el) ?? []) clearTimeout(timer);
   timers.delete(el);
   const held = live.get(el);
@@ -155,7 +223,8 @@ export function restAngle(el: Element): number {
 export function setAngle(el: Element, degrees: number): void {
   calm(el);
   el.setAttribute("data-angle", String(degrees));
-  styleOf(el).transform = `rotate(${degrees}deg)`;
+  styleOf(el).transform = spin(degrees);
+  follow(el, degrees);
 }
 
 const spin = (degrees: number): string => `rotate(${degrees}deg)`;
@@ -166,6 +235,7 @@ export function rotor(el: Element) {
   const pose = cut ? degreesOf(styleOf(el).transform) : undefined;
   let at =
     pose === undefined ? rest : pose + 360 * Math.round((rest - pose) / 360);
+  if (cut) follow(el, at);
   return {
     get at(): number {
       return at;

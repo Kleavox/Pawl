@@ -6,7 +6,7 @@ export {
   renderFaultPage,
   renderNotFoundPage,
 } from "./ErrorPage";
-export { renderNotesPage } from "./NotesPage";
+export { renderSheetPage } from "./SheetPage";
 export {
   CONSENT_SCRIPT_HASH,
   COPY_SCRIPT_HASH,
