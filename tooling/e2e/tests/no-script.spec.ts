@@ -175,22 +175,31 @@ test("the 500 page carries its reference, and Try again is a plain link back to 
   await context.close();
 });
 
-test("the notes read in full down the notes column, and the link to the other note works", async ({
+test("the sheets read in full on the table, and the link to the other sheet works", async ({
   browser,
 }) => {
   const context = await browser.newContext(PLAIN);
   const page = await context.newPage();
-  await page.goto(`${PROVIDER}/notes/privacy`);
+  await page.goto(`${PROVIDER}/privacy`);
   await expect(
     page.getByRole("heading", { name: "Privacy", level: 1 }),
   ).toBeVisible();
   await expect(
-    page.getByRole("heading", { name: /^6. Cookies/u }),
+    page.getByRole("heading", { name: /^6 cookies and browser storage$/iu }),
   ).toBeAttached();
-  await page.getByRole("link", { name: /Also: Terms of use/u }).click();
-  await expect(page).toHaveURL(`${PROVIDER}/notes/terms`);
+  await expect(page.locator('[data-part="parts-list"] tbody tr')).toHaveCount(
+    11,
+  );
+  await expect(
+    page.locator('[data-part="retention"] [data-period]'),
+  ).toHaveCount(13);
+  await page
+    .getByRole("link", { name: /^see sheet 3 · terms of use/iu })
+    .click();
+  await expect(page).toHaveURL(`${PROVIDER}/terms`);
   await expect(
     page.getByRole("heading", { name: "Terms of use", level: 1 }),
   ).toBeVisible();
+  await expect(page.locator('[data-part="tolerances"] li')).toHaveCount(12);
   await context.close();
 });

@@ -126,7 +126,6 @@ export const BAR = {
   },
   release: {
     pawl: [0, DUR.pawl],
-    spring: [0, DUR.pawl],
     camera: 60,
     wheel: [60, DUR.coast],
     hub: [120, DUR.in],
@@ -184,9 +183,7 @@ export const BAR = {
   },
   fatigue: {
     flick: [0, DUR.out],
-    sag: [0, DUR.slip],
     loose: [0, DUR.slip],
-    snap: [0, DUR.cut],
     taps: 7,
     within: 3000,
     rest: 4000,
@@ -196,6 +193,7 @@ export const BAR = {
   proj: { slide: [0, 400] },
   spin: { lift: [0, 200], wheel: [200, 1400], drop: [1600, DUR.tick] },
   window: { shrink: [0, 200] },
+  sheet: { land: [0, DUR.slip], nudge: [DUR.in, DUR.out] },
 } as const;
 
 export const SOUND_MS = {

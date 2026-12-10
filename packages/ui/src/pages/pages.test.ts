@@ -21,9 +21,9 @@ import {
   renderConsentPage,
   renderFaultPage,
   renderLogoutAskPage,
-  renderNotesPage,
   renderNotFoundPage,
   renderReleasedPage,
+  renderSheetPage,
 } from "./index";
 import { CONSENT_SCRIPT, COPY_SCRIPT, RELEASE_SCRIPT } from "./scripts";
 
@@ -104,24 +104,24 @@ const PAGES: Record<string, { html: string; framing: string; page: string }> = {
     page: "fault",
   },
   privacy: {
-    html: renderNotesPage({
+    html: renderSheetPage({
       issuer: ISSUER,
       root: "example.test",
       contact: "privacy@example.test",
       which: "privacy",
     }),
-    framing: "N",
-    page: "notes",
+    framing: "SHEET",
+    page: "sheet",
   },
   terms: {
-    html: renderNotesPage({
+    html: renderSheetPage({
       issuer: ISSUER,
       root: "example.test",
       contact: "privacy@example.test",
       which: "terms",
     }),
-    framing: "N",
-    page: "notes",
+    framing: "SHEET",
+    page: "sheet",
   },
 };
 
@@ -169,7 +169,10 @@ describe("the Worker's pages", () => {
       expect(head).toContain(`<style>${PAGE_CSS}</style>`);
       expect(html).toContain("data-world");
       expect(html).toContain('<meta name="robots" content="noindex"/>');
-      expect(html).not.toMatch(/<header\b|<footer\b|<link\b/u);
+      expect(html).not.toMatch(/<header\b|<footer\b/u);
+      expect(head.match(/<link\b[^>]*>/gu)).toEqual([
+        '<link rel="icon" type="image/svg+xml" href="/favicon.svg"/>',
+      ]);
     },
   );
 
@@ -236,8 +239,7 @@ describe("the consent page (C1, C2, C3)", () => {
 
   it("answers an unknown number of days by saying only that the key is engaged", () => {
     const undated = renderConsentPage({ ...CONSENT, days: undefined });
-    expect(undated).toContain(">ENGAGED<");
-    expect(undated).not.toMatch(/ENGAGED · /u);
+    expect(cellOf(undated, "session")).toBe("ENGAGED");
   });
 
   it("lists only the scopes the app asked for", () => {
@@ -582,7 +584,7 @@ describe("the 404 sheet (L5)", () => {
     });
     expect(html).toContain('data-framing="OFF"');
     expect(html).toContain("NOT ON THIS DRAWING.");
-    expect(html).toContain("SEE SHEET 2 OF 1.");
+    expect(html).toContain("SEE SHEET 4 OF 3.");
     expect(html).toContain("— the drafter");
     expect(html).toMatch(
       /<a[^>]*href="\/"[^>]*>(?:(?!<\/a>).)*Back on the drawing/u,
@@ -652,57 +654,406 @@ describe("the 500 sheet (L6)", () => {
   });
 });
 
-describe("the notes pages (L7)", () => {
+describe("the drawing set: sheets 2 and 3", () => {
   const facts = {
     issuer: ISSUER,
     root: "example.test",
     contact: "privacy@example.test",
   };
+  const SET = {
+    privacy: {
+      no: "2",
+      other: "terms",
+      otherNo: "3",
+      title: "PAWL — PRIVACY",
+      label: "PWL-001 · SHEET 2 OF 3 · PRIVACY",
+      clauses: 12,
+    },
+    terms: {
+      no: "3",
+      other: "privacy",
+      otherNo: "2",
+      title: "PAWL — TERMS OF USE",
+      label: "PWL-001 · SHEET 3 OF 3 · TERMS OF USE",
+      clauses: 13,
+    },
+  } as const;
+  const doc = (which: "privacy" | "terms"): Document =>
+    new DOMParser().parseFromString(
+      renderSheetPage({ ...facts, which }),
+      "text/html",
+    );
+  const top = (page: Document): Element =>
+    page.querySelector("[data-sheet-no]:not([data-under])")!;
+  const under = (page: Document): HTMLElement =>
+    page.querySelector<HTMLElement>("[data-under]")!;
+  const cell = (sheet: Element, name: string): string =>
+    sheet.querySelector(`[data-cell="${name}"] [data-value]`)?.textContent ??
+    "";
 
-  it("read down the notes column from note 4 and note 5, with every section of the text", () => {
-    const privacy = renderNotesPage({ ...facts, which: "privacy" });
-    const terms = renderNotesPage({ ...facts, which: "terms" });
-    for (let part = 1; part <= 12; part += 1) {
-      expect(privacy).toContain(`id="note-${part}"`);
+  it.each(["privacy", "terms"] as const)(
+    "%s: is a real sheet, with its border, its zones and its own title block",
+    (which) => {
+      const page = doc(which);
+      const sheet = top(page);
+      const set = SET[which];
+      expect(sheet.getAttribute("data-sheet-no")).toBe(set.no);
+      expect(sheet.querySelector('[data-part="border"]')).not.toBeNull();
+      const zones = (kind: string) =>
+        [...sheet.querySelectorAll(`[data-zone="${kind}"]`)].map(
+          (zone) => zone.textContent,
+        );
+      expect(zones("column").toSorted()).toEqual([
+        "1",
+        "1",
+        "2",
+        "2",
+        "3",
+        "3",
+        "4",
+        "4",
+      ]);
+      expect(zones("row").toSorted()).toEqual([
+        "A",
+        "A",
+        "B",
+        "B",
+        "C",
+        "C",
+        "D",
+        "D",
+        "E",
+        "E",
+        "F",
+        "F",
+      ]);
+      expect(sheet.querySelectorAll('[data-part="ticks"] > *').length).toBe(
+        2 * 3 + 2 * 5,
+      );
+      const block = sheet.querySelector('[data-part="title-block"]')!;
+      expect(block).not.toBeNull();
+      expect(cell(block, "title")).toBe(set.title);
+      expect(cell(block, "dwg-no")).toBe("PWL-001");
+      expect(cell(block, "sheet")).toBe(`${set.no} OF 3`);
+      expect(
+        block.querySelector('[data-cell="sheet"] [data-label]')!.textContent,
+      ).toBe("SHEET");
+      expect(cell(block, "effective")).toBe("10 DEC 2026");
+      expect(top(page).textContent).toContain("Effective 10 December 2026.");
+      expect(cell(block, "contact")).toBe("privacy@example.test");
+      expect(cell(block, "rev")).toBe("A");
+      expect(
+        block.querySelector('[data-cell="contact"]')!.getAttribute("href"),
+      ).toBe("mailto:privacy@example.test");
+      expect(sheet.lastElementChild!.contains(block)).toBe(true);
+    },
+  );
+
+  it.each(["privacy", "terms"] as const)(
+    "%s: lays the other sheet under it, offset 40 down and right, its own title block beneath",
+    (which) => {
+      const page = doc(which);
+      const set = SET[which];
+      const below = under(page);
+      const sheet = top(page);
+      expect(below.getAttribute("data-sheet-no")).toBe(set.otherNo);
+      expect(below.style.top).toBe("40px");
+      expect(below.style.left).toBe("40px");
+      expect(below.className).toContain("relative");
+      expect(below.className).toContain("[grid-area:1/1]");
+      expect(sheet.className).toContain("[grid-area:1/1]");
+      expect(below.parentElement).toBe(sheet.parentElement);
+      expect(
+        below.compareDocumentPosition(sheet) & Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+      expect(below.getAttribute("href")).toBe(`/${set.other}`);
+      expect(below.getAttribute("aria-hidden")).toBe("true");
+      expect(below.getAttribute("tabindex")).toBe("-1");
+      expect(below.className).toContain("max-[700px]:hidden");
+      expect(below.querySelector('[data-part="border"]')).not.toBeNull();
+      const block = below.querySelector('[data-part="title-block"]')!;
+      expect(cell(block, "sheet")).toBe(`${set.otherNo} OF 3`);
+      expect(cell(block, "dwg-no")).toBe("PWL-001");
+    },
+  );
+
+  it.each(["privacy", "terms"] as const)(
+    "%s: is framed on the table at SHEET, read as a page, and heads its phone card with the sheet strip",
+    (which) => {
+      const html = renderSheetPage({ ...facts, which });
+      const page = doc(which);
+      expect(html).toContain('data-framing="SHEET"');
+      expect(html).toContain('data-page="sheet"');
+      const card = page.querySelector('main[data-detail="SHEET"]')!;
+      expect(card).not.toBeNull();
+      expect(card.firstElementChild!.textContent).toBe(SET[which].label);
+      expect(page.querySelector("[data-camera]")!.className).toContain(
+        "relative overflow-x-clip",
+      );
+      expect(top(page).getAttribute("data-enter")).toBe("sheet");
+      expect(under(page).getAttribute("data-enter")).toBe("under");
+      expect(html).not.toContain("/notes/");
+      expect(html).not.toContain("NOTE 4");
+      expect(html).not.toContain("NOTE 5");
+    },
+  );
+
+  it.each(["privacy", "terms"] as const)(
+    "%s: numbers its clauses in a margin column, every section of today's text kept",
+    (which) => {
+      const sheet = top(doc(which));
+      for (let n = 1; n <= SET[which].clauses; n += 1) {
+        const heading = sheet.querySelector(`#clause-${n}`)!;
+        expect(heading, `clause ${n}`).not.toBeNull();
+        expect(heading.tagName).toBe("H2");
+        expect(heading.querySelector("[data-margin]")!.textContent).toBe(
+          String(n),
+        );
+      }
+      expect(
+        sheet.querySelector(`#clause-${SET[which].clauses + 1}`),
+      ).toBeNull();
+      const subs = [...sheet.querySelectorAll("[data-clause]")].map((each) =>
+        each.getAttribute("data-clause")!,
+      );
+      expect(subs.length).toBeGreaterThan(SET[which].clauses);
+      for (const sub of subs) expect(sub).toMatch(/^\d+\.\d+$/u);
+      expect(new Set(subs).size).toBe(subs.length);
+      expect(sheet.querySelector("h1")!.textContent).toBe(
+        which === "privacy" ? "Privacy" : "Terms of use",
+      );
+    },
+  );
+
+  it("links the drawing and the other sheet, and only by their own addresses", () => {
+    for (const which of ["privacy", "terms"] as const) {
+      const sheet = top(doc(which));
+      const hrefs = [...sheet.querySelectorAll("nav a")].map((link) =>
+        link.getAttribute("href"),
+      );
+      expect(hrefs).toEqual(["/", `/${SET[which].other}`]);
     }
-    for (let part = 1; part <= 13; part += 1) {
-      expect(terms).toContain(`id="note-${part}"`);
-    }
-    expect(privacy).toContain("NOTE 4 · PRIVACY");
-    expect(privacy).toContain("signs nobody in, not even the tab that asked");
-    expect(privacy).toContain("drops the password and passkeys set up so far");
-    expect(terms).toContain("NOTE 5 · TERMS");
-    expect(privacy).toContain('href="/notes/terms"');
-    expect(terms).toContain('href="/notes/privacy"');
-    expect(privacy).toContain('href="mailto:privacy@example.test"');
-    expect(privacy).toContain("pawl.example.test");
   });
 
-  it("name every value the key keeps in the browser, the revision letter among them", () => {
-    const html = renderNotesPage({ ...facts, which: "privacy" });
-    for (const name of [
-      "pawl.sound",
-      "pawl.rev",
-      "pawl.passkey-offer",
-      "pawl.away",
+  it("lists in its parts list every thing the privacy text says is kept, and nothing else", () => {
+    const sheet = top(doc("privacy"));
+    const list = sheet.querySelector('table[data-part="parts-list"]')!;
+    expect(
+      [...list.querySelectorAll("thead th")].map((each) => each.textContent),
+    ).toEqual(["ITEM", "WHAT", "WHY", "KEPT UNTIL"]);
+    const rows = [...list.querySelectorAll("tbody tr")];
+    expect(rows.map((row) => row.getAttribute("data-kept"))).toEqual([
+      "email",
+      "username",
+      "dates",
+      "password",
+      "passkeys",
+      "providers",
+      "sessions",
+      "records",
+      "device",
+      "grants",
+      "cookies",
+    ]);
+    rows.forEach((row, at) => {
+      const cells = row.querySelectorAll("td");
+      expect(cells).toHaveLength(4);
+      expect(cells[0]!.textContent).toBe(String(at + 1));
+      for (const each of cells) expect(each.textContent!.trim()).not.toBe("");
+    });
+    const text = list.textContent!;
+    for (const claim of [
+      "Your email address and whether it is verified.",
+      "Your username, and your role: visitor or owner.",
+      "When the key was made and when you last signed in.",
+      "Pawl never receives it and cannot read it back.",
+      "the kind of authenticator it reported",
+      "Your name is read and not kept.",
     ]) {
-      expect(html).toContain(name);
+      expect(text).toContain(claim);
     }
-    expect(html).toContain("The last four entries are values kept by your");
-    expect(html).toContain("steps when you turn the wheel a full turn by hand");
   });
 
-  it("scroll as a page, with the world moving behind the text", () => {
-    const html = renderNotesPage({ ...facts, which: "privacy" });
-    expect(html).toContain('data-framing="N"');
-    expect(html).toContain('<main data-detail="N"');
-    expect(html).toContain("relative overflow-x-clip");
-    expect(html).not.toContain("fixed inset-0");
+  it("binds every retention dimension to its subject and period in the clause that states them", () => {
+    const sheet = top(doc("privacy"));
+    const clause = (at: string): string =>
+      sheet
+        .querySelector(`[data-clause="${at}"]`)!
+        .textContent!.replace(/\s+/gu, " ")
+        .toLowerCase();
+    const figure = sheet.querySelector('[data-part="retention"]')!;
+    const dims = [...figure.querySelectorAll<HTMLElement>("[data-period]")];
+    expect(dims).toHaveLength(13);
+    for (const dim of dims) {
+      const period = dim.getAttribute("data-period")!;
+      const then = dim.getAttribute("data-then");
+      const said = dim.getAttribute("data-said")!.toLowerCase();
+      const source = dim.getAttribute("data-source")!;
+      expect(said, dim.textContent!).toContain(period);
+      if (then !== null) expect(said).toContain(then);
+      expect(clause(source), `${period} in ${source}`).toContain(said);
+      expect(dim.querySelector("[data-label]")!.textContent).toBe(
+        then === null
+          ? period.toUpperCase()
+          : `${period}, ${then}`.toUpperCase(),
+      );
+      expect(dim.querySelector("[data-line]")).not.toBeNull();
+      expect(dim.querySelectorAll("[data-arrow]").length).toBeGreaterThan(0);
+    }
+    const sources = dims.map(
+      (dim) =>
+        `${dim.getAttribute("data-source")} ${dim.getAttribute("data-period")}`,
+    );
+    for (const pair of [
+      "3.1 7 days",
+      "3.2 90 days",
+      "4.1 10 minutes",
+      "4.2 30 minutes",
+      "4.4 within an hour",
+      "5.1 60 seconds",
+      "8.1 until you delete it",
+    ]) {
+      expect(sources).toContain(pair);
+    }
+  });
+
+  it("shows beside each retention dimension the name its own phrase gives it, and no other", () => {
+    const figure = top(doc("privacy")).querySelector(
+      '[data-part="retention"]',
+    )!;
+    const phraseOf: Record<string, RegExp> = {
+      "Sign-in code handed to an app": /sign-in code handed to an app lasts/u,
+      "Email code": /email codes are stored as hashes/u,
+      "An app's tokens": /^its tokens 10 minutes$/u,
+      "Password-reset link": /password-reset links for 15 minutes/u,
+      "Three wrong code tries": /three wrong tries in 15 minutes/u,
+      "Email-verification link": /email-verification links are good/u,
+      "Rate-limit counters": /rate-limit counters are keyed/u,
+      "Session, without use": /session ends after 7 days without use/u,
+      "Session, at most": /^never lasts past 30 days$/u,
+      "Session record, after sign-out or the limit":
+        /record is cleared 30 days after it is signed out or reaches its 30-day limit/u,
+      "An outside app's refresh token": /outside app's refresh token 30 days/u,
+      "Security records": /dropped after 90 days/u,
+      "Your key and what hangs off it":
+        /your key and what hangs off it stay until/u,
+    };
+    const dims = [...figure.querySelectorAll<HTMLElement>("[data-period]")];
+    const said = (dim: Element): string =>
+      dim.getAttribute("data-said")!.toLowerCase();
+    expect(
+      dims.map((dim) => dim.firstElementChild!.textContent).sort(),
+    ).toEqual(Object.keys(phraseOf).sort());
+    for (const dim of dims) {
+      const name = dim.firstElementChild!.textContent!;
+      for (const other of dims) {
+        expect(
+          phraseOf[name]!.test(said(other)),
+          `${name} against ${other.firstElementChild!.textContent}`,
+        ).toBe(other === dim);
+      }
+    }
+  });
+
+  it("keeps the lazy conditions, and promises no erasure the code does not make", () => {
+    const sheet = top(doc("privacy"));
+    const until = (id: string): string =>
+      sheet.querySelector(`tr[data-kept="${id}"] td[data-label="KEPT UNTIL"]`)!
+        .textContent!;
+    expect(until("sessions")).toContain(
+      "30 days after sign-out or the 30-day limit, the next time you sign in",
+    );
+    expect(until("records")).toContain(
+      "90 days, whenever anyone's next sign-in or error is recorded",
+    );
+    expect(until("grants")).toBe("You delete your key (8.1, 9.4).");
+    expect(until("grants")).not.toMatch(/disconnect/iu);
+    const dim = (name: string): Element =>
+      [...sheet.querySelectorAll('[data-part="retention"] [data-period]')].find(
+        (each) => each.textContent!.startsWith(name),
+      )!;
+    expect(
+      dim("Session record").querySelector("[data-label]")!.textContent,
+    ).toBe("30 DAYS, THE NEXT TIME YOU SIGN IN");
+    expect(dim("Session record").querySelector("[data-open]")).not.toBeNull();
+    expect(
+      dim("Security records").querySelector("[data-label]")!.textContent,
+    ).toBe("90 DAYS, WHENEVER ANYONE'S NEXT SIGN-IN OR ERROR IS RECORDED");
+    expect(dim("Security records").querySelector("[data-open]")).not.toBeNull();
+    expect(
+      sheet.querySelector('tr[data-kept="device"] td[data-label="WHY"]')!
+        .textContent,
+    ).toContain(
+      "Once your key has been used on one device, a sign-in from a new one gets you an email.",
+    );
+    expect(
+      sheet.querySelector(
+        'tr[data-kept="cookies"] td[data-label="KEPT UNTIL"]',
+      )!.textContent,
+    ).toBe("As listed in 6.");
+    for (const id of ["email", "username"]) {
+      const why = sheet.querySelector(
+        `tr[data-kept="${id}"] td[data-label="WHY"]`,
+      )!.textContent!;
+      expect(why).toContain("An outside app gets");
+      expect(why).not.toMatch(/(?<!outside )\bAn app gets/u);
+    }
+  });
+
+  it("carries a tolerances box on the terms, what Pawl promises beside what it does not", () => {
+    expect(
+      top(doc("privacy")).querySelector('[data-part="tolerances"]'),
+    ).toBeNull();
+    const box = top(doc("terms")).querySelector('[data-part="tolerances"]')!;
+    expect(box).not.toBeNull();
+    const columns = [...box.querySelectorAll("[data-held]")];
+    expect(columns.map((each) => each.getAttribute("data-held"))).toEqual([
+      "promised",
+      "not promised",
+    ]);
+    for (const column of columns) {
+      expect(column.querySelectorAll("li").length).toBeGreaterThanOrEqual(3);
+    }
+    expect(box.textContent).toContain(
+      "used against section 5, or when the law requires it",
+    );
+    const naming = [...box.querySelectorAll("li > span:nth-child(2)")]
+      .map((each) => each.textContent!)
+      .filter((line) => /\bapps?\b/iu.test(line));
+    expect(naming).toContain(
+      "An outside app receives only what the consent page showed.",
+    );
+    for (const line of naming) expect(line).not.toMatch(/^An app\b/u);
+  });
+
+  it("keeps today's claims word for word where they were sentences", () => {
+    const privacy = top(doc("privacy")).textContent!.replace(/\s+/gu, " ");
+    const terms = top(doc("terms")).textContent!.replace(/\s+/gu, " ");
+    for (const line of [
+      "In one breath: Pawl keeps what it needs to sign you in",
+      "signs nobody in, not even the tab that asked for it",
+      "drops the password and passkeys set up so far",
+      "Its record is cleared 30 days after it is signed out or reaches its 30-day limit, the next time you sign in.",
+      "They are dropped after 90 days, whenever anyone's next sign-in or error is recorded.",
+      "The last four entries are values kept by your browser, not cookies.",
+      "steps when you turn the wheel a full turn by hand",
+      "pawl.passkey-offer",
+      "Pawl at pawl.example.test is run by the operator of example.test",
+    ]) {
+      expect(privacy).toContain(line);
+    }
+    for (const line of [
+      "Pawl is offered as it is.",
+      "we do not promise any level of uptime",
+      "try to get into keys that are not yours;",
+    ]) {
+      expect(terms).toContain(line);
+    }
   });
 
   it("name no domain but the ones they are given", () => {
     for (const which of ["privacy", "terms"] as const) {
-      const html = renderNotesPage({ ...facts, which });
+      const html = renderSheetPage({ ...facts, which });
       const text = html.replace(/<style>[\s\S]*?<\/style>/u, "");
       expect(text.replaceAll(/example\.test/gu, "")).not.toMatch(
         /\b[a-z0-9-]+\.(?:xyz|com|org|net)\b/u,
@@ -722,10 +1073,10 @@ describe("the Worker's pages on a phone", () => {
     released: "RELEASED · SIGNED OUT",
     "released, nowhere to go": "RELEASED · SIGNED OUT",
     bad: "DETAIL A · FAULT",
-    lost: "SHEET 2 OF 1 · NOT ON THIS DRAWING",
+    lost: "SHEET 4 OF 3 · NOT ON THIS DRAWING",
     fault: "DETAIL A · FAULT",
-    privacy: "NOTES · PRIVACY",
-    terms: "NOTES · TERMS OF USE",
+    privacy: "PWL-001 · SHEET 2 OF 3 · PRIVACY",
+    terms: "PWL-001 · SHEET 3 OF 3 · TERMS OF USE",
   };
 
   it.each(Object.entries(PAGES))(
@@ -752,6 +1103,7 @@ describe("the Worker's pages on a phone", () => {
     expect(PAGE_CSS).toContain("[data-detail=C]");
     expect(PAGE_CSS).toContain("[data-detail=OFF]");
     expect(PAGE_CSS).toContain("[data-detail=N]");
+    expect(PAGE_CSS).toContain("[data-detail=SHEET]");
     expect(PAGE_CSS).toContain("[data-sheet]");
     expect(PAGE_CSS).toContain("not all and (min-width:700px)");
   });
@@ -765,7 +1117,7 @@ describe("the Worker's pages on a phone", () => {
     expect(card.className).toContain("max-[700px]:overflow-x-clip");
   });
 
-  it("keeps the notes page out of the document's own scroll on a phone: the sheet is clipped, not left to overflow the page", () => {
+  it("keeps a sheet page out of the document's own scroll on a phone: the drawing is clipped, not left to overflow the page", () => {
     const notes = parsed(PAGES.privacy!.html);
     const camera = notes.querySelector("[data-camera]")!.className;
     expect(camera).toContain("relative");
@@ -775,7 +1127,7 @@ describe("the Worker's pages on a phone", () => {
     expect(notes.querySelector("[data-world]")!.className).toContain(
       "max-[700px]:h-dvh",
     );
-    expect(notes.querySelector("main[data-detail='N']")).not.toBeNull();
+    expect(notes.querySelector("main[data-detail='SHEET']")).not.toBeNull();
     expect(
       notes.querySelector("[data-sheet] [data-enter='marker']"),
     ).not.toBeNull();
@@ -838,8 +1190,8 @@ describe("the revision in the title block", () => {
       }),
     ],
     [
-      "notes",
-      renderNotesPage({
+      "sheet",
+      renderSheetPage({
         issuer: ISSUER,
         root: "example.test",
         contact: "privacy@example.test",

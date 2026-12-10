@@ -64,14 +64,12 @@ const KNOCK: Table = {
 
 const SAG: Table = {
   "egg-pawl": [must(BAR.fatigue.flick), must(BAR.fatigue.loose, "out")],
-  "egg-spring": [must(BAR.fatigue.sag, "out")],
   string: [must(BAR.tag.string, "out")],
   tag: [must(BAR.tag.swing)],
 };
 
 const MEND: Table = {
   "egg-pawl": [must(BAR.fatigue.loose, "out")],
-  "egg-spring": [must(BAR.fatigue.snap, "out")],
   tag: [must(BAR.tag.drop, "in")],
 };
 
@@ -449,6 +447,20 @@ test.describe("E4 · spring fatigue", () => {
     const mended = await motion.after(from, MEND);
     expectBars(mended, MEND);
     await expect(notice).toHaveCount(0);
+  });
+
+  test("the spring and the lug let a tap through to the pawl under them", async ({
+    page,
+  }) => {
+    await open(page);
+    const events = await page.evaluate(() =>
+      ["lug", "spring"].map(
+        (name) =>
+          getComputedStyle(document.querySelector(`[data-part="${name}"]`)!)
+            .pointerEvents,
+      ),
+    );
+    expect(events).toEqual(["none", "none"]);
   });
 
   test("seven taps spread over more than three seconds do not tire it", async ({
