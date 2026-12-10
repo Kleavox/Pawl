@@ -1,4 +1,4 @@
-import { LockoutTag } from "@pawl/ui";
+import { LockoutTag, TAG_HANG } from "@pawl/ui";
 import { BAR } from "@pawl/ui/motion";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 
@@ -89,7 +89,7 @@ export function Lockout(): ReactNode {
     <div
       ref={holder}
       className="pointer-events-none absolute"
-      style={{ left: 908, top: 514 }}
+      style={{ left: TAG_HANG.x, top: TAG_HANG.y }}
     >
       <LockoutTag
         word="DANGER"

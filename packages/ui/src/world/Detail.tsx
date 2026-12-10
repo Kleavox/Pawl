@@ -1,12 +1,19 @@
 import type { CSSProperties, ReactNode } from "react";
 
-import { DETAIL, DETAIL_N, DETAIL_OFF, DETAIL_TABLE } from "./geometry";
+import {
+  DETAIL,
+  DETAIL_N,
+  DETAIL_OFF,
+  DETAIL_SHEET,
+  DETAIL_TABLE,
+} from "./geometry";
 
 const AT = {
   ...DETAIL,
   N: DETAIL_N,
   OFF: DETAIL_OFF,
   TABLE: DETAIL_TABLE,
+  SHEET: DETAIL_SHEET,
 } as const;
 
 const CARD: Readonly<Record<keyof typeof AT, readonly [string, string]>> = {
@@ -14,8 +21,9 @@ const CARD: Readonly<Record<keyof typeof AT, readonly [string, string]>> = {
   B: ["DETAIL B", "YOUR KEY"],
   C: ["SECTION C–C", "WHAT CROSSES OVER"],
   N: ["NOTES", "FROM THE DRAWING"],
-  OFF: ["SHEET 2 OF 1", "NOT ON THIS DRAWING"],
+  OFF: ["SHEET 4 OF 3", "NOT ON THIS DRAWING"],
   TABLE: ["DETAIL B", "REVISIONS"],
+  SHEET: ["PWL-001", "THE DRAWING SET"],
 };
 
 const BOX =

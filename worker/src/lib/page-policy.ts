@@ -5,6 +5,7 @@ export function pagePolicy(form: string, ...scripts: string[]): string {
     "default-src 'none'",
     `script-src ${[FIT_SCRIPT_HASH, ...scripts].join(" ")}`,
     "style-src 'unsafe-inline'",
+    "img-src 'self'",
     "font-src 'self'",
     "base-uri 'none'",
     `form-action ${form}`,

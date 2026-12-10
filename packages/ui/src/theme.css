@@ -111,6 +111,7 @@
   --enter-sent: 60ms;
   --enter-retract: 120ms;
   --enter-delta: 140ms;
+  --enter-nudge: 160ms;
 }
 
 @utility type-display-xl {
@@ -398,6 +399,16 @@
     --phone-y: -98px;
     --card-y: 290px;
   }
+
+  html[data-framing="SHEET"] {
+    --world-s: 0.8;
+    --world-x: -3301.6px;
+    --world-y: 48px;
+    --phone-s: 0.42;
+    --phone-x: -884.4px;
+    --phone-y: -107px;
+    --card-y: 290px;
+  }
 }
 
 @layer utilities {
@@ -521,22 +532,13 @@
     transform: rotate(0deg);
   }
   50% {
-    transform: rotate(6deg);
+    transform: rotate(calc(var(--ratio, 1) * 6deg));
   }
 }
 
 @keyframes raise {
   from {
     transform: rotate(0deg);
-  }
-}
-
-@keyframes stretch {
-  from {
-    transform: scaleY(1);
-  }
-  to {
-    transform: scaleY(1.25);
   }
 }
 
@@ -549,9 +551,29 @@
   }
 }
 
+@keyframes lay-down {
+  from {
+    opacity: 0.7;
+    transform: translate(-14px, -18px);
+  }
+  to {
+    opacity: 1;
+    transform: translate(0, 0);
+  }
+}
+
+@keyframes nudge {
+  from {
+    transform: translate(-3px, -2px);
+  }
+  to {
+    transform: translate(0, 0);
+  }
+}
+
 @keyframes coast {
   from {
-    transform: rotate(45deg);
+    transform: rotate(calc(var(--ratio, 1) * 45deg));
   }
 }
 
@@ -568,7 +590,8 @@
     html[data-framing="C"] [data-detail="C"],
     html[data-framing="N"] [data-detail="N"],
     html[data-framing="OFF"] [data-detail="OFF"],
-    html[data-framing="TABLE"] [data-detail="TABLE"] {
+    html[data-framing="TABLE"] [data-detail="TABLE"],
+    html[data-framing="SHEET"] [data-detail="SHEET"] {
       display: flex;
     }
 
@@ -655,21 +678,15 @@
     animation: land var(--dur-stamp) var(--ease-click) backwards;
   }
 
-  html[data-page="ask"] [data-part="pawl"] {
+  html[data-page="ask"] :is([data-part="pawl"], [data-follows="pawl"]) {
     animation: test-hold var(--dur-pawl) var(--ease-out);
   }
 
-  html[data-page="released"] [data-part="pawl"] {
+  html[data-page="released"] :is([data-part="pawl"], [data-follows="pawl"]) {
     animation: raise var(--dur-pawl) var(--ease-out) backwards;
   }
 
-  html[data-page="released"] [data-part="pawl"] polyline {
-    transform-box: fill-box;
-    transform-origin: 50% 0;
-    animation: stretch var(--dur-pawl) linear forwards;
-  }
-
-  html[data-page="released"] [data-part="wheel"] {
+  html[data-page="released"] :is([data-part="wheel"], [data-follows="wheel"]) {
     animation: coast var(--dur-coast) var(--ease-free) var(--dur-tick) backwards;
   }
 
@@ -692,8 +709,16 @@
     animation: tear-off var(--dur-tear) var(--ease-in) forwards;
   }
 
-  html[data-page="notes"] [data-enter="marker"] {
+  html[data-page="sheet"] [data-enter="marker"] {
     transform-origin: top;
     animation: grow var(--dur-in) linear backwards;
+  }
+
+  html[data-page="sheet"] [data-enter="sheet"] {
+    animation: lay-down var(--dur-slip) var(--ease-out) backwards;
+  }
+
+  html[data-page="sheet"] [data-enter="under"] {
+    animation: nudge var(--dur-out) var(--ease-out) var(--enter-nudge) backwards;
   }
 }

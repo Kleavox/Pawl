@@ -1,7 +1,8 @@
 import { BAR, DUR, EASE, MOVE } from "./motion";
 import { CALLOUT, CUT, PAWL_TIP, WORLD } from "./world/geometry";
 
-export type Framing = "WHOLE" | "A" | "A2" | "B" | "C" | "N" | "OFF" | "TABLE";
+export type Framing =
+  "WHOLE" | "A" | "A2" | "B" | "C" | "N" | "OFF" | "TABLE" | "SHEET";
 
 export interface Pose {
   s: number;
@@ -52,6 +53,7 @@ export const FRAMINGS: Readonly<Record<Framing, Pose>> = {
   N: { s: 1.6, x: 2120, y: 430 },
   OFF: { s: 0.857, x: 2500, y: 1300 },
   TABLE: { s: 1.2, x: 1970, y: -105 },
+  SHEET: { s: 0.8, x: 4127, y: -60 },
 };
 
 function phoneCam(
@@ -77,6 +79,7 @@ export const PHONE_FRAMINGS: Readonly<Record<Framing, Pose>> = {
   N: phoneCam(PHONE.s0, NOTES_MIDDLE, WINDOW_MIDDLE),
   OFF: { s: PHONE.s0, x: 2500, y: 1300 },
   TABLE: phoneCam(0.9, REVISIONS_MIDDLE, WINDOW_MIDDLE),
+  SHEET: phoneCam(PHONE.s0, NOTES_MIDDLE, WINDOW_MIDDLE),
 };
 
 export function fitOf(viewport: Viewport): Fit {

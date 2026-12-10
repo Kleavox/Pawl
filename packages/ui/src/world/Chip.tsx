@@ -5,8 +5,8 @@ import { toothPoints, WHEEL } from "./geometry";
 export function Chip(): ReactNode {
   const points = toothPoints(
     { x: WHEEL.cx, y: WHEEL.cy },
-    WHEEL.root,
     WHEEL.tip,
+    WHEEL.root,
     WHEEL.teeth,
   );
   return (
