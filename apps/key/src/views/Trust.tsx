@@ -7,18 +7,97 @@ import { Frame, SCREEN_FORM, usePass } from "./context";
 import { Form, Note, ROW_TOOL, ROWS, Title } from "./panel";
 import { leadOf, type Draft, type Trust } from "./registered";
 
-const TRUSTS: readonly { trust: Trust; title: string; meta: string }[] = [
+const TRUSTS: readonly Choice<Trust>[] = [
   {
-    trust: "first_party",
+    value: "first_party",
     title: "First-party",
     meta: "It is mine. Skip consent, sign people straight in.",
   },
   {
-    trust: "outside",
+    value: "outside",
     title: "Outside",
     meta: "Someone else’s. Ask each person once (Section C–C).",
   },
 ];
+
+type Choice<T extends string> = {
+  value: T;
+  title: string;
+  meta: string;
+};
+
+export function ChoiceRows<T extends string>(props: {
+  choices: readonly Choice<T>[];
+  chosen: T;
+  fixed: boolean;
+  onChoose: (value: T) => void;
+}): ReactNode {
+  const cards = useRef<HTMLDivElement>(null);
+  const chose = useRef<T | null>(null);
+  const { chosen } = props;
+
+  useLayoutEffect(() => {
+    if (chose.current !== chosen) return;
+    chose.current = null;
+    const stamp = cards.current?.querySelector(
+      `[data-card="${chosen}"] [data-part="stamp"]`,
+    );
+    if (stamp) stampIn(stamp, 0, DUR.in);
+  }, [chosen]);
+
+  return (
+    <div ref={cards} className="flex min-w-0 flex-col">
+      {props.choices.map(({ value, title, meta }) => {
+        const isChosen = chosen === value;
+        return (
+          <ul
+            key={value}
+            data-card={value}
+            data-dim={isChosen ? undefined : ""}
+            className={`${ROWS} relative transition-opacity duration-(--dur-in) ease-out ${isChosen ? "" : "opacity-60"}`}
+          >
+            <ListRow
+              title={title}
+              meta={meta}
+              action={
+                <>
+                  {isChosen ? (
+                    <Stamp
+                      kind="approved"
+                      lines={["✓", "CHOSEN"]}
+                      decorative
+                      className="absolute top-1/2 right-[132px] -translate-y-1/2 -rotate-6"
+                    />
+                  ) : null}
+                  {isChosen ? (
+                    <span
+                      data-current=""
+                      className="type-button border-[1.5px] border-signal-base px-[14px] py-[8px] text-ink-strong"
+                    >
+                      ✓ Chosen
+                    </span>
+                  ) : props.fixed ? null : (
+                    <button
+                      className={ROW_TOOL}
+                      type="button"
+                      aria-label={`Choose ${title}`}
+                      onClick={() => {
+                        chose.current = value;
+                        props.onChoose(value);
+                      }}
+                    >
+                      Choose
+                    </button>
+                  )}
+                </>
+              }
+            />
+          </ul>
+        );
+      })}
+    </div>
+  );
+}
 
 export function TrustStep(props: {
   draft: Draft;
@@ -28,17 +107,6 @@ export function TrustStep(props: {
   const pass = usePass();
   const shown = pass.state.view === "registry-trust";
   const { draft, editing } = props;
-  const cards = useRef<HTMLDivElement>(null);
-  const chose = useRef<Trust | null>(null);
-
-  useLayoutEffect(() => {
-    if (chose.current !== draft.trust) return;
-    chose.current = null;
-    const stamp = cards.current?.querySelector(
-      `[data-card="${draft.trust}"] [data-part="stamp"]`,
-    );
-    if (stamp) stampIn(stamp, 0, DUR.in);
-  }, [draft.trust]);
 
   return (
     <Frame name="registry-trust" labelledBy="registry-trust-title" go="Next">
@@ -50,56 +118,12 @@ export function TrustStep(props: {
           pass.dispatch({ type: "open", view: "registry-return" });
         }}
       >
-        <div ref={cards} className="flex min-w-0 flex-col">
-          {TRUSTS.map(({ trust, title, meta }) => {
-            const chosen = draft.trust === trust;
-            return (
-              <ul
-                key={trust}
-                data-card={trust}
-                data-dim={chosen ? undefined : ""}
-                className={`${ROWS} relative transition-opacity duration-(--dur-in) ease-out ${chosen ? "" : "opacity-60"}`}
-              >
-                <ListRow
-                  title={title}
-                  meta={meta}
-                  action={
-                    <>
-                      {chosen ? (
-                        <Stamp
-                          kind="approved"
-                          lines={["✓", "CHOSEN"]}
-                          decorative
-                          className="absolute top-1/2 right-[132px] -translate-y-1/2 -rotate-6"
-                        />
-                      ) : null}
-                      {chosen ? (
-                        <span
-                          data-current=""
-                          className="type-button border-[1.5px] border-signal-base px-[14px] py-[8px] text-ink-strong"
-                        >
-                          ✓ Chosen
-                        </span>
-                      ) : editing ? null : (
-                        <button
-                          className={ROW_TOOL}
-                          type="button"
-                          aria-label={`Choose ${title}`}
-                          onClick={() => {
-                            chose.current = trust;
-                            props.onDraft({ ...draft, trust });
-                          }}
-                        >
-                          Choose
-                        </button>
-                      )}
-                    </>
-                  }
-                />
-              </ul>
-            );
-          })}
-        </div>
+        <ChoiceRows
+          choices={TRUSTS}
+          chosen={draft.trust}
+          fixed={editing}
+          onChoose={(trust) => props.onDraft({ ...draft, trust })}
+        />
       </Form>
       {editing ? (
         <Note tone="line">

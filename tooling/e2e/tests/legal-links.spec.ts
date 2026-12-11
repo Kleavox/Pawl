@@ -239,6 +239,19 @@ for (const size of SIZES) {
             await goKey(page).click();
           },
         },
+        {
+          name: "registry-more",
+          reach: async () => {
+            await goKey(page).click();
+            await goKey(page).click();
+          },
+        },
+        {
+          name: "registry-access",
+          reach: async () => {
+            await goKey(page).click();
+          },
+        },
       ];
       for (const { name, reach } of steps) {
         await reach();

@@ -18,7 +18,8 @@ const USAGE: &str = "usage:
   pawl keys placed
   pawl client register --name <name> --redirect-uri <uri> [--redirect-uri <uri> ...]
                        [--id <slug>] [--trust first_party|outside] [--post-logout <uri> ...]
-                       [--backchannel <uri>] [--scope <scope> ...] [--public] [--local]
+                       [--backchannel <uri>] [--scope <scope> ...] [--homepage <uri>]
+                       [--public] [--test-suite] [--local]
   pawl admin promote --email <address> [--local]
   pawl admin promote --list [--local]
   pawl admin disable <email> [--local]
@@ -83,6 +84,8 @@ fn register(args: &[String], local: bool) -> Result<(), String> {
         } else {
             scopes
         },
+        homepage: value(args, "--homepage").map(str::to_owned),
+        test_suite: has(args, "--test-suite"),
     };
     d1::run(&client::prepare(&registration, secret.as_deref())?, local)?;
     println!("\nRegistered {}.", registration.id);

@@ -43,6 +43,8 @@ export const VIEWS = [
   "registry-name",
   "registry-trust",
   "registry-return",
+  "registry-more",
+  "registry-access",
   "registry-secret",
   "registry-remove",
 ] as const;
@@ -165,6 +167,8 @@ export const BACK: Readonly<Partial<Record<PassView, PassView>>> = {
   "registry-name": "registry",
   "registry-trust": "registry-name",
   "registry-return": "registry-trust",
+  "registry-more": "registry-return",
+  "registry-access": "registry-more",
   "registry-secret": "registry",
   "registry-remove": "registry",
 };
@@ -186,6 +190,8 @@ const BACK_TO: Readonly<Partial<Record<PassView, string>>> = {
   ...Object.fromEntries(SECTION_NAMES),
   "registry-name": "Name",
   "registry-trust": "Trust",
+  "registry-return": "Return",
+  "registry-more": "More",
 };
 
 export function backLabel(view: PassView): string | null {
@@ -208,6 +214,8 @@ const SECTION: Readonly<Partial<Record<PassView, number>>> = {
   "registry-name": 5,
   "registry-trust": 5,
   "registry-return": 5,
+  "registry-more": 5,
+  "registry-access": 5,
   "registry-secret": 5,
   "registry-remove": 5,
 };
@@ -292,6 +300,8 @@ const APP_STEPS: readonly PassView[] = [
   "registry-name",
   "registry-trust",
   "registry-return",
+  "registry-more",
+  "registry-access",
   "registry-secret",
 ];
 
@@ -405,6 +415,8 @@ const RESUMED: Readonly<Partial<Record<PassView, PassView>>> = {
   "registry-name": "registry",
   "registry-trust": "registry",
   "registry-return": "registry",
+  "registry-more": "registry",
+  "registry-access": "registry",
 };
 
 const RESUMABLE: ReadonlySet<PassView> = new Set<PassView>([

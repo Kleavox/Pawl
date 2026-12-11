@@ -37,9 +37,15 @@ test("an owner registers an app, and the secret shown once signs that app's peop
   await goKey(page).click();
   await expect(view(page, "registry-trust")).toBeVisible();
   await goKey(page).click();
-  const back = view(page, "registry-return").getByLabel("Return address");
+  const back = view(page, "registry-return").getByLabel("Return address", {
+    exact: true,
+  });
   await expect(back).toHaveValue(`${ADDRESS}/auth/callback`);
   await back.fill(RETURN);
+  await goKey(page).click();
+  await expect(view(page, "registry-more")).toBeVisible();
+  await goKey(page).click();
+  await expect(view(page, "registry-access")).toBeVisible();
   await confirmByCode(page, owner, () => goKey(page).click());
   const shown = view(page, "registry-secret");
   await expect(shown).toBeVisible({ timeout: 20_000 });

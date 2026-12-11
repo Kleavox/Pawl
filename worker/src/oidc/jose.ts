@@ -4,7 +4,7 @@ import {
   sha256Base64Url,
 } from "@pawl/crypto";
 
-export interface PublicJwk {
+interface EcJwk {
   kty: "EC";
   crv: "P-256";
   x: string;
@@ -14,13 +14,36 @@ export interface PublicJwk {
   kid: string;
 }
 
+interface RsaJwk {
+  kty: "RSA";
+  n: string;
+  e: string;
+  alg: "RS256";
+  use: "sig";
+  kid: string;
+}
+
+export type PublicJwk = EcJwk | RsaJwk;
+
+type PublicPoint =
+  Pick<EcJwk, "kty" | "crv" | "x" | "y"> | Pick<RsaJwk, "kty" | "n" | "e">;
+
 export interface SigningKey {
   key: CryptoKey;
   jwk: PublicJwk;
 }
 
-const CURVE = { name: "ECDSA", namedCurve: "P-256" } as const;
-const SIGNATURE = { name: "ECDSA", hash: "SHA-256" } as const;
+const EC_KEY = { name: "ECDSA", namedCurve: "P-256" } as const;
+const EC_SIGNATURE = { name: "ECDSA", hash: "SHA-256" } as const;
+const RSA_KEY = { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" } as const;
+const RSA_SIGNATURE = { name: "RSASSA-PKCS1-v1_5" } as const;
+const RSA_OID = [
+  0x06, 0x09, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x01,
+];
+const EC_OID = [0x06, 0x07, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01];
+const VERSION_THEN_ALGORITHM = [0x02, 0x01, 0x00, 0x30];
+const MIN_RSA_BITS = 2048;
+const EC_SIGNATURE_BYTES = 64;
 const CLOCK_SKEW_SECONDS = 60;
 const SEGMENT = /^[A-Za-z0-9_-]+$/u;
 const encoder = new TextEncoder();
@@ -29,18 +52,60 @@ const decoder = new TextDecoder();
 const text = (value: unknown) =>
   encodeBase64Url(encoder.encode(JSON.stringify(value)));
 
-export function jwkThumbprint(
-  jwk: Pick<PublicJwk, "crv" | "kty" | "x" | "y">,
-): Promise<string> {
-  const { crv, kty, x, y } = jwk;
-  return sha256Base64Url(JSON.stringify({ crv, kty, x, y }));
+export function jwkThumbprint(jwk: PublicPoint): Promise<string> {
+  return sha256Base64Url(
+    JSON.stringify(
+      jwk.kty === "RSA"
+        ? { e: jwk.e, kty: jwk.kty, n: jwk.n }
+        : { crv: jwk.crv, kty: jwk.kty, x: jwk.x, y: jwk.y },
+    ),
+  );
 }
 
-export async function importSigningKey(
-  pkcs8Base64: string,
-): Promise<SigningKey> {
-  const der = decodeBase64Url(pkcs8Base64.trim());
-  const transient = await crypto.subtle.importKey("pkcs8", der, CURVE, true, [
+function bitLength(bytes: Uint8Array): number {
+  const at = bytes.findIndex((byte) => byte !== 0);
+  if (at < 0) return 0;
+  return (bytes.length - at) * 8 - (Math.clz32(bytes[at] ?? 0) - 24);
+}
+
+function algorithmOf(der: Uint8Array): "RSA" | "EC" | null {
+  if (der[0] !== 0x30) return null;
+  const lengthBytes = (der[1] ?? 0) & 0x80 ? (der[1] ?? 0) & 0x7f : 0;
+  const at = 2 + lengthBytes;
+  const has = (bytes: number[], from: number) =>
+    bytes.every((byte, index) => der[from + index] === byte);
+  if (!has(VERSION_THEN_ALGORITHM, at)) return null;
+  const oid = at + VERSION_THEN_ALGORITHM.length + 1;
+  if (has(RSA_OID, oid)) return "RSA";
+  return has(EC_OID, oid) ? "EC" : null;
+}
+
+async function importRsa(der: Uint8Array<ArrayBuffer>): Promise<SigningKey> {
+  const transient = await crypto.subtle.importKey("pkcs8", der, RSA_KEY, true, [
+    "sign",
+  ]);
+  const { n, e } = (await crypto.subtle.exportKey(
+    "jwk",
+    transient,
+  )) as JsonWebKey;
+  if (!n || !e) throw new Error("signing key has no public modulus");
+  if (bitLength(decodeBase64Url(n)) < MIN_RSA_BITS) {
+    throw new Error(`signing key is shorter than ${MIN_RSA_BITS} bits`);
+  }
+  const point = { kty: "RSA", n, e } as const;
+  return {
+    key: await crypto.subtle.importKey("pkcs8", der, RSA_KEY, false, ["sign"]),
+    jwk: {
+      ...point,
+      alg: "RS256",
+      use: "sig",
+      kid: await jwkThumbprint(point),
+    },
+  };
+}
+
+async function importEc(der: Uint8Array<ArrayBuffer>): Promise<SigningKey> {
+  const transient = await crypto.subtle.importKey("pkcs8", der, EC_KEY, true, [
     "sign",
   ]);
   const { x, y } = (await crypto.subtle.exportKey(
@@ -50,7 +115,7 @@ export async function importSigningKey(
   if (!x || !y) throw new Error("signing key has no public point");
   const point = { kty: "EC", crv: "P-256", x, y } as const;
   return {
-    key: await crypto.subtle.importKey("pkcs8", der, CURVE, false, ["sign"]),
+    key: await crypto.subtle.importKey("pkcs8", der, EC_KEY, false, ["sign"]),
     jwk: {
       ...point,
       alg: "ES256",
@@ -60,14 +125,24 @@ export async function importSigningKey(
   };
 }
 
+export async function importSigningKey(
+  pkcs8Base64: string,
+): Promise<SigningKey> {
+  const der = decodeBase64Url(pkcs8Base64.trim());
+  const kind = algorithmOf(der);
+  if (kind === "RSA") return importRsa(der);
+  if (kind === "EC") return importEc(der);
+  throw new Error("signing key is neither RSA nor EC P-256");
+}
+
 export async function signJwt(
   { key, jwk }: SigningKey,
   claims: Record<string, unknown>,
   typ?: string,
 ): Promise<string> {
-  const input = `${text({ alg: "ES256", typ: typ ?? "JWT", kid: jwk.kid })}.${text(claims)}`;
+  const input = `${text({ alg: jwk.alg, typ: typ ?? "JWT", kid: jwk.kid })}.${text(claims)}`;
   const signature = await crypto.subtle.sign(
-    SIGNATURE,
+    jwk.kty === "RSA" ? RSA_SIGNATURE : EC_SIGNATURE,
     key,
     encoder.encode(input),
   );
@@ -117,23 +192,44 @@ export async function readJwt(
   if (segments.length !== 3) return null;
   const [header, payload, signature] = segments;
   const head = parts(header);
-  if (head?.alg !== "ES256" || typeof head.kid !== "string") return null;
+  if (head?.alg !== "ES256" && head?.alg !== "RS256") return null;
+  if (typeof head.kid !== "string") return null;
   if ("crit" in head || (typ !== undefined && head.typ !== typ)) return null;
   const jwk = keys.find((candidate) => candidate.kid === head.kid);
-  if (!jwk) return null;
+  if (!jwk || jwk.kty !== (head.alg === "RS256" ? "RSA" : "EC")) return null;
 
   try {
     const raw = strictDecode(signature);
-    if (raw?.length !== 64) return null;
-    const key = await crypto.subtle.importKey(
-      "jwk",
-      { kty: jwk.kty, crv: jwk.crv, x: jwk.x, y: jwk.y },
-      CURVE,
-      false,
-      ["verify"],
-    );
+    if (!raw) return null;
     const signed = encoder.encode(`${header}.${payload}`);
-    if (!(await crypto.subtle.verify(SIGNATURE, key, raw, signed))) return null;
+    const valid =
+      jwk.kty === "RSA"
+        ? await crypto.subtle.verify(
+            RSA_SIGNATURE,
+            await crypto.subtle.importKey(
+              "jwk",
+              { kty: jwk.kty, n: jwk.n, e: jwk.e },
+              RSA_KEY,
+              false,
+              ["verify"],
+            ),
+            raw,
+            signed,
+          )
+        : raw.length === EC_SIGNATURE_BYTES &&
+          (await crypto.subtle.verify(
+            EC_SIGNATURE,
+            await crypto.subtle.importKey(
+              "jwk",
+              { kty: jwk.kty, crv: jwk.crv, x: jwk.x, y: jwk.y },
+              EC_KEY,
+              false,
+              ["verify"],
+            ),
+            raw,
+            signed,
+          ));
+    if (!valid) return null;
   } catch {
     return null;
   }

@@ -1,6 +1,5 @@
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use rand_core::{OsRng, RngCore};
 use sha2::{Digest, Sha256};
 
 pub struct Registration {
@@ -12,6 +11,8 @@ pub struct Registration {
     pub trust: String,
     pub confidential: bool,
     pub scopes: Vec<String>,
+    pub homepage: Option<String>,
+    pub test_suite: bool,
 }
 
 const OFFERED_SCOPES: [&str; 3] = ["openid", "email", "profile"];
@@ -20,7 +21,7 @@ const ID_ALPHABET: &[u8; 32] = b"abcdefghijklmnopqrstuvwxyz234567";
 
 pub fn new_id() -> String {
     let mut bytes = [0u8; 12];
-    OsRng.fill_bytes(&mut bytes);
+    getrandom::fill(&mut bytes).expect("the system random source answers");
     bytes
         .iter()
         .map(|byte| char::from(ID_ALPHABET[usize::from(byte & 31)]))
@@ -157,6 +158,9 @@ pub fn prepare(input: &Registration, secret: Option<&str>) -> Result<String, Str
     for uri in &input.post_logout_redirect_uris {
         host(uri)?;
     }
+    if let Some(uri) = &input.homepage {
+        host(uri)?;
+    }
     if let Some(uri) = &input.backchannel_logout_uri {
         backchannel(uri)?;
     }
@@ -171,6 +175,9 @@ pub fn prepare(input: &Registration, secret: Option<&str>) -> Result<String, Str
         .collect();
     if !unknown.is_empty() {
         return Err(format!("Pawl offers no such scope: {}", unknown.join(", ")));
+    }
+    if input.test_suite && (input.trust != "outside" || !input.confidential) {
+        return Err("Only an outside, confidential client can be a test-suite client.".into());
     }
     match (input.confidential, secret) {
         (true, None) => return Err("A confidential client needs a secret.".into()),
@@ -198,9 +205,18 @@ pub fn prepare(input: &Registration, secret: Option<&str>) -> Result<String, Str
         quoted(&hosts[0]),
         "datetime('now')".to_owned(),
         "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')".to_owned(),
+        input
+            .homepage
+            .as_deref()
+            .map_or_else(|| "NULL".to_owned(), quoted),
+        if input.test_suite {
+            "strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '+7 days')".to_owned()
+        } else {
+            "NULL".to_owned()
+        },
     ];
     Ok(format!(
-        "INSERT INTO oauth_clients (id, name, redirect_uris, post_logout_redirect_uris, backchannel_logout_uri, allowed_scopes, confidential, trust, secret_hash, sector, approved_at, created_at) VALUES ({})",
+        "INSERT INTO oauth_clients (id, name, redirect_uris, post_logout_redirect_uris, backchannel_logout_uri, allowed_scopes, confidential, trust, secret_hash, sector, approved_at, created_at, homepage, pkce_exempt_until) VALUES ({})",
         values.join(", ")
     ))
 }
@@ -219,6 +235,8 @@ mod tests {
             trust: "outside".into(),
             confidential: true,
             scopes: vec!["openid".into(), "email".into(), "profile".into()],
+            homepage: None,
+            test_suite: false,
         }
     }
 
@@ -521,6 +539,57 @@ mod tests {
             let mut odd = access();
             odd.id = id.into();
             assert!(prepare(&odd, Some("s")).is_err(), "{id}");
+        }
+    }
+
+    #[test]
+    fn marks_a_test_suite_client_for_seven_days() {
+        let mut suite = access();
+        suite.test_suite = true;
+        let sql = prepare(&suite, Some("s")).expect("valid");
+        assert!(sql.contains("pkce_exempt_until) VALUES ("));
+        assert!(sql.ends_with(", strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '+7 days'))"));
+        let plain = prepare(&access(), Some("s")).expect("valid");
+        assert!(plain.ends_with(", NULL, NULL)"));
+        assert!(!plain.contains("+7 days"));
+    }
+
+    #[test]
+    fn refuses_a_test_suite_mark_on_a_first_party_or_public_client() {
+        let mut own = access();
+        own.test_suite = true;
+        own.trust = "first_party".into();
+        assert!(prepare(&own, Some("s")).unwrap_err().contains("test-suite"));
+        let mut public = access();
+        public.test_suite = true;
+        public.confidential = false;
+        assert!(prepare(&public, None).unwrap_err().contains("test-suite"));
+    }
+
+    #[test]
+    fn writes_the_homepage() {
+        let mut home = access();
+        home.homepage = Some("https://app.test/".into());
+        let sql = prepare(&home, Some("s")).expect("valid");
+        assert!(sql.contains(", homepage, pkce_exempt_until) VALUES ("));
+        assert!(sql.ends_with(", 'https://app.test/', NULL)"));
+        home.homepage = Some("http://localhost:8790/".into());
+        assert!(prepare(&home, Some("s")).is_ok());
+    }
+
+    #[test]
+    fn refuses_a_homepage_that_is_not_https() {
+        for uri in [
+            "http://app.test/",
+            "https://app.test/#x",
+            "https://*.app.test/",
+            "https://user:pass@app.test/",
+            "app.test",
+            "",
+        ] {
+            let mut bad = access();
+            bad.homepage = Some(uri.into());
+            assert!(prepare(&bad, Some("s")).is_err(), "{uri}");
         }
     }
 }

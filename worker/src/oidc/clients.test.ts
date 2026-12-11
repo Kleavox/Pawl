@@ -4,6 +4,7 @@ import type { Env } from "../env";
 import { hashToken } from "../lib/crypto";
 import {
   findClient,
+  pkceExempt,
   postLogoutUriAllowed,
   redirectUriAllowed,
   verifyClientSecret,
@@ -19,6 +20,7 @@ const client: OidcClient = {
   confidential: true,
   firstParty: false,
   sector: "cloudflareaccess.com",
+  pkceExemptUntil: null,
 };
 
 const registered = client.redirectUris[0] ?? "";
@@ -107,14 +109,69 @@ describe("findClient", () => {
         confidential: 1,
         trust: "outside",
         sector: client.sector,
+        pkce_exempt_until: null,
       }),
       client.id,
     );
     expect(found).toEqual(client);
   });
 
+  it("reads the end of a test-suite client's exemption", async () => {
+    const found = await findClient(
+      dbReturning({
+        id: client.id,
+        name: client.name,
+        redirect_uris: JSON.stringify(client.redirectUris),
+        post_logout_redirect_uris: JSON.stringify(
+          client.postLogoutRedirectUris,
+        ),
+        allowed_scopes: JSON.stringify(client.allowedScopes),
+        confidential: 1,
+        trust: "outside",
+        sector: client.sector,
+        pkce_exempt_until: "2026-12-18T10:20:30.000Z",
+      }),
+      client.id,
+    );
+    expect(found?.pkceExemptUntil).toBe("2026-12-18T10:20:30.000Z");
+  });
+
   it("answers null for a client it cannot serve", async () => {
     expect(await findClient(dbReturning(null), "unknown")).toBeNull();
+  });
+});
+
+describe("pkceExempt", () => {
+  const until = Date.parse("2026-12-18T10:20:30.000Z");
+  const exemptUntil = (pkceExemptUntil: string | null) => ({
+    ...client,
+    pkceExemptUntil,
+  });
+
+  it("is true only while the end is still ahead", () => {
+    const marked = exemptUntil("2026-12-18T10:20:30.000Z");
+    expect(pkceExempt(marked, until - 1)).toBe(true);
+    expect(pkceExempt(marked, until)).toBe(false);
+    expect(pkceExempt(marked, until + 1)).toBe(false);
+  });
+
+  it("is false for a first-party or a public client even with a mark ahead", () => {
+    const ahead = "2026-12-18T10:20:30.000Z";
+    const marked = exemptUntil(ahead);
+    expect(pkceExempt(marked, until - 1)).toBe(true);
+    expect(pkceExempt({ ...marked, firstParty: true }, until - 1)).toBe(false);
+    expect(pkceExempt({ ...marked, confidential: false }, until - 1)).toBe(
+      false,
+    );
+    expect(
+      pkceExempt({ ...marked, confidential: false, firstParty: true }, 0),
+    ).toBe(false);
+  });
+
+  it("is false with no mark or a mark that does not parse", () => {
+    expect(pkceExempt(exemptUntil(null), 0)).toBe(false);
+    expect(pkceExempt(exemptUntil("later"), 0)).toBe(false);
+    expect(pkceExempt(exemptUntil(""), 0)).toBe(false);
   });
 });
 

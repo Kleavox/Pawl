@@ -60,12 +60,15 @@ function call(
 }
 
 async function register(body: unknown = NEW_CLIENT): Promise<{
-  client: { id: string };
+  client: { id: string; pkceExemptUntil: string | null };
   secret: string | null;
 }> {
   const response = await call(await cookieFor("ADMIN"), "POST", "", body);
   expect(response.status).toBe(201);
-  return (await response.json()) as { client: { id: string }; secret: null };
+  return (await response.json()) as {
+    client: { id: string; pkceExemptUntil: string | null };
+    secret: null;
+  };
 }
 
 beforeEach(() => {
@@ -122,6 +125,81 @@ describe("the client registry, for the owner", () => {
       allowedScopes: ["openid", "email", "profile"],
     });
     expect(secret).not.toBeNull();
+  });
+
+  it("accepts testSuite on registration and returns pkceExemptUntil", async () => {
+    const before = Date.now();
+    const { client } = await register({ ...NEW_CLIENT, testSuite: true });
+    const week = 7 * 24 * 3600 * 1000;
+    const until = Date.parse(client.pkceExemptUntil ?? "");
+    expect(until).toBeGreaterThanOrEqual(before + week);
+    expect(until).toBeLessThanOrEqual(Date.now() + week);
+
+    const listed = (await (
+      await call(await cookieFor("ADMIN"), "GET")
+    ).json()) as { clients: { id: string }[] };
+    expect(listed.clients).toEqual([
+      expect.objectContaining({
+        id: client.id,
+        pkceExemptUntil: client.pkceExemptUntil,
+      }),
+    ]);
+
+    const plain = await register();
+    expect(plain.client.pkceExemptUntil).toBeNull();
+    const audited = db.sqlite
+      .prepare("SELECT metadata_json FROM auth_events WHERE event_type = ?")
+      .all("client_registered") as { metadata_json: string }[];
+    expect(
+      audited.map((row) => JSON.parse(row.metadata_json).testSuite as unknown),
+    ).toEqual([true, false]);
+  });
+
+  it("refuses testSuite on a first-party or a public client with the registry's message", async () => {
+    const cookie = await cookieFor("ADMIN");
+    for (const other of [{ trust: "first_party" }, { confidential: false }]) {
+      const response = await call(cookie, "POST", "", {
+        ...NEW_CLIENT,
+        ...other,
+        testSuite: true,
+      });
+      expect(response.status).toBe(400);
+      expect(await response.json()).toMatchObject({
+        code: "invalid_input",
+        message:
+          "Only an outside, confidential client can be a test-suite client.",
+      });
+    }
+    expect(
+      db.sqlite.prepare("SELECT COUNT(*) AS n FROM oauth_clients").get(),
+    ).toEqual({ n: 0 });
+  });
+
+  it("refuses testSuite in a change", async () => {
+    const marked = await register({ ...NEW_CLIENT, testSuite: true });
+    const plain = await register();
+    const cookie = await cookieFor("ADMIN");
+    for (const { id } of [marked.client, plain.client]) {
+      for (const testSuite of [true, false]) {
+        const response = await call(cookie, "PATCH", `/${id}`, { testSuite });
+        expect(response.status).toBe(400);
+        expect(await response.json()).toMatchObject({
+          code: "invalid_input",
+          message:
+            "A test-suite mark is set at registration and cannot change.",
+        });
+      }
+    }
+    expect(
+      db.sqlite
+        .prepare("SELECT pkce_exempt_until FROM oauth_clients WHERE id = ?")
+        .get(marked.client.id),
+    ).toEqual({ pkce_exempt_until: marked.client.pkceExemptUntil });
+    expect(
+      db.sqlite
+        .prepare("SELECT pkce_exempt_until FROM oauth_clients WHERE id = ?")
+        .get(plain.client.id),
+    ).toEqual({ pkce_exempt_until: null });
   });
 
   it("writes the registration to the audit log without the secret", async () => {

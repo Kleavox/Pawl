@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { agoOf, dayOf, whenOf } from "./when";
+import { agoOf, dayOf, shortDay, whenOf } from "./when";
 
 const NOW = new Date(2026, 11, 6, 15, 30);
 
@@ -14,6 +14,14 @@ describe("a day", () => {
     expect(dayOf("never", NOW)).toBe("--");
     expect(whenOf("never", NOW)).toBe("--");
     expect(agoOf("never", NOW)).toBe("--");
+  });
+});
+
+describe("a day in UTC", () => {
+  it("names the day without a leading zero and the short month, whatever the zone", () => {
+    expect(shortDay("2026-12-18T23:59:00.000Z", "utc")).toBe("18 Dec");
+    expect(shortDay("2026-01-05T00:00:00.000Z", "utc")).toBe("5 Jan");
+    expect(shortDay("never", "utc")).toBe("--");
   });
 });
 

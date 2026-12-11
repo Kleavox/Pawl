@@ -32,6 +32,8 @@ const CARDS = [
   "registry-name",
   "registry-trust",
   "registry-return",
+  "registry-more",
+  "registry-access",
   "registry-secret",
   "registry-remove",
 ];

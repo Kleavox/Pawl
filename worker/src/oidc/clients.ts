@@ -12,6 +12,7 @@ export interface OidcClient {
   confidential: boolean;
   firstParty: boolean;
   sector: string;
+  pkceExemptUntil: string | null;
 }
 
 interface ClientRow {
@@ -23,12 +24,22 @@ interface ClientRow {
   confidential: number;
   trust: string;
   sector: string;
+  pkce_exempt_until: string | null;
 }
 
 export const SUPPORTED_SCOPES = ["openid", "email", "profile"];
 
 const SERVABLE = "approved_at IS NOT NULL AND disabled_at IS NULL";
 const encoder = new TextEncoder();
+
+export function pkceExempt(client: OidcClient, nowMs: number): boolean {
+  return (
+    client.confidential &&
+    !client.firstParty &&
+    client.pkceExemptUntil !== null &&
+    Date.parse(client.pkceExemptUntil) > nowMs
+  );
+}
 
 export function redirectUriAllowed(client: OidcClient, uri: string): boolean {
   return uri.length > 0 && client.redirectUris.includes(uri);
@@ -80,7 +91,7 @@ export async function findClient(
 ): Promise<OidcClient | null> {
   const row = await env.DB.prepare(
     `SELECT id, name, redirect_uris, post_logout_redirect_uris,
-            allowed_scopes, confidential, trust, sector
+            allowed_scopes, confidential, trust, sector, pkce_exempt_until
      FROM oauth_clients
      WHERE id = ? AND ${SERVABLE}
      LIMIT 1`,
@@ -99,6 +110,7 @@ export async function findClient(
     confidential: row.confidential === 1,
     firstParty: row.trust === "first_party",
     sector: row.sector,
+    pkceExemptUntil: row.pkce_exempt_until,
   };
 }
 
