@@ -1,9 +1,12 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { readFileSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
+
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { Env } from "../env";
 import { hashToken } from "../lib/crypto";
 import { createSession } from "../lib/session";
-import { findClient, verifyClientSecret } from "./clients";
+import { findClient, pkceExempt, verifyClientSecret } from "./clients";
 import { migratedDb, seedUser, type TestDb } from "./db.testkit";
 import { recordGrant } from "./grants";
 import {
@@ -53,6 +56,10 @@ beforeEach(() => {
   seedUser(db, { id: "owner-1", email: "owner@product.test", role: "ADMIN" });
   seedUser(db, { id: "user-1", email: "user@product.test" });
   env = { DB: db.DB } as unknown as Env;
+});
+
+afterEach(() => {
+  vi.useRealTimers();
 });
 
 describe("registerClient", () => {
@@ -215,6 +222,90 @@ describe("registerClient", () => {
     await refused({ allowedScopes: ["email"] });
     await refused({ allowedScopes: [] });
   });
+
+  it("marks a test-suite client exempt for seven days", async () => {
+    vi.useFakeTimers({
+      now: Date.parse("2026-12-11T10:20:30.000Z"),
+      toFake: ["Date"],
+    });
+    const { id } = await registerClient(
+      env,
+      { ...NOTES, testSuite: true },
+      "owner-1",
+    );
+    const record = await getClient(env, id);
+    expect(record?.pkceExemptUntil).toBe("2026-12-18T10:20:30.000Z");
+    expect(Date.parse(record!.pkceExemptUntil!)).toBe(
+      Date.parse(record!.createdAt) + 7 * 24 * 3600 * 1000,
+    );
+    expect((await findClient(env, id))?.pkceExemptUntil).toBe(
+      "2026-12-18T10:20:30.000Z",
+    );
+  });
+
+  it("marks no client exempt unless it asked", async () => {
+    const plain = await registerClient(env, NOTES, "owner-1");
+    const off = await registerClient(
+      env,
+      { ...NOTES, testSuite: false },
+      "owner-1",
+    );
+    for (const { id } of [plain, off]) {
+      expect((await getClient(env, id))?.pkceExemptUntil).toBeNull();
+      expect((await findClient(env, id))?.pkceExemptUntil).toBeNull();
+    }
+  });
+
+  it("refuses a test-suite mark on a first-party client", async () => {
+    expect(await refused({ trust: "first_party", testSuite: true })).toBe(
+      "Only an outside, confidential client can be a test-suite client.",
+    );
+  });
+
+  it("refuses a test-suite mark on a public client", async () => {
+    expect(await refused({ confidential: false, testSuite: true })).toBe(
+      "Only an outside, confidential client can be a test-suite client.",
+    );
+  });
+
+  it("leaves existing clients without an exemption", async () => {
+    db.sqlite
+      .prepare(
+        `INSERT INTO oauth_clients
+         (id, name, redirect_uris, allowed_scopes, trust, sector, approved_at)
+         VALUES ('old', 'Old', '["https://old.example.test/cb"]',
+                 '["openid"]', 'outside', 'old.example.test', '2026-10-08')`,
+      )
+      .run();
+    expect((await getClient(env, "old"))?.pkceExemptUntil).toBeNull();
+    expect((await findClient(env, "old"))?.pkceExemptUntil).toBeNull();
+    expect(pkceExempt((await findClient(env, "old"))!, Date.now())).toBe(false);
+  });
+
+  it("adds the column to a client that existed before the migration", () => {
+    const sqlite = new DatabaseSync(":memory:");
+    const migration = (file: string) =>
+      readFileSync(
+        new URL(`../../migrations/${file}`, import.meta.url),
+        "utf8",
+      );
+    sqlite.exec(migration("0001_schema.sql"));
+    sqlite.exec(
+      `INSERT INTO oauth_clients
+       (id, name, redirect_uris, allowed_scopes, trust, sector, approved_at)
+       VALUES ('old', 'Old', '["https://old.example.test/cb"]',
+               '["openid"]', 'outside', 'old.example.test', '2026-10-08')`,
+    );
+    expect(() =>
+      sqlite.prepare("SELECT pkce_exempt_until FROM oauth_clients").get(),
+    ).toThrow(/no such column/u);
+    sqlite.exec(migration("0002_pkce_exempt.sql"));
+    expect(
+      sqlite
+        .prepare("SELECT id, name, pkce_exempt_until FROM oauth_clients")
+        .all(),
+    ).toEqual([{ id: "old", name: "Old", pkce_exempt_until: null }]);
+  });
 });
 
 describe("listClients and getClient", () => {
@@ -222,7 +313,12 @@ describe("listClients and getClient", () => {
     const { id, secret } = await registerClient(env, NOTES, "owner-1");
     const listed = await listClients(env);
     expect(listed).toEqual([
-      { ...NOTES, id, createdAt: expect.any(String) as string },
+      {
+        ...NOTES,
+        id,
+        createdAt: expect.any(String) as string,
+        pkceExemptUntil: null,
+      },
     ]);
     expect(JSON.stringify(listed)).not.toContain(secret);
     expect(await getClient(env, id)).toEqual(listed[0]);
@@ -273,6 +369,34 @@ describe("updateClient", () => {
     expect((await findClient(env, id))?.redirectUris).toEqual(
       NOTES.redirectUris,
     );
+  });
+
+  it("keeps the test-suite mark out of every change", async () => {
+    const mark = await registerClient(
+      env,
+      { ...NOTES, testSuite: true },
+      "owner-1",
+    );
+    const plain = await registerClient(env, NOTES, "owner-1");
+    const before = (await getClient(env, mark.id))?.pkceExemptUntil;
+    expect(before).toEqual(expect.any(String));
+
+    for (const { id } of [mark, plain]) {
+      for (const testSuite of [true, false]) {
+        const error = await updateClient(env, id, { testSuite })
+          .then(() => null)
+          .catch((cause: unknown) => cause);
+        expect(error).toBeInstanceOf(InvalidClient);
+        expect((error as InvalidClient).message).toBe(
+          "A test-suite mark is set at registration and cannot change.",
+        );
+      }
+    }
+
+    expect(await updateClient(env, mark.id, { name: "Renamed" })).toBe(true);
+    expect(await updateClient(env, plain.id, { name: "Renamed" })).toBe(true);
+    expect((await getClient(env, mark.id))?.pkceExemptUntil).toBe(before);
+    expect((await getClient(env, plain.id))?.pkceExemptUntil).toBeNull();
   });
 
   it("answers false for a client that does not exist or was disabled", async () => {

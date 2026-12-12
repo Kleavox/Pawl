@@ -81,8 +81,18 @@ CLI:
 ```bash
 pnpm pawl client register --name "Docs" --redirect-uri https://docs.example.com/auth/callback \
   --post-logout https://docs.example.com/ --backchannel https://docs.example.com/auth/backchannel \
-  --trust first_party
+  --homepage https://docs.example.com/ --trust first_party
 ```
+
+The page asks the same questions as the CLI. A new app is six steps: its name,
+its trust, the return address (with any other return addresses on the same
+host), **More** (the post-logout addresses and the back-channel logout address),
+**Access** (the scopes, confidential or public, and the test-suite box), and the
+secret. Every field after the first return address is optional and defaults to
+what the CLI does without its flag. Editing an app changes the addresses and the
+scopes and shows its type and its PKCE setting read-only. The list names each
+app's type, and adds `no PKCE until <D Mon>` while a test-suite client is inside
+its 7 days.
 
 A confidential client's secret is shown once, as the client is made. Pawl keeps
 only its SHA-256, so a lost secret means registering a new client. A client has:
@@ -91,24 +101,27 @@ only its SHA-256, so a lost secret means registering a new client. A client has:
 | --------------------------- | ----------------------------------------------------------------------------------------------------------- |
 | id                          | 12 random characters (`a-z`, `2-7`); the CLI's `--id` takes a lowercase slug instead                        |
 | name                        | 1–64 characters; shown on the consent page                                                                  |
+| homepage                    | optional; `https://`, or `http://` on `localhost` and `127.0.0.1` (`--homepage`)                            |
 | redirect addresses          | at least one; `https://`, or `http://` on `localhost` and `127.0.0.1`; matched exactly, as the whole string |
 | post-logout addresses       | the same rules; where `/oauth/logout` may send a person back to, matched exactly                            |
 | back-channel logout address | optional; `https://`, or `http://localhost` (the CLI also takes `http://127.0.0.1`)                         |
 | confidential or public      | confidential has a secret; public (`--public`) has none and relies on PKCE alone                            |
 | trust                       | `first_party` or `outside`, below                                                                           |
 | scopes                      | `openid` (required), `email`, `profile`; default all three                                                  |
+| test suite                  | optional; outside and confidential only; no PKCE for 7 days (`--test-suite`), below                         |
 
 No address may carry a `#` part, a wildcard, sign-in details, or a dot after
 the host. All redirect addresses share one host, which becomes the client's
-**sector** (the port is not part of it). A client's trust, its type and its
-sector never change, because they decide how its subjects are made; register a
-new client instead. Deleting a client disables it and revokes its grants.
+**sector** (the port is not part of it). A client's trust, its type, its sector
+and its test-suite mark never change, because they decide how its subjects are
+made and whether PKCE may be skipped; register a new client instead. Deleting a
+client disables it and revokes its grants.
 
 ### Ask for a sign-in
 
 Authorization Code with PKCE, and no other flow: no implicit or hybrid, no
 `plain` challenge, no dynamic registration, no `request` or `request_uri`
-objects.
+objects. The one exception is a test-suite client, below.
 
 1. Send the browser to `/oauth/authorize` with `response_type=code`,
    `client_id`, `redirect_uri`, `scope` (it must contain `openid`), `state`,
@@ -125,11 +138,41 @@ objects.
 5. Authenticate the client at the token endpoint with `client_secret_basic`
    (or `client_secret_post`); a public client sends only `client_id`.
 
-Tokens are ES256 and live 10 minutes. The ID token's `aud` is the client id;
+Tokens live 10 minutes and are signed **RS256** (RSA 2048) once the signing key
+ring has turned, **ES256** (P-256) while an older EC key still signs: a slot's
+key type decides its algorithm, the token's header says which, and discovery
+lists `["RS256", "ES256"]` always (static; the ES256 entry is harmless once the
+last EC key has left the ring). The ID token's `aud` is the client id;
 the access token (`typ` `at+jwt`) has `aud` as `[client_id, issuer]`. Verify
 `iss`, `aud`, `exp` and `nonce`, with keys from `jwks_uri` chosen by `kid`.
 `kid` is the key's RFC 7638 thumbprint. Keys are published before they sign
 and kept after, so cache the key set by `kid` and refetch on an unknown one.
+Pawl reads a token only when its `alg` matches its key's type (`RS256` with an
+RSA key, `ES256` with a P-256 key); `none` and every other algorithm are
+refused.
+
+#### Test-suite clients
+
+A conformance suite such as the OpenID Foundation's does not send PKCE in every
+plan, and OpenID Connect does not require it. A client registered with
+**Test suite client: no PKCE for 7 days** (`--test-suite`) may skip PKCE until
+seven days after its registration. `nonce` is optional for every client. The
+mark:
+
+- exists only for an `outside`, confidential client; a first-party or public
+  client cannot have it, and a registration that asks is refused;
+- is set at registration and frozen: no change sets, extends or clears it, and
+  the migration `0002_pkce_exempt.sql` leaves every earlier client without it;
+- skips PKCE only when the request has neither `code_challenge` nor
+  `code_challenge_method`; one of the two alone is `invalid_request`, and a
+  request that carries a challenge is checked exactly like any client's;
+- ends by itself: after the seven days an authorize request without PKCE is
+  `invalid_request`, and a code made without PKCE and redeemed after them is
+  `invalid_grant`;
+- refuses a downgrade: a code made without PKCE is `invalid_grant` if the token
+  request carries a `code_verifier` (RFC 9700 section 4.8.2).
+
+Register a new pair for each run of a suite; do not reuse one past its week.
 
 #### `prompt` and `max_age`
 
@@ -207,8 +250,9 @@ subject for every person.
 
 ### Behind Cloudflare Access
 
-Access's generic OpenID Connect login accepts ES256, `client_secret_basic` and
-PKCE, which is what Pawl serves.
+Access's generic OpenID Connect login takes `client_secret_basic` and PKCE,
+which is what Pawl serves, and reads Pawl's ID tokens (RS256, or ES256 until the
+key ring has turned).
 
 1. Register Access as an `outside` confidential client with your team name:
    `--redirect-uri https://<team>.cloudflareaccess.com/cdn-cgi/access/callback`.
@@ -278,7 +322,7 @@ same by hand. The job runs `pnpm pawl deploy`, which:
    location is fixed at creation; without a hint it follows the runner to the
    US). No id is stored anywhere but Cloudflare;
 3. renders the Worker's config from `ROOT_DOMAIN` and applies the D1 migrations
-   (`worker/migrations/0001_schema.sql`);
+   (`worker/migrations/0001_schema.sql`, then `0002_pkce_exempt.sql`);
 4. seeds `settings.signing_slot` with `A`, and makes each of `OIDC_KEY_A`,
    `OIDC_KEY_B`, `OIDC_KEY_C`, `OIDC_SUB_SECRET` and `IP_HASH_SECRET` the Worker
    does not already hold. They go straight into the Worker's secrets and are
@@ -318,6 +362,31 @@ never printed) and then moves the pointer one slot on. It refuses to rotate
 again within 24 hours, and when the next slot holds no key. `pnpm pawl keys
 placed` starts the same 24-hour rest after a key was put in the next slot by
 hand.
+
+A slot's secret is a PKCS#8 key, and its type is its algorithm: an **RSA 2048**
+key signs `RS256`, an EC P-256 key `ES256`. Every key Pawl makes (`keygen`,
+`deploy`, `keys rotate`) is RSA. A ring made before RS256 holds three EC keys,
+and the ring turns to RSA by the rotation that already exists, with no new
+secret name. Tokens signed by an EC key stay valid for as long as that key is in
+the ring, and the JWKS publishes an EC and an RSA key side by side. After the
+deploy that carries RS256:
+
+1. `pnpm pawl keys rotate` writes an RSA key over the previous slot (the key
+   there no longer signs but is still published, and is replaced) and moves the
+   pointer. The signer is still an EC key; the RSA key is now published, before
+   it signs.
+2. Wait 24 hours or more, then `pnpm pawl keys rotate` again. Before you do,
+   confirm that every registered app accepts `RS256`: after the first rotation
+   the RSA key is already in the JWKS, and the CLI can no longer make an EC key,
+   so there is no easy way back. An RSA key signs from here: tokens are `RS256`.
+3. Later, a third rotation replaces the last EC key and the ring is all RSA.
+
+Discovery lists `["RS256", "ES256"]` throughout and after. The owner runs these
+steps; no agent makes or holds a production signing key.
+
+`pnpm pawl client register` writes the `homepage` and `pkce_exempt_until`
+columns, so run it against production only after the deploy that applies
+migration `0002`; an earlier run fails with "no such column".
 
 ### Reset
 
@@ -367,7 +436,7 @@ against the old database and fail.
    Build for production first, with the real site key:
    `ROOT_DOMAIN=<ROOT_DOMAIN> VITE_TURNSTILE_SITE_KEY=<site key> pnpm build`.
    Then `pnpm pawl deploy`, with the settings from "Deploy" above. It
-   recreates D1 in `apac`, applies the migration, makes only the secrets still
+   recreates D1 in `apac`, applies the migrations, makes only the secrets still
    missing (none, after step 1) and attaches `pawl.<ROOT_DOMAIN>`. It must
    print `The Worker already held every secret Pawl makes; none was replaced.`
    If it prints `Made and stored the secrets the Worker did not hold:` with an
@@ -396,16 +465,16 @@ from its own path. It talks to Cloudflare through Wrangler, so it needs
 `wrangler login` (or `CLOUDFLARE_API_TOKEN`). It finds the D1 database `pawl` by
 name. `--local` aims a command at the local database instead.
 
-| Command                                                             | Does                                                                                                     |
-| ------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
-| `pawl deploy`                                                       | Provision, migrate, make the missing secrets, deploy, promote `ADMIN_EMAIL` (above)                      |
-| `pawl render --local [--out <dir>]`                                 | Write `.wrangler/local/pawl.json`, the local Worker config, with throwaway keys made for that run        |
-| `pawl keygen`                                                       | Print a new `OIDC_KEY_A` and `OIDC_SUB_SECRET` and the key's `kid` to the terminal; clear it afterwards  |
-| `pawl keys rotate`                                                  | Move signing to the next slot with a fresh key (above)                                                   |
-| `pawl keys placed`                                                  | Start the 24-hour rest after a key was put in the next slot by hand                                      |
-| `pawl client register --name <name> --redirect-uri <uri> [...]`     | Register a client; `--id`, `--trust`, `--post-logout`, `--backchannel`, `--scope`, `--public`, `--local` |
-| `pawl admin promote --email <address>`, `pawl admin promote --list` | Promote a verified account to the owner, or list the owners                                              |
-| `pawl admin disable <email>`, `pawl admin enable <email>`           | Stop or restore an account (below)                                                                       |
+| Command                                                             | Does                                                                                                                                   |
+| ------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| `pawl deploy`                                                       | Provision, migrate, make the missing secrets, deploy, promote `ADMIN_EMAIL` (above)                                                    |
+| `pawl render --local [--out <dir>]`                                 | Write `.wrangler/local/pawl.json`, the local Worker config, with throwaway RSA keys made for that run                                  |
+| `pawl keygen`                                                       | Print a new `OIDC_KEY_A` (RSA 2048) and `OIDC_SUB_SECRET` and the key's `kid` to the terminal; clear it                                |
+| `pawl keys rotate`                                                  | Move signing to the next slot with a fresh key (above)                                                                                 |
+| `pawl keys placed`                                                  | Start the 24-hour rest after a key was put in the next slot by hand                                                                    |
+| `pawl client register --name <name> --redirect-uri <uri> [...]`     | Register a client; `--id`, `--trust`, `--post-logout`, `--backchannel`, `--scope`, `--homepage`, `--public`, `--test-suite`, `--local` |
+| `pawl admin promote --email <address>`, `pawl admin promote --list` | Promote a verified account to the owner, or list the owners                                                                            |
+| `pawl admin disable <email>`, `pawl admin enable <email>`           | Stop or restore an account (below)                                                                                                     |
 
 `pnpm admin:client` and `pnpm admin:promote` are shortcuts for `client
 register` and `admin promote`.
@@ -472,15 +541,15 @@ pnpm pawl client register --local --name "Local app" --redirect-uri http://127.0
 
 ### Layout
 
-| Path                               | Contents                                                                                    |
-| ---------------------------------- | ------------------------------------------------------------------------------------------- |
-| `worker`                           | The Worker: `src/oidc` (the protocol), `src/routes`, `src/account`, `src/lib`, D1 migration |
-| `apps/key`                         | The page: sign-in, consent, your key, the drawing's motion and eggs; prerendered            |
-| `packages/ui`                      | The drawing, its parts, the camera and the Worker's server-rendered pages                   |
-| `packages/crypto`, `crates/crypto` | Argon2 key derivation in WebAssembly and the verifier hash                                  |
-| `packages/protocol`                | Runtime-validated messages shared by the page and the Worker                                |
-| `crates/cli`                       | The `pawl` binary                                                                           |
-| `tooling`                          | `e2e`, `health`, `lint`, `typescript`, `vite-config`                                        |
+| Path                               | Contents                                                                                     |
+| ---------------------------------- | -------------------------------------------------------------------------------------------- |
+| `worker`                           | The Worker: `src/oidc` (the protocol), `src/routes`, `src/account`, `src/lib`, D1 migrations |
+| `apps/key`                         | The page: sign-in, consent, your key, the drawing's motion and eggs; prerendered             |
+| `packages/ui`                      | The drawing, its parts, the camera and the Worker's server-rendered pages                    |
+| `packages/crypto`, `crates/crypto` | Argon2 key derivation in WebAssembly and the verifier hash                                   |
+| `packages/protocol`                | Runtime-validated messages shared by the page and the Worker                                 |
+| `crates/cli`                       | The `pawl` binary                                                                            |
+| `tooling`                          | `e2e`, `health`, `lint`, `typescript`, `vite-config`                                         |
 
 ### Gates
 

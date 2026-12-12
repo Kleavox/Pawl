@@ -13,9 +13,14 @@ export interface NewClient {
   confidential: boolean;
   trust: Trust;
   allowedScopes: string[];
+  testSuite?: boolean;
 }
 
-export type ClientRecord = NewClient & { id: string; createdAt: string };
+export type ClientRecord = Omit<NewClient, "testSuite"> & {
+  id: string;
+  createdAt: string;
+  pkceExemptUntil: string | null;
+};
 
 export class InvalidClient extends Error {}
 
@@ -31,13 +36,15 @@ interface Row {
   trust: Trust;
   sector: string;
   created_at: string;
+  pkce_exempt_until: string | null;
 }
 
 const ID_ALPHABET = "abcdefghijklmnopqrstuvwxyz234567";
 const LOOPBACK = new Set(["localhost", "127.0.0.1"]);
+const EXEMPT_MS = 7 * 24 * 3600 * 1000;
 const COLUMNS = `id, name, homepage, redirect_uris, post_logout_redirect_uris,
                  backchannel_logout_uri, allowed_scopes, confidential, trust,
-                 sector, created_at`;
+                 sector, created_at, pkce_exempt_until`;
 const LIVE = "disabled_at IS NULL";
 
 function newId(): string {
@@ -60,6 +67,7 @@ function toRecord(row: Row): ClientRecord {
     trust: row.trust,
     allowedScopes: JSON.parse(row.allowed_scopes) as string[],
     createdAt: row.created_at,
+    pkceExemptUntil: row.pkce_exempt_until,
   };
 }
 
@@ -148,6 +156,14 @@ function validate(input: NewClient, fixed: string | null): string {
       `Scopes are openid, email and profile, and openid is required.`,
     );
   }
+  if (
+    input.testSuite === true &&
+    (input.trust !== "outside" || !input.confidential)
+  ) {
+    throw new InvalidClient(
+      "Only an outside, confidential client can be a test-suite client.",
+    );
+  }
   return host;
 }
 
@@ -158,14 +174,16 @@ export async function registerClient(
 ): Promise<{ id: string; secret: string | null }> {
   const sector = validate(input, null);
   const id = newId();
-  const now = new Date().toISOString();
+  const at = Date.now();
+  const now = new Date(at).toISOString();
   const secret = input.confidential ? randomToken(32) : null;
   await env.DB.prepare(
     `INSERT INTO oauth_clients
        (id, name, homepage, redirect_uris, post_logout_redirect_uris,
         backchannel_logout_uri, allowed_scopes, confidential, trust,
-        secret_hash, sector, approved_at, created_by, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        secret_hash, sector, approved_at, created_by, created_at,
+        pkce_exempt_until)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   )
     .bind(
       id,
@@ -182,6 +200,7 @@ export async function registerClient(
       now,
       createdBy,
       now,
+      input.testSuite === true ? new Date(at + EXEMPT_MS).toISOString() : null,
     )
     .run();
   return { id, secret };
@@ -216,6 +235,11 @@ export async function updateClient(
   id: string,
   patch: Partial<NewClient>,
 ): Promise<boolean> {
+  if ("testSuite" in patch) {
+    throw new InvalidClient(
+      "A test-suite mark is set at registration and cannot change.",
+    );
+  }
   const row = await liveRow(env, id);
   if (row === null) return false;
   const current = toRecord(row);

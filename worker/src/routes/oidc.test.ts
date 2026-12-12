@@ -39,12 +39,18 @@ const ISSUER = "https://pawl.product.test";
 const DES_CB = "https://des.product.test/callback";
 const ACCESS_CB = "https://team.cloudflareaccess.com/cdn-cgi/access/callback";
 const SPA_CB = "https://spa.product.test/cb";
+const SUITE_CB = "https://suite.product.test/cb";
 const DES_BYE = "https://des.product.test/";
 const ACCESS_BYE = "https://team.cloudflareaccess.com/goodbye";
 const VERIFIER = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
-const SECRETS = { notes: "notes-secret", "docs-access": "access-secret" };
+const SECRETS = {
+  notes: "notes-secret",
+  "docs-access": "access-secret",
+  suite: "suite-secret",
+};
 
-type ClientId = "notes" | "docs-access" | "spa";
+type ClientId = "notes" | "docs-access" | "spa" | "suite";
+type Params = Record<string, string | undefined>;
 
 let signingKey: string;
 let challenge: string;
@@ -140,13 +146,11 @@ const callbacks: Record<ClientId, string> = {
   notes: DES_CB,
   "docs-access": ACCESS_CB,
   spa: SPA_CB,
+  suite: SUITE_CB,
 };
 
-function authorizeQuery(
-  client: ClientId,
-  params: Record<string, string> = {},
-): string {
-  return new URLSearchParams({
+function authorizeQuery(client: ClientId, params: Params = {}): string {
+  const query = new URLSearchParams({
     client_id: client,
     redirect_uri: callbacks[client],
     response_type: "code",
@@ -155,8 +159,12 @@ function authorizeQuery(
     nonce: "n-1",
     code_challenge: challenge,
     code_challenge_method: "S256",
-    ...params,
-  }).toString();
+  });
+  for (const [name, value] of Object.entries(params)) {
+    if (value === undefined) query.delete(name);
+    else query.set(name, value);
+  }
+  return query.toString();
 }
 
 async function cookieFor(userId = "user-1"): Promise<string> {
@@ -173,7 +181,7 @@ async function cookieFor(userId = "user-1"): Promise<string> {
 
 async function signedInAuthorize(
   client: ClientId,
-  params: Record<string, string> = {},
+  params: Params = {},
   userId = "user-1",
   override?: Partial<Env>,
 ) {
@@ -233,9 +241,9 @@ function location(response: Response): URL {
 async function codeFor(
   client: ClientId,
   userId = "user-1",
-  params: Record<string, string> = {},
+  params: Params = {},
 ): Promise<string> {
-  if (client === "docs-access") {
+  if (client === "docs-access" || client === "suite") {
     await consent(client, "allow", userId, params);
   }
   const response = await signedInAuthorize(client, params, userId);
@@ -248,7 +256,7 @@ async function consent(
   client: ClientId,
   decision: "allow" | "deny",
   userId = "user-1",
-  params: Record<string, string> = {},
+  params: Params = {},
   origin = ISSUER,
 ) {
   return call("/oauth/consent", {
@@ -272,7 +280,7 @@ function basic(client: string, secret: string): string {
 async function exchange(options: {
   client?: ClientId;
   code?: string;
-  verifier?: string;
+  verifier?: string | null;
   redirectUri?: string;
   secret?: string | null;
   origin?: string;
@@ -287,8 +295,10 @@ async function exchange(options: {
     grant_type: "authorization_code",
     code,
     redirect_uri: options.redirectUri ?? callbacks[client],
-    code_verifier: options.verifier ?? VERIFIER,
   });
+  if (options.verifier !== null) {
+    form.set("code_verifier", options.verifier ?? VERIFIER);
+  }
   const headers: Record<string, string> = {
     "content-type": "application/x-www-form-urlencoded",
   };
@@ -397,7 +407,7 @@ describe("discovery", () => {
       request_uri_parameter_supported: false,
       grant_types_supported: ["authorization_code", "refresh_token"],
       subject_types_supported: ["public", "pairwise"],
-      id_token_signing_alg_values_supported: ["ES256"],
+      id_token_signing_alg_values_supported: ["RS256", "ES256"],
       code_challenge_methods_supported: ["S256"],
       scopes_supported: ["openid", "email", "profile"],
       claims_supported: [
@@ -419,6 +429,17 @@ describe("discovery", () => {
         "none",
       ],
     });
+  });
+
+  it("lists RS256 and ES256 for ID tokens", async () => {
+    const config = (await (
+      await call("/.well-known/openid-configuration")
+    ).json()) as Record<string, unknown>;
+    expect(config.id_token_signing_alg_values_supported).toEqual([
+      "RS256",
+      "ES256",
+    ]);
+    expect(config.code_challenge_methods_supported).toEqual(["S256"]);
   });
 
   it("names every claim an ID token carries", async () => {
@@ -1648,6 +1669,193 @@ describe("/oauth/token", () => {
     const logged = JSON.stringify(lines);
     expect(logged).not.toContain("s3cret-client-secret");
     expect(logged).not.toContain(code);
+  });
+});
+
+describe("a test-suite client", () => {
+  const NO_PKCE: Params = {
+    code_challenge: undefined,
+    code_challenge_method: undefined,
+    nonce: undefined,
+  };
+  const DAY = 24 * 3600 * 1000;
+
+  function exemptUntil(at: number | null, client = "suite"): void {
+    db.sqlite
+      .prepare("UPDATE oauth_clients SET pkce_exempt_until = ? WHERE id = ?")
+      .run(at === null ? null : new Date(at).toISOString(), client);
+  }
+
+  function storedCode(): { code_challenge: string; nonce: string | null } {
+    return db.sqlite
+      .prepare("SELECT code_challenge, nonce FROM oauth_codes")
+      .get() as { code_challenge: string; nonce: string | null };
+  }
+
+  function refusal(response: Response): string | null {
+    expect(response.status).toBe(302);
+    return location(response).searchParams.get("error");
+  }
+
+  beforeEach(async () => {
+    seedClient(db, {
+      id: "suite",
+      name: "Suite",
+      redirectUris: [SUITE_CB],
+      firstParty: false,
+      secretHash: await hashToken(SECRETS.suite),
+    });
+    exemptUntil(Date.now() + 7 * DAY);
+  });
+
+  it("lets a test-suite client sign in without PKCE or nonce inside its seven days", async () => {
+    const signedOut = await call(
+      `/oauth/authorize?${authorizeQuery("suite", NO_PKCE)}`,
+    );
+    expect(signedOut.status).toBe(302);
+    expect(location(signedOut).origin).toBe(ISSUER);
+    expect(location(signedOut).searchParams.has("error")).toBe(false);
+    const asked = await signedInAuthorize("suite", NO_PKCE);
+    expect(asked.status).toBe(200);
+    expect(await asked.text()).toContain("Suite");
+    expect(codeCount()).toBe(0);
+
+    const code = await codeFor("suite", "user-1", NO_PKCE);
+    expect(storedCode()).toEqual({ code_challenge: "", nonce: null });
+
+    const response = await exchange({ client: "suite", code, verifier: null });
+    expect(response.status).toBe(200);
+    const body = (await response.json()) as Record<string, string>;
+    const claims = payloadOf(body.id_token ?? "");
+    expect(claims).toMatchObject({ aud: "suite", iss: ISSUER });
+    expect(claims).not.toHaveProperty("nonce");
+    expect(typeof body.access_token).toBe("string");
+  });
+
+  it("keeps the nonce it was given", async () => {
+    const code = await codeFor("suite", "user-1", {
+      ...NO_PKCE,
+      nonce: "n-7",
+    });
+    const response = await exchange({ client: "suite", code, verifier: null });
+    expect(
+      payloadOf(((await response.json()) as { id_token: string }).id_token),
+    ).toMatchObject({ nonce: "n-7" });
+  });
+
+  it("refuses an exempt request once the seven days are over", async () => {
+    exemptUntil(Date.now() - 1);
+    const query = `/oauth/authorize?${authorizeQuery("suite", NO_PKCE)}`;
+    expect(refusal(await call(query))).toBe("invalid_request");
+    expect(
+      refusal(await call(query, { headers: { cookie: await cookieFor() } })),
+    ).toBe("invalid_request");
+    expect(codeCount()).toBe(0);
+  });
+
+  it("refuses a code without PKCE redeemed after the seven days", async () => {
+    const early = await codeFor("suite", "user-1", NO_PKCE);
+    const late = await codeFor("suite", "user-1", NO_PKCE);
+    expect(
+      (await exchange({ client: "suite", code: early, verifier: null })).status,
+    ).toBe(200);
+
+    exemptUntil(Date.now() - 1);
+    const response = await exchange({
+      client: "suite",
+      code: late,
+      verifier: null,
+    });
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({ error: "invalid_grant" });
+  });
+
+  it("refuses a code_verifier for a code made without PKCE", async () => {
+    const code = await codeFor("suite", "user-1", NO_PKCE);
+    const response = await exchange({ client: "suite", code });
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({ error: "invalid_grant" });
+  });
+
+  it("refuses an empty code_verifier for a code made without PKCE", async () => {
+    const code = await codeFor("suite", "user-1", NO_PKCE);
+    const response = await exchange({ client: "suite", code, verifier: "" });
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({ error: "invalid_grant" });
+  });
+
+  it("refuses half a PKCE pair from an exempt client", async () => {
+    for (const half of [
+      { code_challenge_method: undefined, nonce: undefined },
+      { code_challenge: undefined, nonce: undefined },
+    ]) {
+      const query = `/oauth/authorize?${authorizeQuery("suite", half)}`;
+      expect(refusal(await call(query))).toBe("invalid_request");
+      expect(
+        refusal(await call(query, { headers: { cookie: await cookieFor() } })),
+      ).toBe("invalid_request");
+    }
+    expect(codeCount()).toBe(0);
+  });
+
+  it("checks the PKCE it is given exactly as for any other client", async () => {
+    expect(
+      refusal(
+        await call(
+          `/oauth/authorize?${authorizeQuery("suite", { code_challenge_method: "plain", code_challenge: VERIFIER })}`,
+        ),
+      ),
+    ).toBe("invalid_request");
+    expect(
+      refusal(
+        await call(
+          `/oauth/authorize?${authorizeQuery("suite", { code_challenge: "short" })}`,
+        ),
+      ),
+    ).toBe("invalid_request");
+
+    const code = await codeFor("suite");
+    expect(storedCode().code_challenge).toBe(challenge);
+    const bare = await exchange({ client: "suite", code, verifier: null });
+    expect(bare.status).toBe(400);
+    expect(await bare.json()).toMatchObject({ error: "invalid_grant" });
+    const proved = await exchange({ client: "suite" });
+    expect(proved.status).toBe(200);
+  });
+
+  it("never lets a first-party or a public client skip PKCE, whatever its row says", async () => {
+    db.sqlite
+      .prepare(
+        "UPDATE oauth_clients SET pkce_exempt_until = ? WHERE id IN ('notes', 'spa')",
+      )
+      .run(new Date(Date.now() + 7 * DAY).toISOString());
+    for (const client of ["notes", "spa"] as const) {
+      const query = `/oauth/authorize?${authorizeQuery(client, NO_PKCE)}`;
+      expect(refusal(await call(query)), client).toBe("invalid_request");
+    }
+    db.sqlite
+      .prepare("UPDATE oauth_clients SET trust = 'outside' WHERE id = 'spa'")
+      .run();
+    const open = `/oauth/authorize?${authorizeQuery("spa", NO_PKCE)}`;
+    expect(refusal(await call(open)), "spa outside").toBe("invalid_request");
+    expect(
+      refusal(await call(open, { headers: { cookie: await cookieFor() } })),
+      "spa outside, signed in",
+    ).toBe("invalid_request");
+    expect(codeCount()).toBe(0);
+  });
+
+  it("still requires PKCE from every other client", async () => {
+    exemptUntil(null);
+    for (const client of ["notes", "spa", "docs-access", "suite"] as const) {
+      const query = `/oauth/authorize?${authorizeQuery(client, NO_PKCE)}`;
+      expect(refusal(await call(query)), client).toBe("invalid_request");
+      expect(
+        refusal(await call(query, { headers: { cookie: await cookieFor() } })),
+        client,
+      ).toBe("invalid_request");
+    }
+    expect(codeCount()).toBe(0);
   });
 });
 
@@ -3816,6 +4024,21 @@ describe("signing out through Pawl", () => {
     );
   }
 
+  async function rsaKey(): Promise<string> {
+    const pair = (await crypto.subtle.generateKey(
+      {
+        name: "RSASSA-PKCS1-v1_5",
+        modulusLength: 2048,
+        publicExponent: new Uint8Array([1, 0, 1]),
+        hash: "SHA-256",
+      },
+      true,
+      ["sign", "verify"],
+    )) as CryptoKeyPair;
+    const pkcs8 = await crypto.subtle.exportKey("pkcs8", pair.privateKey);
+    return btoa(String.fromCharCode(...new Uint8Array(pkcs8 as ArrayBuffer)));
+  }
+
   async function expectAsksFirst(response: Response, cookie: string) {
     expect(response.status).toBe(200);
     expect(response.headers.get("location")).toBeNull();
@@ -4029,6 +4252,29 @@ describe("signing out through Pawl", () => {
       expect(response.status).toBe(302);
       expect(await alive(cookie)).toBe(false);
     });
+
+    it.each([
+      ["B", "A"],
+      ["A", "B"],
+    ] as const)(
+      "reads an id_token_hint signed by the older key of a mixed ring (signer %s, hint from %s)",
+      async (signer, older) => {
+        const secrets = { A: signingKey, B: await rsaKey() };
+        env = { ...env, OIDC_KEY_B: secrets.B } as Env;
+        db.sqlite
+          .prepare("UPDATE settings SET value = ? WHERE key = 'signing_slot'")
+          .run(signer);
+        const hintKey = await importSigningKey(secrets[older]);
+        expect(hintKey.jwk.alg).not.toBe((await loadSigningKey(env)).jwk.alg);
+        const cookie = await cookieFor();
+        const response = await logoutGet(cookie, {
+          id_token_hint: await mintedHint(cookie, {}, undefined, hintKey),
+          post_logout_redirect_uri: DES_BYE,
+        });
+        expect(response.status).toBe(302);
+        expect(await alive(cookie)).toBe(false);
+      },
+    );
 
     it("asks first, and signs nobody out, when the hint was made in another session", async () => {
       const older = await cookieFor();

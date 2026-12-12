@@ -35,6 +35,7 @@ import {
   crossOriginAllowed,
   crossOriginRegistered,
   findClient,
+  pkceExempt,
   postLogoutUriAllowed,
   redirectUriAllowed,
   SUPPORTED_SCOPES,
@@ -154,9 +155,14 @@ async function readAuthorize(
     return refuse("unsupported_response_type");
   }
   const codeChallenge = query.get("code_challenge") ?? "";
+  const withoutPkce =
+    !query.has("code_challenge") &&
+    !query.has("code_challenge_method") &&
+    pkceExempt(client, Date.now());
   if (
-    query.get("code_challenge_method") !== "S256" ||
-    !CODE_CHALLENGE.test(codeChallenge)
+    !withoutPkce &&
+    (query.get("code_challenge_method") !== "S256" ||
+      !CODE_CHALLENGE.test(codeChallenge))
   ) {
     return refuse("invalid_request");
   }
@@ -538,14 +544,18 @@ async function exchangeCode(
 
   const { code } = consumed;
   const verifier = form.get("code_verifier") ?? "";
+  const proved =
+    code.code_challenge === ""
+      ? !form.has("code_verifier") && pkceExempt(client, Date.now())
+      : CODE_VERIFIER.test(verifier) &&
+        timingSafeEqual(
+          encoder.encode(await pkceS256(verifier)),
+          encoder.encode(code.code_challenge),
+        );
   if (
     code.client_id !== client.id ||
     code.redirect_uri !== form.get("redirect_uri") ||
-    !CODE_VERIFIER.test(verifier) ||
-    !timingSafeEqual(
-      encoder.encode(await pkceS256(verifier)),
-      encoder.encode(code.code_challenge),
-    )
+    !proved
   ) {
     return tokenError(context, 400, "invalid_grant");
   }
@@ -788,7 +798,7 @@ export function registerOidcRoutes(app: PassApp): void {
       request_uri_parameter_supported: false,
       grant_types_supported: ["authorization_code", "refresh_token"],
       subject_types_supported: ["public", "pairwise"],
-      id_token_signing_alg_values_supported: ["ES256"],
+      id_token_signing_alg_values_supported: ["RS256", "ES256"],
       code_challenge_methods_supported: ["S256"],
       scopes_supported: SUPPORTED_SCOPES,
       claims_supported: CLAIMS_SUPPORTED,

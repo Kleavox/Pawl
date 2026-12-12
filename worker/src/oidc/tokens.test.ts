@@ -42,6 +42,7 @@ const firstParty: OidcClient = {
   confidential: true,
   firstParty: true,
   sector: "des.product.test",
+  pkceExemptUntil: null,
 };
 
 const thirdParty: OidcClient = {

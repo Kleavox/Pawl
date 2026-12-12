@@ -10,7 +10,7 @@ path = "src/main.rs"
 
 [dependencies]
 base64.workspace = true
-p256 = { workspace = true, features = ["std", "getrandom"] }
-rand_core = { version = "0.6", features = ["getrandom"] }
+getrandom = { version = "0.4", features = ["sys_rng"] }
+rsa = { version = "0.10", default-features = false, features = ["encoding"] }
 serde_json = { workspace = true, features = ["preserve_order"] }
 sha2.workspace = true

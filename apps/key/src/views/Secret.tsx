@@ -74,7 +74,9 @@ export function SecretStep(props: {
       <Note aside>
         {props.editing
           ? "Its settings are saved. Its secret is unchanged."
-          : "It is not shown again. Put both in the app’s settings."}
+          : made !== null && secret === null
+            ? "A public app has no secret. Put the client ID in the app’s settings."
+            : "It is not shown again. Put both in the app’s settings."}
       </Note>
       {made === null ? (
         shown ? (

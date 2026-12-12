@@ -37,6 +37,7 @@ const client = z
       error: "Trust is first_party or outside.",
     }),
     allowedScopes: z.array(z.string()),
+    testSuite: z.boolean(),
   })
   .strict();
 
@@ -120,7 +121,11 @@ export function registerRegistryRoutes(app: PassApp): void {
           userId: session.identity.id,
           type: "client_registered",
           request: context.req.raw,
-          metadata: { id, trust: body.data.trust ?? DEFAULTS.trust },
+          metadata: {
+            id,
+            trust: body.data.trust ?? DEFAULTS.trust,
+            testSuite: body.data.testSuite ?? false,
+          },
         });
         context.header("Cache-Control", "no-store");
         return context.json(

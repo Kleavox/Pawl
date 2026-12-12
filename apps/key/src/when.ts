@@ -23,10 +23,11 @@ function plural(count: number, unit: string): string {
   return `${count} ${unit}${count === 1 ? "" : "s"}`;
 }
 
-export function shortDay(iso: string): string {
+export function shortDay(iso: string, zone: "local" | "utc" = "local"): string {
   const at = new Date(iso);
   if (Number.isNaN(at.getTime())) return "--";
-  return `${at.getDate()} ${MONTHS[at.getMonth()]}`;
+  const utc = zone === "utc";
+  return `${utc ? at.getUTCDate() : at.getDate()} ${MONTHS[utc ? at.getUTCMonth() : at.getMonth()]}`;
 }
 
 export function dayOf(iso: string, now: Date = new Date()): string {

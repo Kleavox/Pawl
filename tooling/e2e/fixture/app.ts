@@ -60,7 +60,7 @@ interface Tokens {
 
 const BACKCHANNEL_EVENT = "http://schemas.openid.net/event/backchannel-logout";
 const RECORD_PREFIX = "logout:";
-const ALGORITHMS = ["ES256"];
+const ALGORITHMS = ["RS256", "ES256"];
 
 let provider: Promise<Provider> | undefined;
 
