@@ -190,6 +190,7 @@ export const BAR = {
   coffee: { idle: 180_000, soak: [0, 2000], wipe: [0, 260], times: 2 },
   proj: { slide: [0, 400] },
   spin: { lift: [0, 200], wheel: [200, 1400], drop: [1600, DUR.tick] },
+  run: { start: [0, DUR.panMax], turn: 24_000, laps: 5 },
   window: { shrink: [0, 200] },
   sheet: { land: [0, DUR.slip], nudge: [DUR.in, DUR.out] },
 } as const;

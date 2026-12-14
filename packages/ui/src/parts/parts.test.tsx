@@ -1342,9 +1342,9 @@ describe("the long values of a real person, in a detail of 735 units", () => {
     expect(text.length).toBeGreaterThan(8);
     for (const node of text) {
       const wraps =
-        tokens(node).includes("[overflow-wrap:anywhere]") ||
+        tokens(node).includes("wrap-anywhere") ||
         tokens(node).some((name) => ["truncate", "break-all"].includes(name));
-      const ancestor = node.closest("[class*='[overflow-wrap:anywhere]']");
+      const ancestor = node.closest("[class*='wrap-anywhere']");
       expect(
         wraps || ancestor !== null,
         `${node.tagName} ${node.className}`,

@@ -32,15 +32,12 @@ export function CommandLine(props: {
         className="m-0 flex min-h-0 min-w-0 list-none flex-col gap-[4px] overflow-y-auto p-0 text-paper-sunk"
       >
         {props.history.map((line, index) => (
-          <li
-            key={index}
-            className="min-w-0 whitespace-pre-wrap [overflow-wrap:anywhere]"
-          >
+          <li key={index} className="min-w-0 whitespace-pre-wrap wrap-anywhere">
             {line}
           </li>
         ))}
       </ol>
-      <label className="relative block min-w-0 whitespace-pre-wrap [overflow-wrap:anywhere]">
+      <label className="relative block min-w-0 whitespace-pre-wrap wrap-anywhere">
         <span aria-hidden="true">Command: {props.value}</span>
         <span data-part="caret" aria-hidden="true">
           █

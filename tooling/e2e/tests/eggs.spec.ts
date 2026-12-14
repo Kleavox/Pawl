@@ -12,10 +12,12 @@ import { person, seed } from "./support/accounts";
 import {
   apartBy,
   dragWheel,
+  holdWheel,
   hubText,
   KONAMI,
   pawlLift,
   pressKeys,
+  speedOf,
   startTurning,
   STILL_HAND,
   stopTurning,
@@ -419,27 +421,31 @@ test.describe("E2 and E3 · the nose and a lifted pawl", () => {
     expect(offsets.at(-1), "home again").toBeCloseTo(0, 1);
   });
 
-  test("signed in, the pawl is up and the wheel is free both ways, with no knock, no word and the train and Detail D following", async ({
+  test("signed in, the pawl is up and the wheel runs left a tooth a second; a press stops it, a hand turns it both ways, and it runs on when let go, the train and Detail D following", async ({
     page,
     motion,
   }) => {
     test.setTimeout(120_000);
     await signIn(page, who.member);
     await toMainView(page);
-
-    const rest = await wheelTurn(page);
     const lift = await pawlLift(page);
     expect(engaged(lift), `the pawl is clear at ${lift} degrees`).toBe(false);
+    await expect.poll(() => speedOf(page)).toBeCloseTo(-15, 0);
 
     const from = motion.mark();
     await startTurning(page);
-    await dragWheel(page, -90, "mouse", 3, STILL_HAND);
-    await still(page);
+    const hand = await holdWheel(page);
+    const rest = await wheelTurn(page);
+    expect(await speedOf(page), "a press stops it").toBe(0);
+    await hand.turn(-90);
     const back = await wheelTurn(page);
     expect(apartBy(rest, back)).toBeCloseTo(-90, 0);
-    await dragWheel(page, 60, "mouse", 3, STILL_HAND);
-    await still(page);
+    await hand.turn(60);
     expect(apartBy(back, await wheelTurn(page))).toBeCloseTo(60, 0);
+    await hand.release();
+    await expect
+      .poll(() => speedOf(page), "it runs on when let go")
+      .toBeCloseTo(-15, 0);
     const samples = await stopTurning(page);
 
     expect(samples.length, "the turns were sampled").toBeGreaterThan(10);
@@ -474,7 +480,7 @@ test.describe("E2 and E3 · the nose and a lifted pawl", () => {
     ).toEqual([]);
   });
 
-  test("signed in, a flung wheel runs on and stops by itself, and the pawl never moves", async ({
+  test("signed in, a flung wheel runs on, comes to rest and takes up its own turn again, and the pawl never moves", async ({
     page,
     motion,
   }) => {
@@ -486,7 +492,7 @@ test.describe("E2 and E3 · the nose and a lifted pawl", () => {
     await startTurning(page);
     await dragWheel(page, 60, "mouse", 12);
     const left = await wheelTurn(page);
-    await still(page);
+    await expect.poll(() => speedOf(page)).toBeCloseTo(-15, 0);
     const samples = await stopTurning(page);
     const coasts = motion.seen
       .slice(from)
@@ -494,9 +500,10 @@ test.describe("E2 and E3 · the nose and a lifted pawl", () => {
     expect(coasts, "one coast").toHaveLength(1);
     expect(coasts[0]!.duration).toBeLessThanOrEqual(2 * DUR.coast);
     expect(coasts[0]!.iterations).toBe(1);
-    const resting = await wheelTurn(page);
-    expect(apartBy(left, resting), "it ran on").not.toBeCloseTo(0, 0);
-    expect(await wheelTurn(page), "and stands still").toBe(resting);
+    expect(
+      Math.max(...samples.map((each) => apartBy(left, each.wheel))),
+      "it ran on the way it was flung",
+    ).toBeGreaterThan(5);
     for (const each of samples) {
       expect(apartBy(lift, each.pawl)).toBeCloseTo(0, 1);
     }
@@ -519,6 +526,7 @@ test.describe("E2 and E3 · the nose and a lifted pawl", () => {
       Math.abs(seat / 15 - Math.round(seat / 15)),
       "in a tooth",
     ).toBeLessThan(0.01);
+    expect(await speedOf(page), "and it stands").toBe(0);
     await dragWheel(page, -45);
     await still(page);
     expect(apartBy(seat, await wheelTurn(page)), "locked").toBeCloseTo(0, 1);
@@ -526,6 +534,7 @@ test.describe("E2 and E3 · the nose and a lifted pawl", () => {
     await tapPawl(page, 1);
     await ready(page);
     expect(engaged(await pawlLift(page)), "free again").toBe(false);
+    await expect.poll(() => speedOf(page), "and running").toBeCloseTo(-15, 0);
 
     await page.getByRole("button", { name: "Back to your key" }).click();
     await ready(page);
@@ -540,6 +549,7 @@ test.describe("E2 and E3 · the nose and a lifted pawl", () => {
     );
     expect(await hubText(page)).toBe("CLOSED");
     await ready(page);
+    expect(await speedOf(page), "the pawl stops the wheel").toBe(0);
     const shut = await wheelTurn(page);
     await dragWheel(page, -45);
     await still(page);

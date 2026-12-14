@@ -5,7 +5,7 @@ import { PAGE_CSS } from "../page-css";
 import { HubPlate } from "../parts/HubPlate";
 import { Detail } from "../world/Detail";
 import { FIT_SCRIPT } from "../world/fit-script";
-import { WHEEL } from "../world/geometry";
+import { engaged, WHEEL } from "../world/geometry";
 import { FIRST_LETTER, revisionOf } from "../world/revision";
 import type { TitleBlockProps } from "../world/TitleBlock";
 import { World } from "../world/World";
@@ -67,7 +67,12 @@ export function Panel(props: {
 
 function WorldPage(props: WorldPageProps): ReactNode {
   return (
-    <html lang="en" data-framing={props.framing} data-page={props.page}>
+    <html
+      lang="en"
+      data-framing={props.framing}
+      data-page={props.page}
+      data-run={engaged(props.pawl ?? 0) ? undefined : ""}
+    >
       <head>
         <meta charSet="utf-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1" />

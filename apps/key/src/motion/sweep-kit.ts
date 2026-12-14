@@ -158,6 +158,9 @@ function valueOf(bar: Bar, progress: number, read: Read): number {
 function progressOf(bar: Bar, t: number): number | undefined {
   const start = (bar.born ?? 0) + Number(bar.opts.delay ?? 0);
   const end = start + Number(bar.opts.duration);
+  if (bar.opts.iterations === Infinity && t >= start) {
+    return ((t - start) / (end - start)) % 1;
+  }
   const fill = bar.opts.fill ?? "none";
   if (t < start) {
     return fill === "both" || fill === "backwards" ? 0 : undefined;
@@ -314,6 +317,9 @@ export function timeline(advance: (ms: number) => void): Timeline {
     };
     const animation = {
       id: "",
+      get currentTime(): number {
+        return now - bar.born!;
+      },
       cancel: () => {
         if (bar.off) return;
         bar.off = true;
@@ -344,6 +350,9 @@ export function timeline(advance: (ms: number) => void): Timeline {
         (listeners[type] ??= []).push(listener);
       },
     };
+    if (timing.iterations === Infinity) {
+      return animation as unknown as Animation;
+    }
     due.push({
       at: now + Number(timing.delay ?? 0) + Number(timing.duration),
       bar,

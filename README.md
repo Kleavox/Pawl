@@ -30,13 +30,14 @@ proxies nothing, and hands no identity header to anyone.
 - **The interface** is one engineering drawing of a ratchet and its gear train:
   signing in turns the wheel a tooth per step, the train turns with it, and the
   camera moves over the drawing. The pawl follows the teeth like a cam follower:
-  a backward pull stops at the nose. Signing in lifts the pawl and leaves the
-  wheel free to spin both ways; a tap on the pawl drops and locks it, and signing
+  a backward pull stops at the nose. Signing in lifts the pawl and the
+  wheel runs left by itself, a tooth a second; pressing it stops it and turns it
+  by hand, either way; a tap on the pawl drops and locks it, and signing
   out drops it for good. That is drawing only: it changes no session. Detail D turns with the wheel and pawl, and
   View X shows the same parts from the side, moving with them. While Pawl asks for
   the safety catch, the pawl is down and a safety pin sits over it so that it
   cannot lift. On a phone (under 700 px wide or 500 px high) the drawing is a
-  window over the card, or beside it when the phone is held flat. On a desktop `ZOOM OUT` steps back to the whole sheet: click any view
+  window over the card, or beside it when the phone is held flat; the privacy policy, the terms, the notes and the 404 take the whole screen. On a desktop `ZOOM OUT` steps back to the whole sheet: click any view
   to go to it, `ZOOM OUT` or Escape to come back, and
   `BACK TO SIGN-IN` or `BACK TO YOUR KEY` to carry on where you were. No pan or
   zoom is free. The privacy policy and the terms are its sheets 2 and 3: the

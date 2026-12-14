@@ -30,7 +30,7 @@ const BOX =
   "pointer-events-auto absolute box-border top-(--dy) left-(--dx) w-(--dw)";
 
 const CARD_BOX =
-  "phone:fixed phone:top-(--card-y) phone:right-0 phone:bottom-0 phone:left-(--card-x) phone:h-auto phone:w-auto phone:flex-col phone:gap-[16px] phone:overflow-x-clip phone:overflow-y-auto phone:overscroll-contain phone:border-t-[1.25px] phone:border-rule-strong phone:bg-paper-raised phone:px-[20px] phone:pt-[20px] phone:pb-[calc(20px+var(--kb))] phone:scroll-pt-[48px] phone:scroll-pb-[calc(20px+var(--kb))]";
+  "phone:fixed phone:top-(--card-y) phone:right-0 phone:bottom-0 phone:left-(--card-x) phone:h-auto phone:w-auto phone:flex-col phone:gap-[16px] phone:overflow-x-clip phone:overflow-y-auto phone:overscroll-contain phone:border-t-(length:--card-line) phone:border-rule-strong phone:bg-paper-raised phone:px-(--card-pad) phone:pt-[20px] phone:pb-[calc(20px+var(--kb))] phone:scroll-pt-[48px] phone:scroll-pb-[calc(20px+var(--kb))]";
 
 export function Detail(props: {
   at: keyof typeof AT;

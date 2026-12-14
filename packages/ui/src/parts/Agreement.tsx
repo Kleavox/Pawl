@@ -6,7 +6,7 @@ const LINK = `${SHEET_LINK} -my-[4px] inline-block py-[4px]`;
 
 export function Agreement(): ReactNode {
   return (
-    <p className="type-body-s m-0 min-w-0 text-ink-body [overflow-wrap:anywhere]">
+    <p className="type-body-s m-0 min-w-0 text-ink-body wrap-anywhere">
       By making a key or signing in, you accept the{" "}
       <a href="/terms" className={LINK}>
         terms

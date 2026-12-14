@@ -17,6 +17,24 @@ async function settled(page: Page, path: string): Promise<void> {
   );
 }
 
+test("on a phone each sheet ends 20 px above the edge of the screen", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  for (const path of SHEETS) {
+    await settled(page, path);
+    const left = await page.evaluate(() => {
+      const card = document.querySelector<HTMLElement>(
+        '[data-detail="SHEET"]',
+      )!;
+      card.scrollTop = card.scrollHeight;
+      const sheet = card.querySelector("article")!.lastElementChild!;
+      return innerHeight - sheet.getBoundingClientRect().bottom;
+    });
+    expect(left, path).toBeCloseTo(20, 0);
+  }
+});
+
 for (const size of SIZES) {
   test.describe(size.name, () => {
     test.use({ viewport: { width: size.width, height: size.height } });

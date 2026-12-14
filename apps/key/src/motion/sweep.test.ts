@@ -1,4 +1,12 @@
-import { BACKLASH_DEG, DETAIL_D, engaged, NOSE_CLEAR, rideAt } from "@pawl/ui";
+import {
+  BACKLASH_DEG,
+  DETAIL_D,
+  engaged,
+  NOSE_CLEAR,
+  rideAt,
+  slideMoves,
+} from "@pawl/ui";
+import { BAR } from "@pawl/ui/motion";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
@@ -25,7 +33,16 @@ import {
   wind,
   type MotionParts,
 } from "./index";
-import { bar, CLEAR, DIGIT, restAngle, rotor, TOOTH } from "./parts";
+import {
+  bar,
+  CLEAR,
+  DIGIT,
+  grip,
+  restAngle,
+  rotor,
+  slideOf,
+  TOOTH,
+} from "./parts";
 import { play } from "../sound";
 import {
   FAKED,
@@ -388,6 +405,35 @@ const CASES: readonly [
       [400, lower],
     ],
   ],
+  ["a run caught by a lower", 0, 24, [[2600, lower]]],
+  ["a run caught by a lower as it starts", 7, 24, [[300, lower]]],
+  [
+    "a run, a tab on and the run after it",
+    TOOTH,
+    24,
+    [
+      [1500, (parts) => tab(parts, { from: 1, to: 3 })],
+      [3200, () => undefined],
+    ],
+  ],
+  [
+    "a run cut by a tab back, then a lower",
+    TOOTH,
+    24,
+    [
+      [1500, (parts) => tab(parts, { from: 3, to: 1 })],
+      [1600, lower],
+    ],
+  ],
+  [
+    "a raise, the run and the lower",
+    0,
+    0,
+    [
+      [0, raise],
+      [1900, lower],
+    ],
+  ],
   [
     "a lower, then the engage",
     0,
@@ -465,6 +511,91 @@ describe("every motion of the wheel and the pawl", () => {
     expect(lift.overlap).toBeGreaterThan(1);
     expect(lift.detail.overlap).toBeGreaterThan(DETAIL_D.scale);
     expect(overlap(-BACKLASH_DEG, 0)).toBeLessThanOrEqual(0.25);
+  });
+});
+
+describe("the run", () => {
+  const speed = 360 / BAR.run.turn;
+
+  const still = (parts: MotionParts, ms: number): number => {
+    const from = line.pose(parts.wheel);
+    line.run(line.now() + ms);
+    return line.pose(parts.wheel) - from;
+  };
+
+  const placed = (wheel: number, pawl: number): MotionParts => {
+    const parts = scene();
+    setAngle(parts.pawl, pawl);
+    setAngle(parts.wheel, wheel);
+    return parts;
+  };
+
+  it("turns the wheel left, a tooth a second, for as long as the pawl is clear", () => {
+    const parts = placed(0, 24);
+    line.run(BAR.run.start[1] + 10);
+    for (let at = 0; at < 130; at += 1) {
+      const gone = still(parts, 1000);
+      expect(gone - 1800 * Math.round(gone / 1800)).toBeCloseTo(-TOOTH, 6);
+    }
+    const turned = line.pose(parts.wheel);
+    expect(restAngle(parts.wheel) - turned).toBeCloseTo(
+      1800 * Math.round((restAngle(parts.wheel) - turned) / 1800),
+      6,
+    );
+    for (const hole of document.querySelectorAll('[data-part="edge-hole"]')) {
+      const [want] = slideMoves(slideOf(hole)!, turned);
+      expect(Math.abs(line.slid(hole).t - want!)).toBeLessThan(0.05);
+    }
+  });
+
+  it("starts from rest and reaches its speed with no step in it", () => {
+    const parts = placed(0, 24);
+    let before = 0;
+    let fastest = 0;
+    for (let at = 0; at < BAR.run.start[1] + 200; at += 10) {
+      const now = -still(parts, 10) / 10;
+      expect(now).toBeGreaterThanOrEqual(before - 1e-4);
+      before = now;
+      fastest = Math.max(fastest, now);
+    }
+    expect(fastest).toBeCloseTo(speed, 4);
+    expect(before).toBeCloseTo(speed, 6);
+  });
+
+  it("never turns while the pawl is down", () => {
+    const parts = placed(0, 0);
+    expect(still(parts, 5000)).toBe(0);
+    tooth(parts, { from: 0, to: 1 });
+    line.run(line.now() + 2000);
+    expect(still(parts, 5000)).toBe(0);
+    expect(restAngle(parts.wheel)).toBe(TOOTH);
+  });
+
+  it("stands under a hand and goes on when the hand lets go", () => {
+    const parts = placed(0, 24);
+    line.run(3000);
+    const letGo = grip(parts.wheel);
+    const held = restAngle(parts.wheel);
+    setAngle(parts.wheel, held);
+    expect(still(parts, 5000)).toBe(0);
+    expect(line.pose(parts.wheel)).toBeCloseTo(held, 3);
+    letGo();
+    line.run(line.now() + BAR.run.start[1] + 10);
+    expect(still(parts, 1000)).toBeCloseTo(-TOOTH, 6);
+  });
+
+  it("keeps every gear of the train on its own teeth when it is caught", () => {
+    const parts = placed(0, 24);
+    const gear = document.createElementNS("http://www.w3.org/2000/svg", "g");
+    gear.setAttribute("data-follows", "wheel");
+    gear.setAttribute("data-ratio", "-2.8");
+    parts.world.querySelector("svg")!.append(gear);
+    setAngle(parts.wheel, 0);
+    line.run(125_300);
+    const before = line.pose(gear);
+    setAngle(parts.wheel, restAngle(parts.wheel));
+    const moved = line.pose(gear) - before;
+    expect(moved - 360 * Math.round(moved / 360)).toBeCloseTo(0, 2);
   });
 });
 

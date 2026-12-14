@@ -52,10 +52,9 @@ const CHARACTER = 7.8;
 const TORN =
   "150,0 420,0 420,300 368,262 350,236 318,244 296,204 262,214 240,170 204,176 188,128 152,132 150,84 120,70 132,32";
 
-const HEADING =
-  "type-heading-m m-0 min-w-0 text-ink-strong [overflow-wrap:anywhere]";
+const HEADING = "type-heading-m m-0 min-w-0 text-ink-strong wrap-anywhere";
 
-const TEXT = "type-body-s m-0 min-w-0 text-ink-body [overflow-wrap:anywhere]";
+const TEXT = "type-body-s m-0 min-w-0 text-ink-body wrap-anywhere";
 
 function cut(text: string, limit: number): string {
   const letters = [...text];
@@ -80,7 +79,7 @@ function Fact(props: {
       <dt className="type-label min-w-0 text-ink-muted">{props.name}</dt>
       <dd className="relative m-0 min-w-0">
         <span
-          className="type-data inline-block min-w-0 py-[6px] text-ink-strong [overflow-wrap:anywhere]"
+          className="type-data inline-block min-w-0 py-[6px] text-ink-strong wrap-anywhere"
           title={props.value ?? undefined}
         >
           {text}
@@ -218,7 +217,7 @@ export function renderNotFoundPage(options: NotFoundOptions): string {
           <ButtonLink kind="primary" href="/" autoFocus>
             Back on the drawing
           </ButtonLink>
-          <p className="type-data m-0 min-w-0 text-ink-body [overflow-wrap:anywhere]">
+          <p className="type-data m-0 min-w-0 text-ink-body wrap-anywhere">
             {`${options.host}${path} — no such view`}
           </p>
         </div>

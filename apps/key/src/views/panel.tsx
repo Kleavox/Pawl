@@ -7,7 +7,7 @@ import {
 } from "react";
 
 export const LINK =
-  "type-body-s m-0 cursor-pointer border-0 bg-transparent p-0 text-ink-strong underline underline-offset-[3px] [overflow-wrap:anywhere] aria-disabled:text-ink-muted";
+  "type-body-s m-0 cursor-pointer border-0 bg-transparent p-0 text-ink-strong underline underline-offset-[3px] wrap-anywhere aria-disabled:text-ink-muted";
 
 export const ROW_TOOL =
   "type-button cursor-pointer border-[1.5px] border-rule-strong bg-transparent px-[14px] py-[8px] text-ink-strong aria-disabled:text-ink-muted data-current:border-signal-base";
@@ -25,10 +25,10 @@ const LINK_BUTTON: Record<"plain" | "go" | "danger", string> = {
 const KIND = { plain: "secondary", go: "primary", danger: "danger" } as const;
 
 const NOTE: Record<"plain" | "line" | "tries" | "email", string> = {
-  plain: "type-body-s m-0 min-w-0 text-ink-body [overflow-wrap:anywhere]",
-  line: "type-body-s m-0 min-w-0 text-ink-body [overflow-wrap:anywhere]",
-  tries: "type-body-s m-0 min-w-0 text-state-danger [overflow-wrap:anywhere]",
-  email: "type-data m-0 min-w-0 text-ink-strong [overflow-wrap:anywhere]",
+  plain: "type-body-s m-0 min-w-0 text-ink-body wrap-anywhere",
+  line: "type-body-s m-0 min-w-0 text-ink-body wrap-anywhere",
+  tries: "type-body-s m-0 min-w-0 text-state-danger wrap-anywhere",
+  email: "type-data m-0 min-w-0 text-ink-strong wrap-anywhere",
 };
 
 export function View({
@@ -65,7 +65,7 @@ export function Title(
   return (
     <h2
       {...props}
-      className="type-heading-m m-0 min-w-0 text-ink-strong [overflow-wrap:anywhere]"
+      className="type-heading-m m-0 min-w-0 text-ink-strong wrap-anywhere"
     />
   );
 }
@@ -100,7 +100,7 @@ export function Say(props: { children?: ReactNode }): ReactNode {
     <p
       role="alert"
       data-say
-      className="type-body-s m-0 min-w-0 text-state-danger [overflow-wrap:anywhere] empty:hidden"
+      className="type-body-s m-0 min-w-0 text-state-danger wrap-anywhere empty:hidden"
     >
       {props.children}
     </p>
@@ -172,7 +172,7 @@ export function Field(
     <div data-part="field" className="flex w-full min-w-0 flex-col gap-[8px]">
       <label
         htmlFor={id}
-        className="type-label min-w-0 text-ink-body [overflow-wrap:anywhere]"
+        className="type-label min-w-0 text-ink-body wrap-anywhere"
       >
         {label}
       </label>
@@ -203,7 +203,7 @@ export function Lines(props: {
     <div data-part="field" className="flex w-full min-w-0 flex-col gap-[8px]">
       <label
         htmlFor={id}
-        className="type-label min-w-0 text-ink-body [overflow-wrap:anywhere]"
+        className="type-label min-w-0 text-ink-body wrap-anywhere"
       >
         {props.label}
       </label>
@@ -226,7 +226,7 @@ export function Lines(props: {
         <p
           id={`${id}-hint`}
           data-part="hint"
-          className="type-body-s m-0 min-w-0 text-ink-muted [overflow-wrap:anywhere]"
+          className="type-body-s m-0 min-w-0 text-ink-muted wrap-anywhere"
         >
           {props.hint}
         </p>

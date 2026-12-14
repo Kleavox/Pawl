@@ -43,11 +43,11 @@ export function Banner(props: {
     >
       <span
         data-part="word"
-        className={join("type-label min-w-0 [overflow-wrap:anywhere]", word)}
+        className={join("type-label min-w-0 wrap-anywhere", word)}
       >
         {props.word}
       </span>
-      <span className="type-body-s min-w-0 text-ink-strong [overflow-wrap:anywhere]">
+      <span className="type-body-s min-w-0 text-ink-strong wrap-anywhere">
         {props.children}
       </span>
     </div>

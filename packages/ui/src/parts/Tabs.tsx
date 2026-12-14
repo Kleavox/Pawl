@@ -78,7 +78,7 @@ export function Tabs(props: {
             onClick={() => select(tab.id)}
             onKeyDown={(event) => keyDown(event, index)}
             className={join(
-              "type-label flex min-w-0 flex-col gap-[10px] border-0 bg-transparent px-0 pt-[10px] pb-0 text-left [overflow-wrap:anywhere]",
+              "type-label flex min-w-0 flex-col gap-[10px] border-0 bg-transparent px-0 pt-[10px] pb-0 text-left wrap-anywhere",
               FOCUS,
               "focus-visible:outline-ink-strong",
               current ? "text-ink-strong" : "text-ink-muted",

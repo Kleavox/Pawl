@@ -4,6 +4,7 @@ import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import { BAR, DUR, EASE } from "./motion";
+import { edgeHoles } from "./world/geometry";
 
 const theme = readFileSync(resolve(process.cwd(), "src/theme.css"), "utf8");
 const flat = theme.replace(/\s+/g, " ");
@@ -26,7 +27,7 @@ describe("the theme, Tailwind's one configuration file", () => {
       [...theme.matchAll(/^\s*(--[a-z0-9-]+):/gm)].map((found) => found[1]!),
     );
     const allowed =
-      /^--(?:color|font|ease|dur|turn|enter|world|phone)-[a-z0-9-]+$|^--(?:fit|card-[xy]|win-[wh]|mid-[xy]|kb|pan)$/;
+      /^--(?:color|font|ease|dur|turn|enter|world|phone)-[a-z0-9-]+$|^--(?:fit|card-(?:[xy]|pad|line)|win-[wh]|mid-[xy]|kb|pan)$/;
     expect([...names].filter((name) => !allowed.test(name))).toEqual([]);
     expect(theme).not.toMatch(/@property|@utility (?:keycap|camera-|room-)/);
   });
@@ -76,8 +77,45 @@ describe("the theme, Tailwind's one configuration file", () => {
     }
   });
 
-  it("runs no animation forever", () => {
-    expect(theme).not.toMatch(/infinite/);
+  const RUN =
+    'html[data-run] :is([data-part="wheel"], [data-follows="wheel"]) { animation: run calc(5 * var(--dur-lap)) linear infinite; }';
+  const SWING =
+    'html[data-run] [data-follows="wheel"][data-slide] { animation: swing calc(var(--dur-lap) / 2) var(--ease-swing) calc(var(--dur-lap) * (var(--phase) - 405) / 360) infinite alternate; }';
+
+  it("runs nothing forever but the free wheel of a page whose pawl is up", () => {
+    expect(flat).toContain(RUN);
+    expect(flat).toContain(SWING);
+    expect(flat.indexOf(SWING)).toBeGreaterThan(
+      flat.indexOf(
+        "html[data-page] [data-follows][data-slide] { animation: none; }",
+      ),
+    );
+    expect(flat.replace(RUN, "").replace(SWING, "")).not.toMatch(/infinite/);
+    expect(theme).toContain(`--dur-lap: ${BAR.run.turn / 1000}s;`);
+    expect(flat).toContain(
+      "@keyframes run { from { transform: rotate(calc(var(--ratio, 1) * 45deg)); } to { transform: rotate(calc(var(--ratio, 1) * -1755deg)); } }",
+    );
+  });
+
+  it("keeps View X's holes on the running wheel of those pages, within 0.05 unit", () => {
+    const list = /--ease-swing: linear\(([^)]*)\)/.exec(flat)![1]!;
+    const wave = list.split(",").map(Number);
+    const lap = BAR.run.turn;
+    let worst = 0;
+    for (const { at, phase } of edgeHoles()) {
+      const delay = (lap * (phase - 405)) / 360;
+      for (let t = 0; t < lap; t += 25) {
+        const gone = ((t - delay) / (lap / 2)) % 2;
+        const p = gone > 1 ? 2 - gone : gone;
+        const spot = p * (wave.length - 1);
+        const low = Math.min(Math.floor(spot), wave.length - 2);
+        const eased = wave[low]! + (wave[low + 1]! - wave[low]!) * (spot - low);
+        const angle = 45 - (360 * t) / lap;
+        const want = at * Math.sin(((angle + phase) * Math.PI) / 180);
+        worst = Math.max(worst, Math.abs(at - 2 * at * eased - want));
+      }
+    }
+    expect(worst).toBeLessThan(0.05);
   });
 
   it("moves what follows the pawl and the wheel with them on the Worker's pages, by their ratio", () => {
@@ -329,8 +367,10 @@ describe("the Worker pages' entrance animations", () => {
   });
 
   it("plays each once: no count, no repeat, no loop", () => {
-    expect(block).not.toMatch(/infinite|animation-iteration-count/);
+    expect(block.match(/infinite/g)).toHaveLength(2);
+    expect(block).not.toMatch(/animation-iteration-count/);
     for (const text of declarations) {
+      if (/^(run|swing) /.test(text)) continue;
       const words = text.replaceAll(
         /var\([^)]*\)|calc\((?:[^()]|\([^)]*\))*\)/g,
         "x",

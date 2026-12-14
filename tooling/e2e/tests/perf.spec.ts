@@ -231,13 +231,12 @@ test.describe("on a desktop", () => {
 
     await worstSince(page, long, "entering explore", async () => {
       await whole.click();
-      await expect(regions).toHaveCount(9);
+      await expect(regions).toHaveCount(8);
       await still(page);
     });
     for (const name of [
       "Main view",
       "Detail D",
-      "View X",
       "Parts list",
       "Section C–C",
       "Notes",

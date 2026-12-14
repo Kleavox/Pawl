@@ -43,7 +43,7 @@ function Tick(props: {
           onChange={(event) => props.onChange(event.target.checked)}
           className="m-0 h-[20px] w-[20px] shrink-0 cursor-pointer accent-ink-strong outline-none"
         />
-        <span className="min-w-0 [overflow-wrap:anywhere]">{props.label}</span>
+        <span className="min-w-0 wrap-anywhere">{props.label}</span>
       </label>
     </FocusMarks>
   );

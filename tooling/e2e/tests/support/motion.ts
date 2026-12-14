@@ -1,5 +1,5 @@
 import { test as base, expect, type Page } from "@playwright/test";
-import { DUR, EASE } from "@pawl/ui/motion";
+import { BAR, DUR, EASE } from "@pawl/ui/motion";
 
 export type Ease = keyof typeof EASE | "linear";
 
@@ -74,6 +74,13 @@ const runs = (record: Recorded, spec: Spec): boolean =>
   record.duration === spec.span[1] &&
   sameEase(record.easing, spec.ease);
 
+const { start, turn, laps } = BAR.run;
+const RUN = [
+  at(start, "in"),
+  at([start[1], turn * laps]),
+  at([start[1], turn]),
+];
+
 const WHEELS = ["wheel", "egg-wheel", "egg-spin", "egg-coast"];
 const PAWLS = ["pawl", "pawl-lift", "pawl-drop", "tap", "sign", "egg-pawl"];
 
@@ -102,17 +109,21 @@ export function following(bars: Table): Table {
   const table = merge(bars, driven(bars));
   const mirror = (ids: readonly string[]): Spec[] =>
     ids.flatMap((id) => table[id] ?? []);
-  const wheel = mirror([
-    ...WHEELS,
-    ...WHEELS.flatMap((id) => [`${id}-yield`, `${id}-fall-yield`]),
-    ...PAWLS.map((id) => `${id}-yield`),
-  ]);
+  const wheel = [
+    at(start, "in"),
+    ...mirror([
+      ...WHEELS,
+      ...WHEELS.flatMap((id) => [`${id}-yield`, `${id}-fall-yield`]),
+      ...PAWLS.map((id) => `${id}-yield`),
+    ]),
+  ];
   const pawl = mirror([
     ...PAWLS,
     ...WHEELS.flatMap((id) => [`${id}-ride`, `${id}-fall`]),
   ]);
   return {
     ...table,
+    run: RUN,
     train: wheel,
     spring: pawl,
     "detail-wheel": wheel,
@@ -203,7 +214,9 @@ export function expectCamera(
 export function expectOnlyLawful(seen: readonly Recorded[]): void {
   for (const record of seen) {
     const where = `${record.id || "(camera)"} on ${record.target}`;
-    expect(record.iterations, `${where} repeats`).toBe(1);
+    expect(record.iterations, `${where} repeats`).toBe(
+      record.id === "run" && record.delay > 0 ? -1 : 1,
+    );
     expect(
       record.properties.filter((name) => !ALLOWED.has(name)),
       `${where} moves more than transform and opacity`,
@@ -312,6 +325,7 @@ export async function still(page: Page): Promise<void> {
       .every(
         (animation) =>
           animation.id === "dial" ||
+          animation.effect?.getTiming().iterations === Infinity ||
           animation.playState === "finished" ||
           animation.playState === "idle",
       ),

@@ -44,7 +44,7 @@ export function Field({
     >
       <label
         htmlFor={id}
-        className="type-label min-w-0 text-ink-body [overflow-wrap:anywhere]"
+        className="type-label min-w-0 text-ink-body wrap-anywhere"
       >
         {label}
       </label>
@@ -65,7 +65,7 @@ export function Field({
         data-part="hint"
         aria-live="polite"
         className={join(
-          "type-body-s m-0 min-h-[20px] min-w-0 [overflow-wrap:anywhere]",
+          "type-body-s m-0 min-h-[20px] min-w-0 wrap-anywhere",
           failed ? "text-state-danger" : "text-ink-muted",
         )}
       >

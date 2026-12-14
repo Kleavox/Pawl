@@ -74,7 +74,7 @@ export function LockoutTag(props: {
         </svg>
         <span
           className={join(
-            "relative block min-w-0 px-[8px] pt-[25px] text-center font-display text-[20px] leading-[1.1] font-bold tracking-[0.12em] [overflow-wrap:anywhere]",
+            "relative block min-w-0 px-[8px] pt-[25px] text-center font-display text-[20px] leading-[1.1] font-bold tracking-[0.12em] wrap-anywhere",
             look.word,
           )}
         >
@@ -82,7 +82,7 @@ export function LockoutTag(props: {
         </span>
       </div>
       <div className="flex min-w-0 flex-col border-x-2 border-b-2 border-ink-strong bg-paper-raised">
-        <p className="m-0 min-w-0 px-[10px] pt-[10px] text-center font-display text-[24px] leading-[0.95] font-bold text-ink-strong [overflow-wrap:anywhere]">
+        <p className="m-0 min-w-0 px-[10px] pt-[10px] text-center font-display text-[24px] leading-[0.95] font-bold text-ink-strong wrap-anywhere">
           {props.lines.map((line, index) => (
             <span key={index} className="block">
               {line}
@@ -94,14 +94,14 @@ export function LockoutTag(props: {
             data-part="countdown"
             role="timer"
             className={join(
-              "min-w-0 pt-[6px] text-center font-mono text-[18px] leading-[1.4] [overflow-wrap:anywhere]",
+              "min-w-0 pt-[6px] text-center font-mono text-[18px] leading-[1.4] wrap-anywhere",
               look.count,
             )}
           >
             {props.countdown}
           </span>
         )}
-        <span className="type-label mx-[12px] mt-[12px] min-w-0 border-t border-ink-strong pt-[6px] pb-[10px] text-center text-ink-muted [overflow-wrap:anywhere]">
+        <span className="type-label mx-[12px] mt-[12px] min-w-0 border-t border-ink-strong pt-[6px] pb-[10px] text-center text-ink-muted wrap-anywhere">
           {props.signed ?? "SIGNED: PAWL"}
         </span>
       </div>

@@ -336,13 +336,12 @@ describe("World", () => {
       B: "DETAIL B",
       C: "SECTION C–C",
       MAIN: "MAIN VIEW · SCALE 1 : 1",
-      X: "VIEW X",
       D: "DETAIL D",
       N: "NOTES",
       PARTS: "PARTS LIST",
       TABLE: "REVISIONS · RECENT SIGN-INS",
     });
-    expect(labels).toHaveLength(9);
+    expect(labels).toHaveLength(8);
     for (const label of labels) {
       expect(label.tagName.toLowerCase()).toBe("text");
       expect(label).not.toHaveAttribute("role");
@@ -350,19 +349,9 @@ describe("World", () => {
     }
   });
 
-  it("lays one region on the sheet for each of the nine views: each holds its view, its label and nothing of another, and none overlaps", () => {
+  it("lays one region on the sheet for each of the eight views: each holds its view, its label and nothing of another, and none overlaps", () => {
     const names = Object.keys(STOP_REGIONS);
-    expect(names).toEqual([
-      "A",
-      "B",
-      "MAIN",
-      "D",
-      "X",
-      "C",
-      "N",
-      "PARTS",
-      "TABLE",
-    ]);
+    expect(names).toEqual(["A", "B", "MAIN", "D", "C", "N", "PARTS", "TABLE"]);
     for (const name of names) expect(FRAMINGS, name).toHaveProperty(name);
     const inside = (
       outer: { x: number; y: number; w: number; h: number },
@@ -372,11 +361,11 @@ describe("World", () => {
       outer.y <= inner.y &&
       outer.x + outer.w >= inner.x + inner.w &&
       outer.y + outer.h >= inner.y + inner.h;
-    expect(STOP_REGIONS.X).toEqual(EDGE_VIEW.box);
     for (const [name, box] of [
       ["A", DETAIL.A],
       ["B", DETAIL.B],
       ["C", DETAIL.C],
+      ["MAIN", EDGE_VIEW.box],
       ["N", DETAIL_N],
       ["TABLE", REVISIONS],
       ["PARTS", { ...PARTS_LIST, h: PARTS_LIST.row * PARTS_LIST.rows }],
@@ -2694,6 +2683,8 @@ describe("Detail D, the parts list, the pitch dimension, the balloons and the po
       "pitch-dimension",
       "pointer-d",
       "items",
+      "callout-a",
+      "callout-b",
     ]) {
       expect(part(root, name).getAttribute("class")).toContain(
         "pointer-events-none",

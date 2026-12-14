@@ -70,3 +70,32 @@ for (const [bar, from, to] of [
     }
   });
 }
+
+test("a window that grows with no resize event, as Edge's does from its new-tab page, draws the sheet at its own size", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1358, height: 620 });
+  await page.addInitScript(() => {
+    window.addEventListener(
+      "resize",
+      (event) => event.stopImmediatePropagation(),
+      true,
+    );
+  });
+  await page.goto(`${PROVIDER}/`);
+  await page.setViewportSize({ width: 1358, height: 654 });
+  const zoom = page.getByRole("button", { name: "Zoom out" });
+  await expect(zoom).toBeVisible();
+  await watch(page, 1200);
+  await page.waitForTimeout(100);
+  await zoom.click();
+  await page.waitForTimeout(1400);
+  const all = await seen(page);
+  expect(all[0]!.scale, "at rest").toBeCloseTo((0.857 * 654) / 900, 3);
+  for (const [at, each] of all.slice(1).entries()) {
+    expect(each.scale, "the drawing only ever gets smaller").toBeLessThan(
+      all[at]!.scale + 0.0005,
+    );
+  }
+  expect(all.at(-1)!.scale).toBeCloseTo((0.43 * 654) / 900, 3);
+});

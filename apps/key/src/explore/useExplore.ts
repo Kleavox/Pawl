@@ -16,7 +16,6 @@ export const REGIONS: readonly { stop: Region; name: string }[] = [
   { stop: "B", name: "Detail B" },
   { stop: "MAIN", name: "Main view" },
   { stop: "D", name: "Detail D" },
-  { stop: "X", name: "View X" },
   { stop: "C", name: "Section C–C" },
   { stop: "N", name: "Notes" },
   { stop: "PARTS", name: "Parts list" },

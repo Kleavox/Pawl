@@ -15,14 +15,14 @@ export function Released(props: {
       </p>
       <h2
         id={props.titleId}
-        className="type-heading-m m-0 min-w-0 text-ink-strong [overflow-wrap:anywhere]"
+        className="type-heading-m m-0 min-w-0 text-ink-strong wrap-anywhere"
       >
         Signed out.
       </h2>
       {props.back ? (
         <p
           data-part="back"
-          className="type-body-s m-0 min-w-0 text-ink-body [overflow-wrap:anywhere]"
+          className="type-body-s m-0 min-w-0 text-ink-body wrap-anywhere"
         >
           {`Back to ${props.back}…`}
         </p>

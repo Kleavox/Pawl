@@ -198,12 +198,15 @@ test("finds a reduced-motion branch anywhere, token files included", () => {
   );
 });
 
-test("finds an animation that repeats, token files included", () => {
+test("finds an animation that repeats, token files included, past the running wheel's own", () => {
   assert.deepEqual(
     rulesOf({
       "packages/ui/src/a.css": `.x { animation: spin var(--dur-in) infinite; }`,
       "packages/ui/src/b.ts": `el.animate(frames, { iterations: Infinity });`,
-      "packages/ui/src/theme.css": `.x { animation-iteration-count: infinite; }`,
+      "packages/ui/src/theme.css": `.x { animation-iteration-count: infinite; }`
+        .repeat(3)
+        .replaceAll("}.", "}\n."),
+      "apps/key/src/motion/parts.ts": `el.animate(run, { iterations: Number.POSITIVE_INFINITY });\nel.animate(more, { iterations: Number.POSITIVE_INFINITY });`,
       "packages/ui/src/motion.ts": `export const LOOP = { iterations: Number.POSITIVE_INFINITY };`,
       "packages/ui/src/c.tsx": `const cls = "animate-[spin_1s_linear_infinite]";`,
     }),
@@ -211,6 +214,7 @@ test("finds an animation that repeats, token files included", () => {
       "packages/ui/src/a.css: animation that repeats",
       "packages/ui/src/b.ts: animation that repeats",
       "packages/ui/src/theme.css: animation that repeats",
+      "apps/key/src/motion/parts.ts: animation that repeats",
       "packages/ui/src/motion.ts: animation that repeats",
       `packages/ui/src/c.tsx: ${DURATION}`,
       "packages/ui/src/c.tsx: animation that repeats",

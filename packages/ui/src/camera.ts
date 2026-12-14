@@ -12,7 +12,6 @@ export type Framing =
   | "SHEET"
   | "MAIN"
   | "D"
-  | "X"
   | "PARTS"
   | "OVERVIEW";
 
@@ -66,9 +65,8 @@ export const FRAMINGS: Readonly<Record<Framing, Pose>> = {
   OFF: { s: 0.857, x: 2500, y: 1300 },
   TABLE: { s: 1.2, x: 1970, y: -105 },
   SHEET: { s: 0.8, x: 4127, y: -60 },
-  MAIN: { s: 0.85, x: -232, y: 320 },
+  MAIN: { s: 0.9, x: -125, y: 347 },
   D: { s: 1.6, x: 1445, y: 1479 },
-  X: { s: 0.96, x: 460, y: 396 },
   PARTS: { s: 1.6, x: 2120, y: 834 },
   OVERVIEW: { s: 0.43, x: -40, y: -46.5 },
 };
@@ -90,7 +88,6 @@ export const PHONE_BOXES: Readonly<Record<Framing, Box>> = {
   SHEET: WRITTEN,
   MAIN: GEAR,
   D: GEAR,
-  X: GEAR,
   PARTS: GEAR,
   OVERVIEW: SHEET,
 };
