@@ -133,7 +133,7 @@ for (const size of SIZES) {
     });
 
     for (const link of LINKS) {
-      test(`${link.name}: Tab reaches it at N and shows a ring, hover and focus turn its underline signal without moving, and ${link.by === "key" ? "Enter" : "a click"} opens ${link.path} in a new tab`, async ({
+      test(`${link.name}: Tab reaches it at N and shows a ring, hover and focus turn its underline signal without moving, and ${link.by === "key" ? "Enter" : "a click"} goes to ${link.path} in this tab`, async ({
         page,
       }) => {
         await atNotes(page);
@@ -168,21 +168,17 @@ for (const size of SIZES) {
         expect(hover.transition).toBe("0s");
         expect(hover.moving).toBe(0);
 
-        await expect(here).toHaveAttribute("target", "_blank");
-        await expect(here).toHaveAttribute("rel", "noopener noreferrer");
-        const before = page.url();
-        const opened = page.context().waitForEvent("page");
+        await expect(here).not.toHaveAttribute("target");
+        await expect(here).not.toHaveAttribute("rel");
+        const open = page.context().pages().length;
         if (link.by === "key") {
           await here.focus();
           await page.keyboard.press("Enter");
         } else {
           await here.click();
         }
-        const apart = await opened;
-        await apart.waitForLoadState("domcontentloaded");
-        expect(apart.url()).toBe(`${PROVIDER}${link.path}`);
-        expect(page.url()).toBe(before);
-        await expect(page.locator("html")).toHaveAttribute("data-framing", "N");
+        await expect(page).toHaveURL(`${PROVIDER}${link.path}`);
+        expect(page.context().pages()).toHaveLength(open);
       });
     }
   });

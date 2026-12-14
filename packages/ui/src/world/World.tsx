@@ -1,6 +1,7 @@
-import type { ReactNode } from "react";
+import type { CSSProperties, ReactNode } from "react";
 
 import { domainOf } from "../domain";
+import { SafetyHole, SafetyPin, SafetyRod } from "../parts/SafetyPin";
 import {
   arrowhead,
   BASELINE,
@@ -10,17 +11,19 @@ import {
   DETAIL,
   DETAIL_LABELS,
   EDGE_VIEW,
+  edgeHoles,
   HATCH,
   HATCHING,
   HEADER,
+  HIDDEN_DASH,
   hatchPath,
   ITEM_BALLOONS,
   MAIN_VIEW,
   MARK,
-  PAWL_LIFT_SCALE,
   pitchDimension,
+  type Plate,
   POINTER_D,
-  slideBy,
+  WHEEL,
   WORLD,
   ZONES,
 } from "./geometry";
@@ -30,6 +33,7 @@ import { Lug, Spring } from "./Frame";
 import { Notes } from "./Notes";
 import { PartsList } from "./PartsList";
 import { Pawl } from "./Pawl";
+import { type Slide, slideTransform } from "./ride";
 import { Revisions, type RevisionRow } from "./Revisions";
 import { TitleBlock, type TitleBlockProps } from "./TitleBlock";
 import { HiddenLines, Train, TrainClips } from "./Train";
@@ -41,7 +45,6 @@ export interface WorldProps {
   pawlLift?: number;
   titleBlock: TitleBlockProps;
   notes?: readonly string[];
-  newTab?: boolean;
   revisions?: readonly RevisionRow[];
   details?: ReactNode;
   children?: ReactNode;
@@ -183,11 +186,93 @@ function Header(props: { issuer: string }): ReactNode {
   );
 }
 
-function EdgeView(props: { lift: number }): ReactNode {
-  const { disc, boss, bore, axis, label, pawl } = EDGE_VIEW;
+const HIDDEN = "fill-none stroke-ink-muted";
+
+function rulesAt(x1: number, x2: number, ys: readonly number[]): string {
+  return ys.map((y) => `M${x1} ${y}H${x2}`).join("");
+}
+
+function slidStyle(slide: Slide, degrees: number): CSSProperties {
+  return { transform: slideTransform(slide, degrees) };
+}
+
+function EdgePlate(props: {
+  plate: Plate;
+  lift: number;
+  className: string;
+}): ReactNode {
+  const { x, w, top, bottom } = EDGE_VIEW[props.plate];
+  const name = `edge-${props.plate}`;
+  const stretch: Slide = { ratio: 1, phase: 0, plate: props.plate, edge: null };
+  return (
+    <>
+      <g
+        data-part={name}
+        data-follows="pawl"
+        data-slide=""
+        data-plate={props.plate}
+        style={{
+          transformBox: "view-box",
+          transformOrigin: `0px ${top}px`,
+          ...slidStyle(stretch, props.lift),
+        }}
+      >
+        <rect
+          x={x}
+          y={top}
+          width={w}
+          height={bottom - top}
+          className={props.className}
+        />
+        <path
+          d={`M${x} ${top}V${bottom}M${x + w} ${top}V${bottom}`}
+          className="fill-none stroke-ink-strong"
+          strokeWidth={1.5}
+        />
+      </g>
+      {(["top", "bottom"] as const).map((edge) => (
+        <path
+          key={edge}
+          data-part={`${name}-edge`}
+          data-follows="pawl"
+          data-slide=""
+          data-plate={props.plate}
+          data-edge={edge}
+          d={rulesAt(x, x + w, [edge === "top" ? top : bottom])}
+          style={slidStyle({ ...stretch, edge }, props.lift)}
+          className="fill-none stroke-ink-strong"
+          strokeWidth={1.5}
+          strokeLinecap="square"
+        />
+      ))}
+    </>
+  );
+}
+
+function EdgeView(props: { wheel: number; lift: number }): ReactNode {
+  const { disc, root, boss, bore, axis, lug, pivot, projection, label } =
+    EDGE_VIEW;
+  const faces = [disc.x, disc.x + disc.w] as const;
   return (
     <g data-part="edge-view" aria-hidden="true">
+      <path
+        data-projection=""
+        d={rulesAt(projection.x1, projection.x2, projection.ys)}
+        className="fill-none stroke-rule-faint"
+        strokeWidth={1}
+      />
       <rect
+        data-lug=""
+        x={lug.x}
+        y={lug.y}
+        width={lug.w}
+        height={lug.h}
+        fill={`url(#${HATCHING.id})`}
+        className="stroke-ink-strong"
+        strokeWidth={1.5}
+      />
+      <rect
+        data-disc=""
         x={disc.x}
         y={disc.y}
         width={disc.w}
@@ -195,7 +280,15 @@ function EdgeView(props: { lift: number }): ReactNode {
         className="fill-paper-raised stroke-ink-strong"
         strokeWidth={1.5}
       />
+      <path
+        data-root=""
+        d={rulesAt(...faces, root)}
+        className={HIDDEN}
+        strokeWidth={1}
+        strokeDasharray={HIDDEN_DASH}
+      />
       <rect
+        data-boss=""
         x={boss.x}
         y={boss.y}
         width={boss.w}
@@ -203,33 +296,60 @@ function EdgeView(props: { lift: number }): ReactNode {
         className="fill-paper-base stroke-ink-strong"
         strokeWidth={1.5}
       />
-      <rect
-        x={bore.x}
-        y={bore.y}
-        width={bore.w}
-        height={bore.h}
-        className="fill-paper-sunk stroke-ink-strong"
-        strokeWidth={1.5}
+      <path
+        data-bore=""
+        d={rulesAt(boss.x, boss.x + boss.w, bore)}
+        className={HIDDEN}
+        strokeWidth={1}
+        strokeDasharray={HIDDEN_DASH}
       />
+      {edgeHoles().map((hole) => (
+        <path
+          key={`${hole.phase} ${hole.at}`}
+          data-part="edge-hole"
+          data-follows="wheel"
+          data-slide=""
+          data-ratio={hole.at}
+          data-phase={hole.phase}
+          data-index={hole.index ? "" : undefined}
+          d={rulesAt(...faces, [WHEEL.cy - hole.r, WHEEL.cy + hole.r])}
+          style={slidStyle(
+            { ratio: hole.at, phase: hole.phase, plate: null, edge: null },
+            props.wheel,
+          )}
+          className={HIDDEN}
+          strokeWidth={1}
+          strokeDasharray={HIDDEN_DASH}
+        />
+      ))}
       <path
         d={`M${axis.x1} ${axis.y}H${axis.x2}`}
         className="fill-none stroke-ink-muted"
         strokeWidth={1}
         strokeDasharray={CUT.dash}
       />
+      <EdgePlate
+        plate="spring"
+        lift={props.lift}
+        className="fill-paper-raised"
+      />
+      <EdgePlate plate="pawl" lift={props.lift} className="fill-signal-base" />
       <rect
-        data-part="edge-pawl"
-        data-follows="pawl"
-        data-slide=""
-        data-ratio={-PAWL_LIFT_SCALE}
-        x={pawl.x}
-        y={pawl.y}
-        width={pawl.w}
-        height={pawl.h}
-        style={slideBy(-PAWL_LIFT_SCALE, props.lift)}
-        className="fill-signal-base stroke-ink-strong"
+        data-pivot=""
+        x={pivot.x1}
+        y={pivot.y - pivot.r}
+        width={pivot.x2 - pivot.x1}
+        height={2 * pivot.r}
+        className="fill-paper-raised stroke-ink-strong"
         strokeWidth={1.5}
       />
+      <path
+        d={`M${pivot.x1} ${pivot.y}H${pivot.x2}`}
+        className="fill-none stroke-ink-muted"
+        strokeWidth={1}
+        strokeDasharray={CUT.dash}
+      />
+      <SafetyRod />
       <text
         data-stop="X"
         x={label.x}
@@ -538,7 +658,7 @@ export function World(props: WorldProps): ReactNode {
           >
             MAIN VIEW · SCALE 1 : 1
           </text>
-          <EdgeView lift={props.pawlLift ?? 0} />
+          <EdgeView wheel={props.wheelAngle ?? 0} lift={props.pawlLift ?? 0} />
           <CutPlane />
           <g data-part="detail-a">
             <Box box={DETAIL.A} />
@@ -550,18 +670,20 @@ export function World(props: WorldProps): ReactNode {
           </g>
           <Section />
           <DetailD wheel={props.wheelAngle ?? 0} lift={props.pawlLift ?? 0} />
-          <Notes notes={props.notes} newTab={props.newTab} />
+          <Notes notes={props.notes} />
           <Revisions rows={props.revisions} />
           <PartsList />
-          <TitleBlock {...props.titleBlock} newTab={props.newTab} />
+          <TitleBlock {...props.titleBlock} />
           <Train angle={props.wheelAngle ?? 0} />
           <Lug />
           <Wheel angle={props.wheelAngle ?? 0} />
           <HiddenLines angle={props.wheelAngle ?? 0} />
           <WheelAxes />
           <Chip />
+          <SafetyHole />
           <Pawl lift={props.pawlLift ?? 0} />
           <Spring lift={props.pawlLift ?? 0} />
+          <SafetyPin />
           <Callout id="A" />
           <Callout id="B" />
           <PitchDimension />

@@ -35,6 +35,7 @@ import {
 import { AccessStep } from "./Access";
 import { MoreStep } from "./More";
 import {
+  accessLine,
   draftOf,
   EMPTY,
   leadOf,
@@ -46,6 +47,7 @@ import {
 } from "./registered";
 import { SecretStep } from "./Secret";
 import { TrustStep } from "./Trust";
+import { WhoStep } from "./Who";
 
 function metaOf(app: RegisteredClient): string {
   const where = (app.redirectUris[0] ?? "").replace(/^https?:\/\//u, "");
@@ -53,6 +55,7 @@ function metaOf(app: RegisteredClient): string {
     where === "" ? "--" : where,
     app.trust === "first_party" ? "first-party" : "outside",
     app.confidential ? "confidential" : "public + PKCE",
+    accessLine(app),
     pkceLine(app),
   ]
     .filter((part): part is string => part !== null)
@@ -323,6 +326,14 @@ export function RegistrySteps(): ReactNode {
     return () => window.removeEventListener("pagehide", wipe);
   }, []);
 
+  const holdsSecret = secretShown && typeof made?.secret === "string";
+  useEffect(() => {
+    if (!holdsSecret) return;
+    const ask = (event: BeforeUnloadEvent): void => event.preventDefault();
+    window.addEventListener("beforeunload", ask);
+    return () => window.removeEventListener("beforeunload", ask);
+  }, [holdsSecret]);
+
   return (
     <>
       <ListStep
@@ -348,7 +359,8 @@ export function RegistrySteps(): ReactNode {
       <TrustStep draft={draft} editing={editing !== null} onDraft={setDraft} />
       <ReturnStep draft={draft} editing={editing !== null} onDraft={setDraft} />
       <MoreStep draft={draft} editing={editing !== null} onDraft={setDraft} />
-      <AccessStep
+      <AccessStep draft={draft} editing={editing} onDraft={setDraft} />
+      <WhoStep
         draft={draft}
         editing={editing}
         onDraft={setDraft}

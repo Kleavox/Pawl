@@ -5,6 +5,7 @@ export {
   renderBadRequestPage,
   renderFaultPage,
   renderNotFoundPage,
+  renderRefusedPage,
 } from "./ErrorPage";
 export { renderSheetPage } from "./SheetPage";
 export {

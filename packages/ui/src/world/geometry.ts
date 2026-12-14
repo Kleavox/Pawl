@@ -44,6 +44,8 @@ export const PAWL_BOX = { x: 730, y: 496, w: 278, h: 86 } as const;
 export const PAWL_PIVOT = { x: 980, y: 540 } as const;
 export const PAWL_TIP = { x: 760, y: 582 } as const;
 
+export const SAFETY_PIN = { cx: 800, cy: 487.1, r: 9, travel: 40 } as const;
+
 export const PAWL_SHAPE = {
   body: "M759.8 581.9L748.4 539.4Q751 530 768 528Q870 522 958 553L986 567L992 513Q880 488 760 500Q734 506 730 530L740 566Q746 580 759.8 581.9Z",
   boss: 28,
@@ -96,17 +98,7 @@ export const MARK = {
 
 export const MAIN_VIEW = { x: 560, y: 1300 } as const;
 
-const EDGE_RIM = 520;
-const PAWL_ABOVE = WHEEL.cy - WHEEL.tip - PAWL_BOX.y;
-
-export const EDGE_VIEW = {
-  disc: { x: 1192, y: EDGE_RIM, w: 36, h: 760 },
-  pawl: { x: 1198, y: EDGE_RIM - PAWL_ABOVE, w: 24, h: PAWL_ABOVE },
-  boss: { x: 1180, y: 800, w: 60, h: 200 },
-  bore: { x: 1200, y: 856, w: 20, h: 88 },
-  axis: { x1: 1156, x2: 1264, y: 900 },
-  label: { x: 1186, y: 1292 },
-} as const;
+export const RELEASE_LIFT = 24;
 
 export const CALLOUT = {
   A: {
@@ -197,6 +189,7 @@ export const PARTS_LIST = {
   pad: 8,
   columns: [44, 225, 314],
   title: 10,
+  rows: 9,
 } as const;
 
 export const POINTER_D = {
@@ -276,13 +269,6 @@ export function turnAbout(
     transformOrigin: `${origin.x}px ${origin.y}px`,
     transform: `rotate(${degrees}deg)`,
   };
-}
-
-export function slideBy(ratio: number, degrees: number): CSSProperties {
-  return {
-    transform: `translateY(${ratio * Math.sin(radians(degrees))}px)`,
-    "--ratio": ratio,
-  } as CSSProperties;
 }
 
 export function followAbout(
@@ -494,12 +480,6 @@ export const NOSE_CLEAR = bisect(
   (lift) => pawlReach(lift) >= WHEEL.tip,
   40,
 );
-
-const noseRise = (lift: number): number =>
-  PAWL_TIP.y - about(PAWL_TIP, PAWL_PIVOT, lift).y;
-
-export const PAWL_LIFT_SCALE =
-  noseRise(NOSE_CLEAR) / Math.sin(radians(NOSE_CLEAR));
 
 const SEAT_EDGE = 1e-3;
 
@@ -789,6 +769,13 @@ export const ITEM_BALLOONS: readonly {
     }),
   },
   { item: 7, at: { x: 1130, y: 640 }, to: { x: 1090, y: 600 } },
+  {
+    item: 8,
+    at: { x: SAFETY_PIN.cx, y: 420 },
+    to: rounded(
+      onCircle({ x: SAFETY_PIN.cx, y: SAFETY_PIN.cy }, SAFETY_PIN.r, -90),
+    ),
+  },
 ];
 
 export const TRAIN_CLIP = {
@@ -939,3 +926,245 @@ export function hatchPath(rect: Rect, step: number): string {
   }
   return lines.join("");
 }
+
+export type Plate = "pawl" | "spring";
+
+const SPRING_LINE = trace(
+  `M${SPRING.from.x} ${SPRING.from.y}Q${SPRING.control.x} ${SPRING.control.y} ${SPRING.to.x} ${SPRING.to.y}`,
+  200,
+);
+
+function plateSpan(
+  plate: Plate,
+  lift: number,
+): { top: number; bottom: number } {
+  if (plate === "pawl") {
+    const ys = pawlOutline(lift).map((p) => p.y);
+    return {
+      top: Math.min(...ys, PAWL_PIVOT.y - PAWL_SHAPE.boss),
+      bottom: Math.max(...ys, PAWL_PIVOT.y + PAWL_SHAPE.boss),
+    };
+  }
+  const ys = SPRING_LINE.map(turner(SPRING.clamp, SPRING.ratio * lift)).map(
+    (p) => p.y,
+  );
+  const half = SPRING.width / 2;
+  return { top: Math.min(...ys) - half, bottom: Math.max(...ys) + half };
+}
+
+export const EDGE_TABLE = { from: -30, to: 90, step: 0.5 } as const;
+
+const thousandth = (n: number): number => Math.round(n * 1000) / 1000;
+
+function settled(plate: Plate, lift: number): { top: number; bottom: number } {
+  const { top, bottom } = plateSpan(plate, lift);
+  return { top: thousandth(top), bottom: thousandth(bottom) };
+}
+
+export function edgeTables(): Record<Plate, [number, number][]> {
+  const count =
+    Math.round((EDGE_TABLE.to - EDGE_TABLE.from) / EDGE_TABLE.step) + 1;
+  const table = (plate: Plate): [number, number][] =>
+    Array.from({ length: count }, (_, at) => {
+      const { top, bottom } = settled(
+        plate,
+        EDGE_TABLE.from + at * EDGE_TABLE.step,
+      );
+      return [top, bottom];
+    });
+  return { pawl: table("pawl"), spring: table("spring") };
+}
+
+export interface EdgeHole {
+  phase: number;
+  at: number;
+  r: number;
+  index: boolean;
+}
+
+export function edgeHoles(): EdgeHole[] {
+  const { at, r, every } = WHEEL.holes;
+  return [
+    ...Array.from({ length: 360 / every }, (_, hole) => ({
+      phase: hole * every - 90,
+      at,
+      r,
+      index: false,
+    })),
+    {
+      phase: -90,
+      at: WHEEL_EXTRAS.index.at,
+      r: WHEEL_EXTRAS.index.r,
+      index: true,
+    },
+  ];
+}
+
+const EDGE_X = 1210;
+const DEPTH = {
+  disc: 36,
+  boss: 60,
+  plate: 24,
+  spring: 12,
+  lug: 30,
+  gap: 6,
+  reach: 6,
+  head: 12,
+  axis: 54,
+} as const;
+const PROJECTION = { reach: 30, gap: 8 } as const;
+const EDGE_LABEL = { x: 1186, y: 1292, h: 16 } as const;
+
+const across = (w: number): { x: number; w: number } => ({
+  x: EDGE_X - w / 2,
+  w,
+});
+
+const LUG_YS = trace(FRAME_LUG.d, 1).map((p) => p.y);
+const EDGE_DISC = {
+  ...across(DEPTH.disc),
+  y: WHEEL.cy - WHEEL.tip,
+  h: 2 * WHEEL.tip,
+};
+const EDGE_BOSS = {
+  ...across(DEPTH.boss),
+  y: WHEEL.cy - WHEEL.hub,
+  h: 2 * WHEEL.hub,
+};
+const EDGE_PLATE = { ...across(DEPTH.plate), ...settled("pawl", 0) };
+const EDGE_LUG = {
+  x: EDGE_DISC.x + EDGE_DISC.w + DEPTH.gap,
+  w: DEPTH.lug,
+  y: Math.min(...LUG_YS),
+  h: Math.max(...LUG_YS) - Math.min(...LUG_YS),
+};
+const EDGE_PIVOT = {
+  x1: EDGE_PLATE.x - DEPTH.reach,
+  x2: EDGE_LUG.x + EDGE_LUG.w + DEPTH.reach,
+  y: PAWL_PIVOT.y,
+  r: PAWL_SHAPE.disc,
+};
+const EDGE_AXIS = {
+  x1: EDGE_X - DEPTH.axis,
+  x2: EDGE_X + DEPTH.axis,
+  y: WHEEL.cy,
+};
+const EDGE_TOP = Math.min(
+  EDGE_LUG.y,
+  ...[0, RELEASE_LIFT].flatMap((lift) =>
+    (["pawl", "spring"] as const).map((plate) => settled(plate, lift).top),
+  ),
+);
+const EDGE_LEFT = Math.min(EDGE_AXIS.x1, EDGE_BOSS.x, EDGE_PIVOT.x1);
+const EDGE_RIGHT = Math.max(EDGE_AXIS.x2, EDGE_PIVOT.x2);
+
+export const EDGE_VIEW = {
+  disc: EDGE_DISC,
+  root: [WHEEL.cy - WHEEL.root, WHEEL.cy + WHEEL.root],
+  boss: EDGE_BOSS,
+  bore: [WHEEL.cy - WHEEL.bore, WHEEL.cy + WHEEL.bore],
+  axis: EDGE_AXIS,
+  pawl: EDGE_PLATE,
+  spring: { ...across(DEPTH.spring), ...settled("spring", 0) },
+  lug: EDGE_LUG,
+  pivot: EDGE_PIVOT,
+  pin: {
+    rod: {
+      x1: EDGE_PLATE.x - DEPTH.head,
+      x2: EDGE_LUG.x + EDGE_LUG.w,
+      y: SAFETY_PIN.cy,
+      r: SAFETY_PIN.r,
+      head: DEPTH.head,
+      travel: SAFETY_PIN.travel,
+    },
+    plate: { top: EDGE_PLATE.top, bottom: EDGE_PLATE.bottom },
+  },
+  projection: {
+    x1: EDGE_LEFT - PROJECTION.gap - PROJECTION.reach,
+    x2: EDGE_LEFT - PROJECTION.gap,
+    gap: PROJECTION.gap,
+    across: EDGE_RIGHT - EDGE_LEFT + 2 * PROJECTION.gap + PROJECTION.reach,
+    ys: [
+      ...new Set([
+        EDGE_LUG.y,
+        EDGE_DISC.y,
+        PAWL_PIVOT.y,
+        EDGE_LUG.y + EDGE_LUG.h,
+        EDGE_BOSS.y,
+        EDGE_BOSS.y + EDGE_BOSS.h,
+        EDGE_DISC.y + EDGE_DISC.h,
+      ]),
+    ],
+  },
+  label: { x: EDGE_LABEL.x, y: EDGE_LABEL.y },
+  box: {
+    x: EDGE_LEFT,
+    y: EDGE_TOP,
+    w: EDGE_RIGHT - EDGE_LEFT,
+    h: EDGE_LABEL.y + EDGE_LABEL.h - EDGE_TOP,
+  },
+} as const;
+
+const HEADING_H = 32;
+const LABEL_H = 16;
+const MONO_ADVANCE = 8;
+
+function hull(...rects: Rect[]): Rect {
+  const x = Math.min(...rects.map((rect) => rect.x));
+  const y = Math.min(...rects.map((rect) => rect.y));
+  return {
+    x,
+    y,
+    w: Math.max(...rects.map((rect) => rect.x + rect.w)) - x,
+    h: Math.max(...rects.map((rect) => rect.y + rect.h)) - y,
+  };
+}
+
+const heading = (at: Point): Rect => ({ ...at, w: 0, h: HEADING_H });
+const label = (at: Point): Rect => ({ ...at, w: 0, h: LABEL_H });
+
+const D_TEXTS = [
+  DETAIL_D.state.engaged,
+  DETAIL_D.state.clear,
+  ...DETAIL_D.notes.map((note) => note.text),
+];
+
+const MAIN_TOP =
+  Math.min(...ITEM_BALLOONS.map((balloon) => balloon.at.y)) - CALLOUT.balloonR;
+
+export const STOP_REGIONS = {
+  A: hull(DETAIL.A, heading(DETAIL_LABELS.A)),
+  B: hull(DETAIL.B, heading(DETAIL_LABELS.B)),
+  MAIN: {
+    x: HEADER.brand.x,
+    y: MAIN_TOP,
+    w: EDGE_VIEW.box.x - HEADER.brand.x,
+    h: DETAIL_LABELS.C.y - MAIN_TOP,
+  },
+  D: hull(
+    {
+      x: DETAIL_D.cx - DETAIL_D.r,
+      y: DETAIL_D.cy - DETAIL_D.r,
+      w: 2 * DETAIL_D.r,
+      h: 2 * DETAIL_D.r,
+    },
+    {
+      x: DETAIL_D.state.x,
+      y: DETAIL_D.head.y,
+      w: Math.max(...D_TEXTS.map((text) => text.length)) * MONO_ADVANCE,
+      h: 0,
+    },
+  ),
+  X: EDGE_VIEW.box,
+  C: hull(DETAIL.C, heading(DETAIL_LABELS.C)),
+  N: hull({ x: NOTES.x, y: NOTES.headingY, w: NOTES.w, h: LABEL_H }, DETAIL_N),
+  PARTS: {
+    x: PARTS_LIST.x,
+    y: PARTS_LIST.y - PARTS_LIST.title - LABEL_H,
+    w: PARTS_LIST.w,
+    h: PARTS_LIST.row * PARTS_LIST.rows + PARTS_LIST.title + LABEL_H,
+  },
+  TABLE: hull(REVISIONS, label({ x: REVISIONS.x, y: REVISION_GRID.titleY })),
+} as const;
+
+export type Region = keyof typeof STOP_REGIONS;

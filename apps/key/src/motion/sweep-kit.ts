@@ -1,7 +1,18 @@
 import type { vi } from "vitest";
-import { DETAIL_D, engaged, pawlOutline, WHEEL, WHEEL_PATH } from "@pawl/ui";
+import {
+  DETAIL_D,
+  edgeHoles,
+  engaged,
+  pawlOutline,
+  slideMoves,
+  slideTransform,
+  spanAt,
+  WHEEL,
+  WHEEL_PATH,
+  type Slide,
+} from "@pawl/ui";
 
-import { degreesOf } from "./parts";
+import { degreesOf, slideOf } from "./parts";
 
 export interface Bar {
   el: Element;
@@ -120,8 +131,14 @@ type Read = (key: Keyframe) => number;
 const turnOf: Read = (key) => degreesOf(String(key.transform))!;
 const opacityOf: Read = (key) => Number(key.opacity);
 const SLIDE = /translateY\((-?[\d.e+-]+)px\)/u;
-const slideOf: Read = (key) =>
+const STRETCH = /scaleY\((-?[\d.e+-]+)\)/u;
+const shiftOf: Read = (key) =>
   Number(SLIDE.exec(String(key.transform))?.[1] ?? NaN);
+const stretchOf: Read = (key) => {
+  const css = String(key.transform);
+  if (!SLIDE.test(css)) return NaN;
+  return Number(STRETCH.exec(css)?.[1] ?? 1);
+};
 
 function valueOf(bar: Bar, progress: number, read: Read): number {
   const keys = bar.keys;
@@ -138,6 +155,25 @@ function valueOf(bar: Bar, progress: number, read: Read): number {
   return from + (to - from) * bezier(keys[at]!.easing)(local);
 }
 
+function progressOf(bar: Bar, t: number): number | undefined {
+  const start = (bar.born ?? 0) + Number(bar.opts.delay ?? 0);
+  const end = start + Number(bar.opts.duration);
+  const fill = bar.opts.fill ?? "none";
+  if (t < start) {
+    return fill === "both" || fill === "backwards" ? 0 : undefined;
+  }
+  if (t >= end) {
+    return fill === "both" || fill === "forwards" ? 1 : undefined;
+  }
+  return (t - start) / (end - start);
+}
+
+const counts = (bar: Bar, el: Element, read: Read): boolean =>
+  bar.el === el &&
+  bar.keys.length >= 2 &&
+  !bar.off &&
+  bar.keys.every((key) => !Number.isNaN(read(key)));
+
 function angleAt(
   bars: readonly Bar[],
   el: Element,
@@ -147,27 +183,37 @@ function angleAt(
 ): number {
   let angle = base;
   for (const bar of bars) {
-    if (bar.el !== el || bar.keys.length < 2 || bar.off) continue;
-    if (bar.keys.some((key) => Number.isNaN(read(key)))) continue;
-    const start = (bar.born ?? 0) + Number(bar.opts.delay ?? 0);
-    const end = start + Number(bar.opts.duration);
-    const fill = bar.opts.fill ?? "none";
-    let value: number | undefined;
-    if (t < start) {
-      if (fill === "both" || fill === "backwards") {
-        value = valueOf(bar, 0, read);
-      }
-    } else if (t >= end) {
-      if (fill === "both" || fill === "forwards") {
-        value = valueOf(bar, 1, read);
-      }
-    } else {
-      value = valueOf(bar, (t - start) / (end - start), read);
-    }
-    if (value === undefined) continue;
+    if (!counts(bar, el, read)) continue;
+    const progress = progressOf(bar, t);
+    if (progress === undefined) continue;
+    const value = valueOf(bar, progress, read);
     angle = bar.opts.composite === "add" ? angle + value : value;
   }
   return angle;
+}
+
+interface Slid {
+  t: number;
+  k: number;
+}
+
+function slidAt(
+  bars: readonly Bar[],
+  el: Element,
+  base: Slid,
+  now: number,
+): Slid {
+  let { t, k } = base;
+  for (const bar of bars) {
+    if (!counts(bar, el, shiftOf)) continue;
+    const progress = progressOf(bar, now);
+    if (progress === undefined) continue;
+    const by = valueOf(bar, progress, shiftOf);
+    const times = valueOf(bar, progress, stretchOf);
+    [t, k] =
+      bar.opts.composite === "add" ? [t + k * by, k * times] : [by, times];
+  }
+  return { t, k };
 }
 
 export interface Worst {
@@ -206,8 +252,13 @@ export function worstPose(
 const poseOf = (el: Element): number =>
   degreesOf((el as HTMLElement).style.transform) ?? 0;
 
-const slidFrom = (el: Element): number =>
-  Number(SLIDE.exec((el as HTMLElement).style.transform)?.[1] ?? 0);
+const slidFrom = (el: Element): Slid => {
+  const css = (el as HTMLElement).style.transform;
+  return {
+    t: Number(SLIDE.exec(css)?.[1] ?? 0),
+    k: Number(STRETCH.exec(css)?.[1] ?? 1),
+  };
+};
 
 export const FAKED: NonNullable<
   Parameters<typeof vi.useFakeTimers>[0]
@@ -226,7 +277,7 @@ export interface Timeline {
   now: () => number;
   pose: (el: Element) => number;
   shown: (el: Element) => number;
-  slid: (el: Element) => number;
+  slid: (el: Element) => Slid;
   run: (until: number, watch?: (now: number, settled: boolean) => void) => void;
   idle: () => boolean;
 }
@@ -245,8 +296,8 @@ export function timeline(advance: (ms: number) => void): Timeline {
       now,
       opacityOf,
     );
-  const slid = (el: Element, upTo = bars.length): number =>
-    angleAt(bars.slice(0, upTo), el, slidFrom(el), now, slideOf);
+  const slid = (el: Element, upTo = bars.length): Slid =>
+    slidAt(bars.slice(0, upTo), el, slidFrom(el), now);
   Element.prototype.animate = function animate(
     this: Element,
     keys: Keyframe[] | PropertyIndexedKeyframes | null,
@@ -272,8 +323,14 @@ export function timeline(advance: (ms: number) => void): Timeline {
         if (bar.off) return;
         if (bar.keys.every((key) => key.transform === undefined)) {
           el.style.opacity = String(shown(el, index));
-        } else if (bar.keys.every((key) => !Number.isNaN(slideOf(key)))) {
-          el.style.transform = `translateY(${slid(el, index)}px)`;
+        } else if (bar.keys.every((key) => !Number.isNaN(shiftOf(key)))) {
+          const { t, k } = slid(el, index);
+          const stretched = bar.keys.some((key) =>
+            STRETCH.test(String(key.transform)),
+          );
+          el.style.transform = stretched
+            ? `translateY(${t}px) scaleY(${k})`
+            : `translateY(${t}px)`;
         } else {
           el.style.transform = `rotate(${pose(el, index)}deg)`;
         }
@@ -332,6 +389,12 @@ export interface Detailed {
   slide: number;
 }
 
+interface Slider {
+  el: Element;
+  slide: Slide;
+  driver: "wheel" | "pawl";
+}
+
 function detailOf(wheel: Element) {
   const scope = wheel.closest("[data-world]") ?? wheel.ownerDocument;
   const find = (selector: string): Element => {
@@ -344,14 +407,28 @@ function detailOf(wheel: Element) {
     pawl: find('[data-follows="pawl"]'),
     engaged: find('[data-shows="engaged"]'),
     clear: find('[data-shows="clear"]'),
-    slide: slider(scope),
+    sliders: sliders(scope),
   };
 }
 
-function slider(scope: ParentNode): Element {
-  const found = scope.querySelector('[data-follows="pawl"][data-slide]');
-  if (found === null) throw new Error("View X has no sliding pawl");
+function sliders(scope: ParentNode): Slider[] {
+  const found = Array.from(scope.querySelectorAll("[data-slide]"), (el) => ({
+    el,
+    slide: slideOf(el)!,
+    driver: el.getAttribute("data-follows") as "wheel" | "pawl",
+  }));
+  for (const driver of ["wheel", "pawl"] as const) {
+    if (!found.some((one) => one.driver === driver)) {
+      throw new Error(`View X has nothing sliding with the ${driver}`);
+    }
+  }
   return found;
+}
+
+function shownMoves(slide: Slide, { t, k }: Slid): number[] {
+  if (slide.plate === null || slide.edge !== null) return [t];
+  const rest = spanAt(slide.plate, 0);
+  return [t, t + (k - 1) * (rest.bottom - rest.top)];
 }
 
 export function sweep(
@@ -364,7 +441,6 @@ export function sweep(
   const jumps: Jumps = { lift: 0, wheel: 0, liftAt: 0, wheelAt: 0 };
   const shown = detailOf(parts.wheel);
   const detail: Detailed = { overlap: 0, drift: 0, lag: 0, slide: 0 };
-  const scale = Number(shown.slide.getAttribute("data-ratio"));
   let wrong = 0;
   const worst: Worst = { at: 0, wheel: 0, lift: 0, overlap: 0 };
   const seen = new Map<string, number>();
@@ -397,12 +473,12 @@ export function sweep(
       Math.abs(near - wheel),
       Math.abs(far - lift),
     );
-    detail.slide = Math.max(
-      detail.slide,
-      Math.abs(
-        line.slid(shown.slide) - scale * Math.sin((lift * Math.PI) / 180),
-      ),
-    );
+    for (const { el, slide, driver } of shown.sliders) {
+      const want = slideMoves(slide, driver === "wheel" ? wheel : lift);
+      shownMoves(slide, line.slid(el)).forEach((value, at) => {
+        detail.slide = Math.max(detail.slide, Math.abs(value - want[at]!));
+      });
+    }
     const there = `${near.toFixed(4)} ${far.toFixed(4)}`;
     const cut = seen.get(there) ?? overlap(near, far);
     seen.set(there, cut);
@@ -428,4 +504,19 @@ export function sweep(
   }
   line.run(line.now() + 50, watch);
   return { ...worst, jumps, detail };
+}
+
+export function viewX(): string {
+  const holes = edgeHoles().map(
+    ({ at, phase }) =>
+      `<path data-part="edge-hole" data-follows="wheel" data-slide="" data-ratio="${at}" data-phase="${phase}" style="transform: ${slideTransform({ ratio: at, phase, plate: null, edge: null }, 0)}"></path>`,
+  );
+  const plates = (["pawl", "spring"] as const).flatMap((plate) => [
+    `<g data-part="edge-${plate}" data-follows="pawl" data-slide="" data-plate="${plate}" style="transform: translateY(0px) scaleY(1)"></g>`,
+    ...(["top", "bottom"] as const).map(
+      (edge) =>
+        `<path data-part="edge-${plate}-edge" data-follows="pawl" data-slide="" data-plate="${plate}" data-edge="${edge}" style="transform: translateY(0px)"></path>`,
+    ),
+  ]);
+  return `<g data-part="edge-view">${[...holes, ...plates].join("")}</g>`;
 }

@@ -1,4 +1,4 @@
-import { act, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -60,6 +60,8 @@ const DNS = {
   allowedScopes: ["openid", "email", "profile"],
   createdAt: "2026-10-15T10:00:00.000Z",
   pkceExemptUntil: null,
+  access: "everyone",
+  allowedEmails: [] as string[],
 };
 
 const NOTES = {
@@ -135,6 +137,11 @@ async function toAccess(): Promise<void> {
   await go();
 }
 
+async function toWho(): Promise<void> {
+  await toAccess();
+  await go();
+}
+
 function posted(): Record<string, unknown> {
   const call = vi
     .mocked(apiFetch)
@@ -152,7 +159,7 @@ async function registered(): Promise<void> {
     secret: SECRET,
   });
   renderPass({ view: "registry" }, { user: ADMIN });
-  await toAccess();
+  await toWho();
   await go();
   await screen.findByText(SECRET);
 }
@@ -293,7 +300,7 @@ describe("the registry", () => {
 });
 
 describe("registering an app", () => {
-  it("is six steps, each a tooth: name, trust, return address, more, access, secret", async () => {
+  it("is seven steps, each a tooth: name, trust, return address, more, access, who, secret", async () => {
     served([]);
     vi.mocked(apiFetch).mockResolvedValue({
       client: { ...DNS },
@@ -304,7 +311,7 @@ describe("registering an app", () => {
     expect(
       screen.getByRole("heading", { name: "New app — name." }),
     ).toBeVisible();
-    expect(hub()).toHaveTextContent("SECTION01/06");
+    expect(hub()).toHaveTextContent("SECTION01/07");
     expect(tooth).toHaveBeenLastCalledWith(expect.anything(), {
       from: 5,
       to: 6,
@@ -313,7 +320,7 @@ describe("registering an app", () => {
     expect(
       screen.getByRole("heading", { name: "New app — trust." }),
     ).toBeVisible();
-    expect(hub()).toHaveTextContent("SECTION02/06");
+    expect(hub()).toHaveTextContent("SECTION02/07");
     expect(tooth).toHaveBeenLastCalledWith(expect.anything(), {
       from: 6,
       to: 7,
@@ -322,7 +329,7 @@ describe("registering an app", () => {
     expect(
       screen.getByRole("heading", { name: "New app — return." }),
     ).toBeVisible();
-    expect(hub()).toHaveTextContent("SECTION03/06");
+    expect(hub()).toHaveTextContent("SECTION03/07");
     expect(screen.getByLabelText("Return address")).toHaveValue(
       "https://enroll.example.test/auth/callback",
     );
@@ -330,7 +337,7 @@ describe("registering an app", () => {
     expect(
       screen.getByRole("heading", { name: "New app — more." }),
     ).toBeVisible();
-    expect(hub()).toHaveTextContent("SECTION04/06");
+    expect(hub()).toHaveTextContent("SECTION04/07");
     expect(tooth).toHaveBeenLastCalledWith(expect.anything(), {
       from: 8,
       to: 9,
@@ -339,10 +346,20 @@ describe("registering an app", () => {
     expect(
       screen.getByRole("heading", { name: "New app — access." }),
     ).toBeVisible();
-    expect(hub()).toHaveTextContent("SECTION05/06");
+    expect(hub()).toHaveTextContent("SECTION05/07");
     expect(tooth).toHaveBeenLastCalledWith(expect.anything(), {
       from: 9,
       to: 10,
+    });
+    expect(apiFetch).not.toHaveBeenCalled();
+    await go();
+    expect(
+      screen.getByRole("heading", { name: "New app — who." }),
+    ).toBeVisible();
+    expect(hub()).toHaveTextContent("SECTION06/07");
+    expect(tooth).toHaveBeenLastCalledWith(expect.anything(), {
+      from: 10,
+      to: 11,
     });
     expect(apiFetch).not.toHaveBeenCalled();
     await go();
@@ -350,7 +367,7 @@ describe("registering an app", () => {
     expect(
       await screen.findByRole("heading", { name: "New app — the secret." }),
     ).toBeVisible();
-    expect(hub()).toHaveTextContent("SECTION06/06");
+    expect(hub()).toHaveTextContent("SECTION07/07");
     expect(screen.getByText(SECRET)).toBeVisible();
     expect(screen.getByText(DNS.id)).toBeVisible();
   });
@@ -367,6 +384,9 @@ describe("registering an app", () => {
     expect(card("outside").querySelector("[data-part='stamp']")).not.toBeNull();
     expect(card("outside")).not.toHaveAttribute("data-dim");
     expect(card("first_party")).toHaveAttribute("data-dim");
+    for (const trust of ["outside", "first_party"]) {
+      expect(card(trust)).not.toHaveClass("[&>li]:py-[8px]");
+    }
     await userEvent.click(
       screen.getByRole("button", { name: "Choose First-party" }),
     );
@@ -376,6 +396,7 @@ describe("registering an app", () => {
     expect(card("first_party")).not.toHaveAttribute("data-dim");
     expect(card("outside").querySelector("[data-part='stamp']")).toBeNull();
     expect(card("outside")).toHaveAttribute("data-dim");
+    await go();
     await go();
     await go();
     await go();
@@ -434,7 +455,7 @@ describe("registering an app", () => {
       ),
     );
     renderPass({ view: "registry" }, { user: ADMIN });
-    await toAccess();
+    await toWho();
     await go();
     expect(
       await screen.findByText("Sign in again to change registered apps."),
@@ -446,7 +467,7 @@ describe("registering an app", () => {
   });
 });
 
-describe("the more and access steps of a new app", () => {
+describe("the more, access and who steps of a new app", () => {
   const SUITE = "Test suite client: no PKCE for 7 days";
 
   function begun(): void {
@@ -470,6 +491,11 @@ describe("the more and access steps of a new app", () => {
     ).toBeVisible();
     expect(apiFetch).not.toHaveBeenCalled();
     await go();
+    expect(
+      screen.getByRole("heading", { name: "New app — who." }),
+    ).toBeVisible();
+    expect(apiFetch).not.toHaveBeenCalled();
+    await go();
     expect(posted()).toEqual({
       name: "DNS",
       homepage: "https://enroll.example.test",
@@ -480,6 +506,8 @@ describe("the more and access steps of a new app", () => {
       trust: "outside",
       allowedScopes: ["openid", "email", "profile"],
       testSuite: false,
+      access: "everyone",
+      allowedEmails: [],
     });
     expect(await screen.findByText(SECRET)).toBeVisible();
   });
@@ -546,6 +574,7 @@ describe("the more and access steps of a new app", () => {
     await go();
     await userEvent.click(screen.getByRole("checkbox", { name: "profile" }));
     await go();
+    await go();
     expect(posted()).toMatchObject({
       redirectUris: [
         "https://enroll.example.test/auth/callback",
@@ -572,6 +601,7 @@ describe("the more and access steps of a new app", () => {
     await userEvent.click(screen.getByRole("checkbox", { name: "email" }));
     await userEvent.click(screen.getByRole("checkbox", { name: "profile" }));
     await go();
+    await go();
     expect(posted().allowedScopes).toEqual(["openid"]);
   });
 
@@ -587,6 +617,7 @@ describe("the more and access steps of a new app", () => {
     );
     expect(card("public")).not.toHaveAttribute("data-dim");
     expect(card("confidential")).toHaveAttribute("data-dim");
+    await go();
     await go();
     expect(posted()).toMatchObject({ confidential: false, testSuite: false });
   });
@@ -608,6 +639,7 @@ describe("the more and access steps of a new app", () => {
     );
     expect(screen.getByRole("checkbox", { name: SUITE })).toBeVisible();
     await userEvent.click(screen.getByRole("checkbox", { name: SUITE }));
+    await go();
     await go();
     expect(posted()).toMatchObject({
       confidential: true,
@@ -631,6 +663,7 @@ describe("the more and access steps of a new app", () => {
     ).toBeVisible();
     expect(screen.queryByRole("checkbox", { name: SUITE })).toBeNull();
     await go();
+    await go();
     expect(posted()).toMatchObject({ trust: "first_party", testSuite: false });
   });
 
@@ -641,6 +674,7 @@ describe("the more and access steps of a new app", () => {
     await userEvent.click(
       screen.getByRole("button", { name: "Choose Public" }),
     );
+    await go();
     await go();
     expect(posted()).toMatchObject({ confidential: false, testSuite: false });
   });
@@ -654,7 +688,7 @@ describe("the more and access steps of a new app", () => {
         "invalid_input",
       ),
     );
-    await toAccess();
+    await toWho();
     await go();
     expect(
       await screen.findByText(
@@ -662,7 +696,7 @@ describe("the more and access steps of a new app", () => {
       ),
     ).toBeVisible();
     expect(
-      screen.getByRole("heading", { name: "New app — access." }),
+      screen.getByRole("heading", { name: "New app — who." }),
     ).toBeVisible();
   });
 
@@ -677,6 +711,7 @@ describe("the more and access steps of a new app", () => {
     await userEvent.click(
       screen.getByRole("button", { name: "Choose Public" }),
     );
+    await go();
     await go();
     expect(await screen.findByText(DNS.id)).toBeVisible();
     expect(screen.getByText(/A public app has no secret/)).toBeVisible();
@@ -728,7 +763,7 @@ describe("the secret", () => {
     await userEvent.click(screen.getByRole("button", { name: "Done" }));
     expect(seen).toBe(false);
     expect(tab).toHaveBeenLastCalledWith(expect.anything(), {
-      from: 11,
+      from: 12,
       to: 5,
     });
     expect(everything()).not.toContain(SECRET);
@@ -766,6 +801,91 @@ describe("the secret", () => {
   });
 });
 
+describe("the prompt before leaving the page", () => {
+  function asked(): boolean {
+    const event = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(event);
+    return event.defaultPrevented;
+  }
+
+  it("is asked for while the secret is shown, and the listener is added once", async () => {
+    const add = vi.spyOn(window, "addEventListener");
+    try {
+      expect(asked()).toBe(false);
+      await registered();
+      expect(asked()).toBe(true);
+      expect(
+        add.mock.calls.filter(([type]) => type === "beforeunload"),
+      ).toHaveLength(1);
+    } finally {
+      add.mockRestore();
+    }
+  });
+
+  it("goes when the person leaves the card, by Done or by any other way", async () => {
+    const remove = vi.spyOn(window, "removeEventListener");
+    try {
+      await registered();
+      expect(asked()).toBe(true);
+      await userEvent.click(screen.getByRole("button", { name: "Done" }));
+      expect(asked()).toBe(false);
+      expect(
+        remove.mock.calls.filter(([type]) => type === "beforeunload"),
+      ).toHaveLength(1);
+    } finally {
+      remove.mockRestore();
+    }
+    cleanup();
+    expect(asked()).toBe(false);
+    await registered();
+    expect(asked()).toBe(true);
+    await userEvent.click(screen.getByRole("tab", { name: "01 PROFILE" }));
+    expect(asked()).toBe(false);
+  });
+
+  it("goes with the page's own wipe, since nothing is left to lose", async () => {
+    await registered();
+    expect(asked()).toBe(true);
+    act(() => {
+      window.dispatchEvent(new Event("pagehide"));
+    });
+    expect(asked()).toBe(false);
+  });
+
+  it("is not asked for an app that has no secret to lose", async () => {
+    served([]);
+    vi.mocked(apiFetch).mockResolvedValue({
+      client: { ...DNS, confidential: false },
+      secret: null,
+    });
+    renderPass({ view: "registry" }, { user: ADMIN });
+    await toAccess();
+    await userEvent.click(
+      screen.getByRole("button", { name: "Choose Public" }),
+    );
+    await go();
+    await go();
+    expect(await screen.findByText(DNS.id)).toBeVisible();
+    expect(asked()).toBe(false);
+  });
+
+  it("is not asked once an edit is saved, which shows no secret", async () => {
+    served();
+    vi.mocked(apiFetch).mockResolvedValue({
+      client: { ...DNS, name: "DNS 2" },
+    });
+    renderPass({ view: "registry" }, { user: ADMIN });
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Edit DNS" }),
+    );
+    for (let step = 0; step < 6; step += 1) await go();
+    expect(
+      await screen.findByRole("heading", { name: "Edit app — saved." }),
+    ).toBeVisible();
+    expect(asked()).toBe(false);
+  });
+});
+
 describe("the safety catch in the registry", () => {
   const unconfirmed = () =>
     new ApiError("Confirm it is you to go on.", 409, "confirmation_required");
@@ -781,7 +901,7 @@ describe("the safety catch in the registry", () => {
       return { client: { ...DNS }, secret: SECRET };
     });
     renderPass({ view: "registry" }, { user: ADMIN });
-    await toAccess();
+    await toWho();
     await go();
     await userEvent.click(
       await screen.findByRole("button", { name: "Use a passkey" }),
@@ -852,6 +972,11 @@ describe("editing an app", () => {
     ).toBeVisible();
     expect(apiFetch).not.toHaveBeenCalled();
     await go();
+    expect(
+      screen.getByRole("heading", { name: "Edit app — who." }),
+    ).toBeVisible();
+    expect(apiFetch).not.toHaveBeenCalled();
+    await go();
     expect(apiFetch).toHaveBeenCalledTimes(1);
     expect(apiFetch).toHaveBeenCalledWith(
       "/api/registry/clients/ab2cd3ef4gh5",
@@ -867,6 +992,8 @@ describe("editing an app", () => {
           postLogoutRedirectUris: [],
           backchannelLogoutUri: null,
           allowedScopes: ["openid", "email", "profile"],
+          access: "everyone",
+          allowedEmails: [],
         }),
       },
     );
@@ -916,6 +1043,7 @@ describe("editing an app", () => {
     expect(screen.getByRole("checkbox", { name: "profile" })).not.toBeChecked();
     await userEvent.click(screen.getByRole("checkbox", { name: "profile" }));
     await go();
+    await go();
     const body = JSON.parse(
       (vi.mocked(apiFetch).mock.calls[0]![1] as { body: string }).body,
     ) as Record<string, unknown>;
@@ -932,6 +1060,8 @@ describe("editing an app", () => {
       ],
       backchannelLogoutUri: null,
       allowedScopes: ["openid", "email", "profile"],
+      access: "everyone",
+      allowedEmails: [],
     });
   });
 
@@ -962,6 +1092,297 @@ describe("editing an app", () => {
       screen.getByText(/The type and the PKCE setting cannot change/),
     ).toBeVisible();
     expect(screen.getByText(/Test suite client: no PKCE until/)).toBeVisible();
+  });
+});
+
+describe("the who step", () => {
+  const ROWS = [
+    ["everyone", "Everyone", "Anyone with a Pawl key can sign in, as today."],
+    [
+      "owner",
+      "Only the owner",
+      "Only an ADMIN key. A promotion or a disable shows at once.",
+    ],
+    [
+      "listed",
+      "Only these people",
+      "Addresses, or a whole domain such as @example.com.",
+    ],
+  ] as const;
+
+  const HINT =
+    "One a line: an address, or @domain for everyone at that domain (not its subdomains).";
+
+  function begun(): void {
+    served([]);
+    vi.mocked(apiFetch).mockResolvedValue({
+      client: { ...DNS },
+      secret: SECRET,
+    });
+    renderPass({ view: "registry" }, { user: ADMIN });
+  }
+
+  async function edit(app: unknown): Promise<void> {
+    served([app]);
+    vi.mocked(apiFetch).mockResolvedValue({ client: app });
+    renderPass({ view: "registry" }, { user: ADMIN });
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Edit DNS" }),
+    );
+    await go();
+    await go();
+    await go();
+    await go();
+    await go();
+  }
+
+  it("offers the three rules as rows, with Everyone chosen and no list", async () => {
+    begun();
+    await toWho();
+    expect(
+      screen.getByRole("heading", { name: "New app — who." }),
+    ).toBeVisible();
+    for (const [value, title, meta] of ROWS) {
+      expect(card(value)).toHaveTextContent(title);
+      expect(card(value)).toHaveTextContent(meta);
+    }
+    expect(card("everyone")).toHaveTextContent("✓ Chosen");
+    expect(card("everyone")).not.toHaveAttribute("data-dim");
+    for (const [value] of ROWS) {
+      expect(card(value), `the ${value} row`).toHaveClass("[&>li]:py-[8px]");
+    }
+    expect(card("owner")).toHaveAttribute("data-dim");
+    expect(card("listed")).toHaveAttribute("data-dim");
+    expect(
+      screen.getByRole("button", { name: "Choose Only the owner" }),
+    ).toBeVisible();
+    expect(screen.queryByLabelText("People and domains")).toBeNull();
+    expect(screen.getByRole("button", { name: "Register" })).toBeVisible();
+  });
+
+  it("registers with the owner rule and no list", async () => {
+    begun();
+    await toWho();
+    await userEvent.click(
+      screen.getByRole("button", { name: "Choose Only the owner" }),
+    );
+    expect(card("owner")).toHaveTextContent("✓ Chosen");
+    expect(screen.queryByLabelText("People and domains")).toBeNull();
+    await go();
+    expect(posted()).toMatchObject({ access: "owner", allowedEmails: [] });
+  });
+
+  it("shows the list field only for the listed rule, and sends its lines trimmed", async () => {
+    begun();
+    await toWho();
+    await userEvent.click(
+      screen.getByRole("button", { name: "Choose Only these people" }),
+    );
+    const field = screen.getByLabelText("People and domains");
+    expect(field).toBeVisible();
+    expect(field).toHaveAttribute("rows", "2");
+    expect(field).toHaveAccessibleDescription(HINT);
+    expect(screen.getByText(HINT)).toBeVisible();
+    await userEvent.type(
+      field,
+      "  ana@example.com  {Enter}{Enter}   @Example.org{Enter}",
+    );
+    await go();
+    expect(posted()).toMatchObject({
+      access: "listed",
+      allowedEmails: ["ana@example.com", "@Example.org"],
+    });
+  });
+
+  it("keeps what was typed when the rule changes away and back, and sends no list for another rule", async () => {
+    begun();
+    await toWho();
+    await userEvent.click(
+      screen.getByRole("button", { name: "Choose Only these people" }),
+    );
+    await userEvent.type(
+      screen.getByLabelText("People and domains"),
+      "ana@example.com",
+    );
+    await userEvent.click(
+      screen.getByRole("button", { name: "Choose Only the owner" }),
+    );
+    expect(screen.queryByLabelText("People and domains")).toBeNull();
+    await userEvent.click(
+      screen.getByRole("button", { name: "Choose Only these people" }),
+    );
+    expect(screen.getByLabelText("People and domains")).toHaveValue(
+      "ana@example.com",
+    );
+    await userEvent.click(
+      screen.getByRole("button", { name: "Choose Everyone" }),
+    );
+    await go();
+    expect(posted()).toMatchObject({ access: "everyone", allowedEmails: [] });
+  });
+
+  it("steps back to access with what was chosen kept", async () => {
+    begun();
+    await toWho();
+    await userEvent.click(
+      screen.getByRole("button", { name: "Choose Only the owner" }),
+    );
+    await userEvent.click(screen.getByRole("button", { name: "‹ Access" }));
+    expect(
+      screen.getByRole("heading", { name: "New app — access." }),
+    ).toBeVisible();
+    await go();
+    expect(card("owner")).toHaveTextContent("✓ Chosen");
+  });
+
+  it("says what the API refused about the list on the same card", async () => {
+    begun();
+    vi.mocked(apiFetch).mockRejectedValue(
+      new ApiError(
+        "nope is not an email address or an @domain.",
+        400,
+        "invalid_input",
+      ),
+    );
+    await toWho();
+    await userEvent.click(
+      screen.getByRole("button", { name: "Choose Only these people" }),
+    );
+    await userEvent.type(screen.getByLabelText("People and domains"), "nope");
+    await go();
+    expect(
+      await screen.findByText("nope is not an email address or an @domain."),
+    ).toBeVisible();
+    expect(
+      screen.getByRole("heading", { name: "New app — who." }),
+    ).toBeVisible();
+  });
+
+  it.each(["", "   {Enter}  {Enter}"])(
+    "refuses an empty list on the card, before any request or confirmation (%j)",
+    async (typed) => {
+      begun();
+      vi.mocked(apiFetch).mockRejectedValue(
+        new ApiError("Confirm first.", 403, "confirmation_required"),
+      );
+      await toWho();
+      await userEvent.click(
+        screen.getByRole("button", { name: "Choose Only these people" }),
+      );
+      if (typed !== "") {
+        await userEvent.type(
+          screen.getByLabelText("People and domains"),
+          typed,
+        );
+      }
+      await go();
+      expect(
+        await screen.findByText(
+          "An access list needs at least one address or @domain.",
+        ),
+      ).toBeVisible();
+      expect(
+        screen.getByRole("heading", { name: "New app — who." }),
+      ).toBeVisible();
+      expect(apiFetch).not.toHaveBeenCalled();
+      expect(screen.getByRole("button", { name: "Register" })).toBeEnabled();
+    },
+  );
+
+  it("refuses an empty list on Save of an edit as well, and lets an everyone rule through with no list", async () => {
+    await edit({
+      ...DNS,
+      access: "listed",
+      allowedEmails: ["ana@example.com"],
+    });
+    await userEvent.clear(screen.getByLabelText("People and domains"));
+    await go();
+    expect(
+      await screen.findByText(
+        "An access list needs at least one address or @domain.",
+      ),
+    ).toBeVisible();
+    expect(apiFetch).not.toHaveBeenCalled();
+    await userEvent.click(
+      screen.getByRole("button", { name: "Choose Everyone" }),
+    );
+    await go();
+    expect(apiFetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("pre-selects the stored rule and its list when an app is edited, and sends them on Save", async () => {
+    await edit({
+      ...DNS,
+      access: "listed",
+      allowedEmails: ["ana@example.com", "@example.org"],
+    });
+    expect(
+      screen.getByRole("heading", { name: "Edit app — who." }),
+    ).toBeVisible();
+    expect(card("listed")).toHaveTextContent("✓ Chosen");
+    expect(card("everyone")).toHaveAttribute("data-dim");
+    expect(screen.getByLabelText("People and domains")).toHaveValue(
+      "ana@example.com\n@example.org",
+    );
+    expect(screen.getByRole("button", { name: "Save" })).toBeVisible();
+    await userEvent.type(
+      screen.getByLabelText("People and domains"),
+      "{Enter}bo@example.net",
+    );
+    await go();
+    const body = JSON.parse(
+      (vi.mocked(apiFetch).mock.calls[0]![1] as { body: string }).body,
+    ) as Record<string, unknown>;
+    expect(body).toMatchObject({
+      access: "listed",
+      allowedEmails: ["ana@example.com", "@example.org", "bo@example.net"],
+    });
+    expect(body).not.toHaveProperty("trust");
+  });
+
+  it("lets an edit change the rule, unlike trust and type", async () => {
+    await edit({ ...DNS, access: "owner" });
+    expect(card("owner")).toHaveTextContent("✓ Chosen");
+    await userEvent.click(
+      screen.getByRole("button", { name: "Choose Everyone" }),
+    );
+    await go();
+    const body = JSON.parse(
+      (vi.mocked(apiFetch).mock.calls[0]![1] as { body: string }).body,
+    ) as Record<string, unknown>;
+    expect(body).toMatchObject({ access: "everyone", allowedEmails: [] });
+  });
+});
+
+describe("the rule in the list", () => {
+  it("says owner only, or how many are listed, and nothing for everyone", async () => {
+    served([
+      DNS,
+      { ...NOTES, id: "own", name: "Mine", access: "owner" },
+      {
+        ...NOTES,
+        id: "few",
+        name: "Few",
+        access: "listed",
+        allowedEmails: ["a@b.test", "@c.test", "d@e.test"],
+      },
+    ]);
+    renderPass({ view: "registry" }, { user: ADMIN });
+    expect(
+      await screen.findByText(
+        "enroll.example.test/auth/callback · outside · confidential",
+      ),
+    ).toBeVisible();
+    expect(
+      screen.getByText(
+        "notes.example.test/auth/callback · first-party · confidential · owner only",
+      ),
+    ).toBeVisible();
+    expect(
+      screen.getByText(
+        "notes.example.test/auth/callback · first-party · confidential · 3 listed",
+      ),
+    ).toBeVisible();
   });
 });
 

@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { Env } from "../env";
 import { hashToken } from "../lib/crypto";
 import {
+  accessAllows,
   findClient,
   pkceExempt,
   postLogoutUriAllowed,
@@ -21,6 +22,8 @@ const client: OidcClient = {
   firstParty: false,
   sector: "cloudflareaccess.com",
   pkceExemptUntil: null,
+  access: "everyone",
+  allowedEmails: [],
 };
 
 const registered = client.redirectUris[0] ?? "";
@@ -110,10 +113,37 @@ describe("findClient", () => {
         trust: "outside",
         sector: client.sector,
         pkce_exempt_until: null,
+        access: "everyone",
+        allowed_emails: "[]",
       }),
       client.id,
     );
     expect(found).toEqual(client);
+  });
+
+  it("reads the rule and the list", async () => {
+    const found = await findClient(
+      dbReturning({
+        id: client.id,
+        name: client.name,
+        redirect_uris: JSON.stringify(client.redirectUris),
+        post_logout_redirect_uris: JSON.stringify(
+          client.postLogoutRedirectUris,
+        ),
+        allowed_scopes: JSON.stringify(client.allowedScopes),
+        confidential: 1,
+        trust: "outside",
+        sector: client.sector,
+        pkce_exempt_until: null,
+        access: "listed",
+        allowed_emails: '["ana@product.test","@team.test"]',
+      }),
+      client.id,
+    );
+    expect(found).toMatchObject({
+      access: "listed",
+      allowedEmails: ["ana@product.test", "@team.test"],
+    });
   });
 
   it("reads the end of a test-suite client's exemption", async () => {
@@ -130,6 +160,8 @@ describe("findClient", () => {
         trust: "outside",
         sector: client.sector,
         pkce_exempt_until: "2026-12-18T10:20:30.000Z",
+        access: "everyone",
+        allowed_emails: "[]",
       }),
       client.id,
     );
@@ -172,6 +204,76 @@ describe("pkceExempt", () => {
     expect(pkceExempt(exemptUntil(null), 0)).toBe(false);
     expect(pkceExempt(exemptUntil("later"), 0)).toBe(false);
     expect(pkceExempt(exemptUntil(""), 0)).toBe(false);
+  });
+});
+
+describe("accessAllows", () => {
+  type Rule = Pick<OidcClient, "access" | "allowedEmails">;
+  const listed: Rule = {
+    access: "listed",
+    allowedEmails: ["ana@product.test", "@kleavox.xyz"],
+  };
+  const person = (email: string, verified = true, role = "USER") => ({
+    email,
+    verified,
+    role,
+  });
+
+  it("lets anyone in under everyone, verified or not", () => {
+    const open: Rule = { access: "everyone", allowedEmails: [] };
+    expect(accessAllows(open, person("a@x.test"))).toBe(true);
+    expect(accessAllows(open, person("a@x.test", false))).toBe(true);
+    expect(accessAllows(open, person("a@x.test", true, "ADMIN"))).toBe(true);
+  });
+
+  it("lets in only an ADMIN under owner, whatever the address", () => {
+    const only: Rule = { access: "owner", allowedEmails: [] };
+    expect(accessAllows(only, person("a@x.test", true, "ADMIN"))).toBe(true);
+    expect(accessAllows(only, person("a@x.test", false, "ADMIN"))).toBe(true);
+    expect(accessAllows(only, person("a@x.test", true, "USER"))).toBe(false);
+    expect(accessAllows(only, person("a@x.test", true, "admin"))).toBe(false);
+    expect(accessAllows(only, person("a@x.test", true, ""))).toBe(false);
+  });
+
+  it("lets in a verified exact address, and a verified address at a listed domain", () => {
+    expect(accessAllows(listed, person("ana@product.test"))).toBe(true);
+    expect(accessAllows(listed, person("anyone@kleavox.xyz"))).toBe(true);
+    expect(accessAllows(listed, person("bo@product.test"))).toBe(false);
+    expect(accessAllows(listed, person("ana@other.test"))).toBe(false);
+  });
+
+  it("matches a domain exactly, never a subdomain or a longer name", () => {
+    expect(accessAllows(listed, person("a@sub.kleavox.xyz"))).toBe(false);
+    expect(accessAllows(listed, person("a@kleavox.xyz.evil.test"))).toBe(false);
+    expect(accessAllows(listed, person("a@evilkleavox.xyz"))).toBe(false);
+    expect(accessAllows(listed, person("a@b@kleavox.xyz"))).toBe(true);
+    expect(accessAllows(listed, person("kleavox.xyz"))).toBe(false);
+    expect(accessAllows(listed, person(""))).toBe(false);
+  });
+
+  it("never lets in an unverified address, even one that equals an entry", () => {
+    expect(accessAllows(listed, person("ana@product.test", false))).toBe(false);
+    expect(accessAllows(listed, person("anyone@kleavox.xyz", false))).toBe(
+      false,
+    );
+  });
+
+  it("ignores the case of the person's address", () => {
+    expect(accessAllows(listed, person("Ana@Product.TEST"))).toBe(true);
+    expect(accessAllows(listed, person("ANYONE@KLEAVOX.XYZ"))).toBe(true);
+  });
+
+  it("does not fold a letter that only looks like one", () => {
+    expect(
+      accessAllows(listed, person("ana@product.test".replace("a", "\u0430"))),
+    ).toBe(false);
+    const kelvin: Rule = { access: "listed", allowedEmails: ["kim@x.test"] };
+    expect(accessAllows(kelvin, person("\u212Aim@x.test"))).toBe(false);
+  });
+
+  it("lets nobody in under a listed rule with no entries", () => {
+    const empty: Rule = { access: "listed", allowedEmails: [] };
+    expect(accessAllows(empty, person("a@x.test", true, "ADMIN"))).toBe(false);
   });
 });
 

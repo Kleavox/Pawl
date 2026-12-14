@@ -5,6 +5,7 @@ import {
   DETAIL_D,
   EDGE_VIEW,
   PAWL_TIP,
+  SAFETY_PIN,
   WORLD,
 } from "./world/geometry";
 
@@ -13,6 +14,7 @@ export type Framing =
   | "A"
   | "A2"
   | "B"
+  | "LOCK"
   | "C"
   | "N"
   | "OFF"
@@ -69,6 +71,7 @@ export const FRAMINGS: Readonly<Record<Framing, Pose>> = {
   A: { s: 0.857, x: 700, y: 60 },
   A2: { s: 1, x: 840, y: 20 },
   B: { s: 0.857, x: 700, y: 860 },
+  LOCK: { s: 0.857, x: 700, y: 370 },
   C: { s: 0.857, x: 60, y: 950 },
   N: { s: 1.6, x: 2120, y: 430 },
   OFF: { s: 0.857, x: 2500, y: 1300 },
@@ -90,6 +93,7 @@ function phoneCam(
 }
 
 const HUB = { x: CALLOUT.B.cx, y: CALLOUT.B.cy };
+const PIN = { x: SAFETY_PIN.cx, y: SAFETY_PIN.cy };
 const CUT_LINE = { x: HUB.x, y: CUT.y };
 const NOTES_MIDDLE = { x: 2570, y: 600 };
 const REVISIONS_MIDDLE = { x: 2570, y: 270 };
@@ -103,6 +107,7 @@ export const PHONE_FRAMINGS: Readonly<Record<Framing, Pose>> = {
   A: phoneCam(PHONE.s0, PAWL_TIP, { x: 215, y: 150 }),
   A2: phoneCam(0.5, PAWL_TIP, { x: 215, y: 150 }),
   B: phoneCam(PHONE.s0, HUB, { x: 120, y: 150 }),
+  LOCK: phoneCam(PHONE.s0, PIN, { x: 110, y: 130 }),
   C: phoneCam(PHONE.s0, CUT_LINE, { x: 195, y: 170 }),
   N: phoneCam(PHONE.s0, NOTES_MIDDLE, WINDOW_MIDDLE),
   OFF: { s: PHONE.s0, x: 2500, y: 1300 },
@@ -161,7 +166,7 @@ function centre(pose: Pose): { x: number; y: number } {
   };
 }
 
-function durationOf(from: Framing, to: Framing): number {
+export function durationOf(from: Framing, to: Framing): number {
   const named = PAIRS[`${from}>${to}`] ?? OUT_OF[from] ?? INTO[to];
   if (named !== undefined) return named;
   const a = centre(FRAMINGS[from]);

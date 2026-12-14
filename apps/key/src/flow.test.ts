@@ -600,6 +600,7 @@ describe("the registry's steps", () => {
     expect(back("registry-return")).toBe("registry-trust");
     expect(back("registry-more")).toBe("registry-return");
     expect(back("registry-access")).toBe("registry-more");
+    expect(back("registry-who")).toBe("registry-access");
     expect(back("registry-secret")).toBe("registry");
     expect(back("registry-remove")).toBe("registry");
   });
@@ -611,6 +612,7 @@ describe("the registry's steps", () => {
       "registry-return",
       "registry-more",
       "registry-access",
+      "registry-who",
     ] as const) {
       let s = reduceFlow(
         { ...initialFlow(), view },
@@ -697,6 +699,7 @@ describe("where a view sits on the drawing", () => {
     "registry-return",
     "registry-more",
     "registry-access",
+    "registry-who",
     "registry-secret",
     "registry-remove",
   ];
@@ -708,16 +711,15 @@ describe("where a view sits on the drawing", () => {
           ? "TABLE"
           : view === "note"
             ? "N"
-            : KEY.includes(view) ||
-                view === "offer" ||
-                view === "catch" ||
-                view === "slipped"
-              ? "B"
-              : view === "code" || view === "locked"
-                ? "A2"
-                : view === "engaged" || view === "released" || view === "gone"
-                  ? "WHOLE"
-                  : "A";
+            : view === "catch"
+              ? "LOCK"
+              : KEY.includes(view) || view === "offer" || view === "slipped"
+                ? "B"
+                : view === "code" || view === "locked"
+                  ? "A2"
+                  : view === "engaged" || view === "released" || view === "gone"
+                    ? "WHOLE"
+                    : "A";
       expect(framingOf(view), view).toBe(expected);
     }
   });
@@ -741,6 +743,7 @@ describe("where a view sits on the drawing", () => {
     expect(sectionOf("delete")).toBe(4);
     expect(sectionOf("revisions")).toBe(4);
     expect(sectionOf("note")).toBe(3);
+    expect(sectionOf("registry-who")).toBe(5);
     expect(sectionOf("registry-secret")).toBe(5);
     for (const view of VIEWS.filter((each) => !KEY.includes(each))) {
       expect(sectionOf(view), view).toBeNull();
@@ -759,10 +762,11 @@ describe("where a view sits on the drawing", () => {
           "registry-return",
           "registry-more",
           "registry-access",
+          "registry-who",
           "registry-secret",
         ] as const
       ).map(angleOf),
-    ).toEqual([90, 105, 120, 135, 150, 165]);
+    ).toEqual([90, 105, 120, 135, 150, 165, 180]);
     expect(angleOf("methods")).toBe(0);
     expect(angleOf("email")).toBe(15);
     expect(angleOf("code")).toBe(30);
@@ -784,19 +788,23 @@ describe("where a view sits on the drawing", () => {
     expect(hubOf("registry")).toEqual({ top: "SECTION", bottom: "05" });
     expect(hubOf("registry-trust")).toEqual({
       top: "SECTION",
-      bottom: "02/06",
+      bottom: "02/07",
     });
     expect(hubOf("registry-more")).toEqual({
       top: "SECTION",
-      bottom: "04/06",
+      bottom: "04/07",
     });
     expect(hubOf("registry-access")).toEqual({
       top: "SECTION",
-      bottom: "05/06",
+      bottom: "05/07",
+    });
+    expect(hubOf("registry-who")).toEqual({
+      top: "SECTION",
+      bottom: "06/07",
     });
     expect(hubOf("registry-secret")).toEqual({
       top: "SECTION",
-      bottom: "06/06",
+      bottom: "07/07",
     });
     expect(rackOf("registry-trust")).toBeNull();
     expect(hubOf("catch")).toEqual({ top: "SECTION", bottom: "LOCK" });
@@ -852,6 +860,7 @@ describe("where a view sits on the drawing", () => {
     expect(backLabel("registry-return")).toBe("Trust");
     expect(backLabel("registry-more")).toBe("Return");
     expect(backLabel("registry-access")).toBe("More");
+    expect(backLabel("registry-who")).toBe("Access");
     expect(backLabel("devices")).toBeNull();
     expect(backLabel("methods")).toBeNull();
   });

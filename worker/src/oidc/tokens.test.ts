@@ -43,6 +43,8 @@ const firstParty: OidcClient = {
   firstParty: true,
   sector: "des.product.test",
   pkceExemptUntil: null,
+  access: "everyone",
+  allowedEmails: [],
 };
 
 const thirdParty: OidcClient = {

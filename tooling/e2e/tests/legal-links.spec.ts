@@ -48,6 +48,7 @@ test.beforeAll(async () => {
 async function sitsInItsCard(link: Locator, label: string): Promise<void> {
   await link.scrollIntoViewIfNeeded();
   await expect(link, label).toBeVisible();
+  await link.click({ trial: true });
   const box = await link.evaluate((el) => {
     const card = el.closest("[data-detail]")!.getBoundingClientRect();
     const own = el.getBoundingClientRect();
@@ -71,23 +72,22 @@ async function sitsInItsCard(link: Locator, label: string): Promise<void> {
   }
 }
 
-async function opensApart(
+async function inThisTab(link: Locator, path: string): Promise<void> {
+  await expect(link).toHaveAttribute("href", path);
+  await expect(link).not.toHaveAttribute("target");
+  await expect(link).not.toHaveAttribute("rel");
+}
+
+async function goesThere(
   page: Page,
   link: Locator,
   path: string,
 ): Promise<void> {
-  const before = page.url();
-  await expect(link).toHaveAttribute("target", "_blank");
-  await expect(link).toHaveAttribute("rel", "noopener noreferrer");
-  const [apart] = await Promise.all([
-    page.context().waitForEvent("page"),
-    link.click(),
-  ]);
-  await apart.waitForLoadState("domcontentloaded");
-  expect(new URL(apart.url()).pathname).toBe(path);
-  expect(await apart.evaluate(() => window.opener)).toBeNull();
-  await apart.close();
-  expect(page.url(), "the page that was open keeps its address").toBe(before);
+  const open = page.context().pages().length;
+  await inThisTab(link, path);
+  await link.click();
+  await expect(page).toHaveURL(`${PROVIDER}${path}`);
+  expect(page.context().pages(), "no tab was opened").toHaveLength(open);
 }
 
 async function noTarget(page: Page): Promise<number> {
@@ -111,46 +111,36 @@ for (const size of SIZES) {
       await dejaVu(context);
     });
 
-    test("sign-in says the agreement under its actions, and each link opens apart and leaves the typed email", async ({
+    test("sign-in says the agreement under its actions, and each link goes to its sheet in this tab", async ({
       page,
     }) => {
-      await page.goto(`${PROVIDER}/`);
-      const methods = view(page, "methods");
-      await expect(methods).toBeVisible();
-      await still(page);
-      const email = methods.locator('input[type="email"]');
-      await email.fill("typed@example.com");
-      await expect(methods.getByText(SENTENCE)).toBeVisible();
       for (const { name, path } of AGREED) {
-        const link = methods.getByRole("link", { name, exact: true });
-        await expect(link).toHaveAttribute("href", path);
-        await sitsInItsCard(link, `sign-in: ${name}`);
-        await opensApart(page, link, path);
-        await expect(email).toHaveValue("typed@example.com");
+        await page.goto(`${PROVIDER}/`);
+        const methods = view(page, "methods");
         await expect(methods).toBeVisible();
+        await still(page);
+        await expect(methods.getByText(SENTENCE)).toBeVisible();
+        const link = methods.getByRole("link", { name, exact: true });
+        await sitsInItsCard(link, `sign-in: ${name}`);
+        await goesThere(page, link, path);
       }
     });
 
-    test("the new-key step says it too, and a click on a link leaves the typed username", async ({
+    test("the new-key step says it too, and each link goes to its sheet in this tab", async ({
       page,
     }) => {
-      await page.goto(`${PROVIDER}/`);
-      await view(page, "methods")
-        .getByRole("button", { name: "Create one" })
-        .click();
-      const key = view(page, "register");
-      await expect(key).toBeVisible();
-      await still(page);
-      const username = key.locator('input[name="username"]');
-      await username.fill("typed_name");
-      await expect(key.getByText(SENTENCE)).toBeVisible();
       for (const { name, path } of AGREED) {
-        const link = key.getByRole("link", { name, exact: true });
-        await expect(link).toHaveAttribute("href", path);
-        await sitsInItsCard(link, `new key: ${name}`);
-        await opensApart(page, link, path);
-        await expect(username).toHaveValue("typed_name");
+        await page.goto(`${PROVIDER}/`);
+        await view(page, "methods")
+          .getByRole("button", { name: "Create one" })
+          .click();
+        const key = view(page, "register");
         await expect(key).toBeVisible();
+        await still(page);
+        await expect(key.getByText(SENTENCE)).toBeVisible();
+        const link = key.getByRole("link", { name, exact: true });
+        await sitsInItsCard(link, `new key: ${name}`);
+        await goesThere(page, link, path);
       }
     });
 
@@ -169,6 +159,7 @@ for (const size of SIZES) {
     }) => {
       test.setTimeout(180_000);
       await signIn(page, owner);
+      let last: Locator | undefined;
       for (const section of SECTIONS) {
         await openSection(page, section);
         await still(page);
@@ -188,11 +179,12 @@ for (const size of SIZES) {
         ).toBe(true);
         for (const { text, path } of SHEETS) {
           const link = line.getByRole("link", { name: text, exact: true });
-          await expect(link).toHaveAttribute("href", path);
+          await inThisTab(link, path);
           await sitsInItsCard(link, `${section}: ${text}`);
-          await opensApart(page, link, path);
+          last = link;
         }
       }
+      if (last !== undefined) await goesThere(page, last, SHEETS[1].path);
     });
 
     test("the cards reached from a section end with the sheet line too", async ({
@@ -252,7 +244,14 @@ for (const size of SIZES) {
             await goKey(page).click();
           },
         },
+        {
+          name: "registry-who",
+          reach: async () => {
+            await goKey(page).click();
+          },
+        },
       ];
+      let last: Locator | undefined;
       for (const { name, reach } of steps) {
         await reach();
         await expect(view(page, name), name).toBeVisible();
@@ -271,11 +270,12 @@ for (const size of SIZES) {
         ).toBe(true);
         for (const { text, path } of SHEETS) {
           const link = line.getByRole("link", { name: text, exact: true });
-          await expect(link).toHaveAttribute("href", path);
+          await inThisTab(link, path);
           await sitsInItsCard(link, `${name}: ${text}`);
-          await opensApart(page, link, path);
+          last = link;
         }
       }
+      if (last !== undefined) await goesThere(page, last, SHEETS[1].path);
     });
 
     test("the consent card ends with the sheet line on a phone, none on a desktop, and its links stay in this tab", async ({
@@ -297,30 +297,19 @@ for (const size of SIZES) {
       await expect(line).toBeVisible();
       for (const { text, path } of SHEETS) {
         const link = line.getByRole("link", { name: text, exact: true });
-        await expect(link).toHaveAttribute("href", path);
+        await inThisTab(link, path);
         await sitsInItsCard(link, `consent: ${text}`);
       }
       await line.getByRole("link", { name: SHEETS[0].text }).click();
       await expect(page).toHaveURL(`${PROVIDER}${SHEETS[0].path}`);
     });
 
-    test("every link to a sheet on the sign-in page opens apart, and on the Worker's sheets none does", async ({
+    test("no link to a sheet opens apart, on the sign-in page or on the Worker's sheets", async ({
       page,
     }) => {
       await page.goto(`${PROVIDER}/`);
       await expect(view(page, "methods")).toBeVisible();
-      const found = await page
-        .locator('a[href="/privacy"], a[href="/terms"]')
-        .evaluateAll((links) =>
-          links.map((link) => ({
-            target: link.getAttribute("target"),
-            rel: link.getAttribute("rel"),
-          })),
-        );
-      expect(found.length).toBeGreaterThanOrEqual(8);
-      for (const link of found) {
-        expect(link).toEqual({ target: "_blank", rel: "noopener noreferrer" });
-      }
+      expect(await noTarget(page)).toBeGreaterThanOrEqual(8);
       for (const path of ["/privacy", "/terms"]) {
         await page.goto(`${PROVIDER}${path}`);
         expect(await noTarget(page), path).toBeGreaterThan(0);

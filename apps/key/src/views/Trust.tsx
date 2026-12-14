@@ -30,6 +30,7 @@ export function ChoiceRows<T extends string>(props: {
   choices: readonly Choice<T>[];
   chosen: T;
   fixed: boolean;
+  dense?: boolean;
   onChoose: (value: T) => void;
 }): ReactNode {
   const cards = useRef<HTMLDivElement>(null);
@@ -54,7 +55,7 @@ export function ChoiceRows<T extends string>(props: {
             key={value}
             data-card={value}
             data-dim={isChosen ? undefined : ""}
-            className={`${ROWS} relative transition-opacity duration-(--dur-in) ease-out ${isChosen ? "" : "opacity-60"}`}
+            className={`${ROWS} relative transition-opacity duration-(--dur-in) ease-out ${props.dense === true ? "[&>li]:py-[8px]" : ""} ${isChosen ? "" : "opacity-60"}`}
           >
             <ListRow
               title={title}

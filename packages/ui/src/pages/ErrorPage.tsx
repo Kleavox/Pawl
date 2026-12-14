@@ -7,13 +7,26 @@ import { RevisionCloud } from "../parts/RevisionCloud";
 import { StickyNote } from "../parts/StickyNote";
 import { Detail } from "../world/Detail";
 import { COPY_SCRIPT } from "./scripts";
-import { Panel, renderWorldPage } from "./WorldPage";
+import { engagedWords, Panel, renderWorldPage } from "./WorldPage";
 
 interface BadRequestOptions {
   issuer: string;
   build?: string;
   clientId: string | null;
   address: string | null;
+}
+
+interface RefusedOptions {
+  issuer: string;
+  build?: string;
+  client: string;
+  host: string;
+  username: string | null;
+  email: string;
+  rule: "owner" | "listed";
+  query: string;
+  back: string;
+  days?: number;
 }
 
 interface NotFoundOptions {
@@ -117,6 +130,65 @@ export function renderBadRequestPage(options: BadRequestOptions): string {
           <Button kind="secondary" data-copy={details}>
             Copy details for the owner
           </Button>
+        </div>
+      </Panel>
+    ),
+  });
+}
+
+const WHO_GETS_IN = {
+  listed: "the people they listed",
+  owner: "the owner's key",
+};
+
+export function renderRefusedPage(options: RefusedOptions): string {
+  const { client, username } = options;
+  return renderWorldPage({
+    title: `${client} doesn't let this key in · Pawl`,
+    page: "refused",
+    framing: "A",
+    issuer: options.issuer,
+    build: options.build,
+    wheel: 45,
+    hub: { top: "ACCESS", bottom: "NO" },
+    titleBlock: {
+      client,
+      holder: username ?? options.email,
+      session: engagedWords(options.days),
+    },
+    details: (
+      <Panel label={["DETAIL A", "ACCESS"]}>
+        <Rack teeth={[]} tag="ACCESS · THIS APP IS NOT OPEN TO YOUR KEY" />
+        <h1 className={HEADING}>{`${client} doesn't let this key in.`}</h1>
+        <p className={TEXT}>
+          {`Its owner lets in only ${WHO_GETS_IN[options.rule]}. Nothing new was shared with ${client}.`}
+        </p>
+        <dl className="m-0 flex w-full min-w-0 flex-col gap-[12px]">
+          <Fact
+            name="signed in as"
+            value={
+              username === null
+                ? options.email
+                : `${username} · ${options.email}`
+            }
+          />
+          <Fact name="app" value={`${client} · ${options.host}`} />
+        </dl>
+        <div className="flex min-w-0 flex-wrap items-center gap-[12px]">
+          <form
+            id="switch"
+            method="post"
+            action="/oauth/switch"
+            className="m-0"
+          >
+            <input type="hidden" name="request" value={options.query} />
+            <Button kind="primary" type="submit" autoFocus>
+              Use another key
+            </Button>
+          </form>
+          <ButtonLink kind="ghost" href={options.back}>
+            {`Back to ${client}`}
+          </ButtonLink>
         </div>
       </Panel>
     ),

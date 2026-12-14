@@ -46,6 +46,8 @@ test("an owner registers an app, and the secret shown once signs that app's peop
   await expect(view(page, "registry-more")).toBeVisible();
   await goKey(page).click();
   await expect(view(page, "registry-access")).toBeVisible();
+  await goKey(page).click();
+  await expect(view(page, "registry-who")).toBeVisible();
   await confirmByCode(page, owner, () => goKey(page).click());
   const shown = view(page, "registry-secret");
   await expect(shown).toBeVisible({ timeout: 20_000 });
@@ -68,6 +70,7 @@ test("an owner registers an app, and the secret shown once signs that app's peop
   })) {
     authorize.searchParams.set(name, value);
   }
+  page.once("dialog", (dialog) => void dialog.accept());
   await page.goto(authorize.toString());
   await expect(
     page.getByRole("heading", { name: "Registered wants to know you." }),

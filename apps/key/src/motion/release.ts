@@ -1,4 +1,4 @@
-import { moveTo } from "@pawl/ui";
+import { moveTo, RELEASE_LIFT } from "@pawl/ui";
 import { BAR } from "@pawl/ui/motion";
 
 import {
@@ -13,7 +13,6 @@ import {
   type MotionParts,
 } from "./parts";
 
-const UP = 24;
 const FREE = -90;
 
 export function release(parts: MotionParts): Animation[] {
@@ -25,7 +24,7 @@ export function release(parts: MotionParts): Animation[] {
   );
   const wheel = rotor(parts.wheel);
   const animations = [
-    rotor(parts.pawl).by(UP, bars.pawl, "out", "pawl"),
+    rotor(parts.pawl).by(RELEASE_LIFT, bars.pawl, "out", "pawl"),
     ...some(
       moveTo(world, framingOf(world), "WHOLE", viewportOf(world), bars.camera),
     ),

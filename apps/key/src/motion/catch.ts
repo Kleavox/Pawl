@@ -1,25 +1,37 @@
+import { EDGE_VIEW } from "@pawl/ui";
 import { BAR } from "@pawl/ui/motion";
 
-import { bar, begin, flip, type MotionParts } from "./parts";
+import { bar, begin, calm, flip, type MotionParts } from "./parts";
+
+const RETRACTED = `translateX(${-EDGE_VIEW.pin.rod.travel}px)`;
 
 function pinOf(parts: MotionParts): Element {
   if (!parts.pin) throw new Error("the safety catch has no pin to move");
   return parts.pin;
 }
 
-export function catchIn(parts: MotionParts): Animation[] {
+function rodOf(parts: MotionParts): Element {
+  if (!parts.rod) throw new Error("the safety catch has no rod to slide");
+  return parts.rod;
+}
+
+export function catchIn(parts: MotionParts, wait = 0): Animation[] {
   begin(parts, ["hub"]);
   const bars = BAR.pin;
+  const enter = [wait + bars.in[0], bars.in[1]] as const;
   return [
+    bar(pinOf(parts), [{ opacity: 0 }, { opacity: 1 }], enter, "click", {
+      id: "pin",
+    }),
     bar(
-      pinOf(parts),
+      rodOf(parts),
       [
-        { opacity: 1, transform: "translateY(-16px) rotate(20deg)" },
-        { opacity: 1, transform: "translateY(0) rotate(0deg)" },
+        { opacity: 0, transform: RETRACTED },
+        { opacity: 1, transform: "translateX(0px)" },
       ],
-      bars.in,
+      enter,
       "click",
-      { id: "pin" },
+      { id: "rod" },
     ),
     ...flip(parts.hub, bars.hub),
   ];
@@ -27,13 +39,16 @@ export function catchIn(parts: MotionParts): Animation[] {
 
 export function catchOut(parts: MotionParts): Animation[] {
   begin();
+  calm(pinOf(parts));
+  calm(rodOf(parts));
   return [
+    bar(pinOf(parts), [{ opacity: 0 }], BAR.pin.out, "in", { id: "pin" }),
     bar(
-      pinOf(parts),
-      [{ transform: "translateY(-16px)", opacity: 0 }],
+      rodOf(parts),
+      [{ opacity: 0, transform: RETRACTED }],
       BAR.pin.out,
       "in",
-      { id: "pin" },
+      { id: "rod" },
     ),
   ];
 }

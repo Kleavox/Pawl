@@ -38,6 +38,10 @@ const client = z
     }),
     allowedScopes: z.array(z.string()),
     testSuite: z.boolean(),
+    access: z.enum(["everyone", "owner", "listed"], {
+      error: "Access is everyone, owner or listed.",
+    }),
+    allowedEmails: z.array(z.string()),
   })
   .strict();
 

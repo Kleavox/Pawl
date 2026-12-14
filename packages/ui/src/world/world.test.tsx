@@ -5,12 +5,15 @@ import type { ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 
+import { FRAMINGS } from "../camera";
 import { DUR, EASE } from "../motion";
 import { PAGE_CSS } from "../page-css";
 import { Detail } from "./Detail";
 import {
   BACKLASH_DEG,
   backlash,
+  BASELINE,
+  BORDER,
   CALLOUT,
   CRANK,
   CUT,
@@ -21,6 +24,7 @@ import {
   DETAIL_N,
   DETAIL_TABLE,
   camTables,
+  edgeTables,
   engaged,
   EDGE_VIEW,
   fits,
@@ -41,7 +45,6 @@ import {
   outlineOf,
   PARTS_LIST,
   PAWL_BOX,
-  PAWL_LIFT_SCALE,
   PAWL_PIVOT,
   PAWL_SHAPE,
   PAWL_TIP,
@@ -50,19 +53,24 @@ import {
   type Point,
   POINTER_D,
   ratchetPath,
+  RELEASE_LIFT,
   REVISIONS,
+  SAFETY_PIN,
   SCREW,
   SPRING,
+  STOP_REGIONS,
   TAG_HANG,
   TITLE_BLOCK,
   TRAIN,
   TRAIN_CLIP,
   WHEEL,
+  WHEEL_EXTRAS,
   WHEEL_PATH,
   WORLD,
 } from "./geometry";
 import { RIDE, YIELD } from "./cam";
-import { dropAt, rideAt, yieldAt } from "./ride";
+import { PAWL_SPAN, SPRING_SPAN } from "./edge";
+import { dropAt, rideAt, spanAt, yieldAt } from "./ride";
 import { World, type WorldProps } from "./World";
 
 const TITLE = {
@@ -168,25 +176,23 @@ function enclosed(polygon: Pt[], p: Pt): boolean {
 function toEdge(polygon: Pt[], p: Pt): number {
   let nearest = Infinity;
   for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i, i += 1) {
-    const a = polygon[j]!;
-    const b = polygon[i]!;
-    const dx = b.x - a.x;
-    const dy = b.y - a.y;
-    const span = dx * dx + dy * dy;
-    const t =
-      span === 0
-        ? 0
-        : Math.max(
-            0,
-            Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / span),
-          );
-    nearest = Math.min(
-      nearest,
-      Math.hypot(p.x - a.x - t * dx, p.y - a.y - t * dy),
-    );
+    nearest = Math.min(nearest, toSegment(polygon[j]!, polygon[i]!, p));
   }
   return nearest;
 }
+
+function toSegment(a: Pt, b: Pt, p: Pt): number {
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const span = dx * dx + dy * dy;
+  const t =
+    span === 0
+      ? 0
+      : Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / span));
+  return Math.hypot(p.x - a.x - t * dx, p.y - a.y - t * dy);
+}
+
+const P = ([x, y]: readonly [number, number]): Pt => ({ x, y });
 
 const wheelVertices = (): Pt[] =>
   endpoints(ratchetPath(HUB, WHEEL.tip, WHEEL.root, WHEEL.teeth));
@@ -344,6 +350,87 @@ describe("World", () => {
     }
   });
 
+  it("lays one region on the sheet for each of the nine views: each holds its view, its label and nothing of another, and none overlaps", () => {
+    const names = Object.keys(STOP_REGIONS);
+    expect(names).toEqual([
+      "A",
+      "B",
+      "MAIN",
+      "D",
+      "X",
+      "C",
+      "N",
+      "PARTS",
+      "TABLE",
+    ]);
+    for (const name of names) expect(FRAMINGS, name).toHaveProperty(name);
+    const inside = (
+      outer: { x: number; y: number; w: number; h: number },
+      inner: { x: number; y: number; w: number; h: number },
+    ): boolean =>
+      outer.x <= inner.x &&
+      outer.y <= inner.y &&
+      outer.x + outer.w >= inner.x + inner.w &&
+      outer.y + outer.h >= inner.y + inner.h;
+    expect(STOP_REGIONS.X).toEqual(EDGE_VIEW.box);
+    for (const [name, box] of [
+      ["A", DETAIL.A],
+      ["B", DETAIL.B],
+      ["C", DETAIL.C],
+      ["N", DETAIL_N],
+      ["TABLE", REVISIONS],
+      ["PARTS", { ...PARTS_LIST, h: PARTS_LIST.row * PARTS_LIST.rows }],
+    ] as const) {
+      expect(inside(STOP_REGIONS[name], box), name).toBe(true);
+    }
+    expect(
+      inside(STOP_REGIONS.D, {
+        x: DETAIL_D.cx - DETAIL_D.r,
+        y: DETAIL_D.cy - DETAIL_D.r,
+        w: 2 * DETAIL_D.r,
+        h: 2 * DETAIL_D.r,
+      }),
+    ).toBe(true);
+    for (const name of names) {
+      expect(
+        inside(BORDER.inner, STOP_REGIONS[name as keyof typeof STOP_REGIONS]),
+        name,
+      ).toBe(true);
+    }
+    for (const [at, a] of Object.entries(STOP_REGIONS)) {
+      for (const [other, b] of Object.entries(STOP_REGIONS)) {
+        if (at >= other) continue;
+        const apart =
+          a.x + a.w <= b.x ||
+          b.x + b.w <= a.x ||
+          a.y + a.h <= b.y ||
+          b.y + b.h <= a.y;
+        expect(apart, `${at} and ${other}`).toBe(true);
+      }
+    }
+    const root = drawn();
+    for (const text of root.querySelectorAll("text[data-stop]")) {
+      const name = text.getAttribute("data-stop") as keyof typeof STOP_REGIONS;
+      const x = Number(text.getAttribute("x"));
+      const base = Number(text.getAttribute("y"));
+      const rise = text.getAttribute("class")?.includes("type-heading-m")
+        ? BASELINE.heading
+        : BASELINE.label;
+      const region = STOP_REGIONS[name];
+      expect(
+        inside(region, { x, y: base - rise, w: 0, h: rise }),
+        `${name} holds its label`,
+      ).toBe(true);
+    }
+  });
+
+  it("counts the parts list's rows, which the region of the list is as tall as", () => {
+    const root = drawn();
+    expect(
+      root.querySelectorAll("[data-part='parts-list'] [data-row]"),
+    ).toHaveLength(PARTS_LIST.rows);
+  });
+
   it("holds no header and no footer element", () => {
     const root = drawn({}, <p>panel</p>);
     expect(root.querySelector("header, footer")).toBeNull();
@@ -371,6 +458,9 @@ describe("World", () => {
       "pawl",
       "lug",
       "spring",
+      "pin",
+      "pin-hole",
+      "edge-pin",
     ]) {
       part(root, name);
     }
@@ -725,46 +815,11 @@ describe("World", () => {
 describe("View X and section line C–C", () => {
   type Box = { x: number; y: number; w: number; h: number };
   const LETTER = { size: 26, step: 14.5 };
-  const LIFTS = [-8, 0, 4, NOSE_CLEAR, 12, 20, 24, 28];
   const meets = (a: Box, b: Box): boolean =>
     a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
   const num = (el: Element, name: string): number =>
     Number(el.getAttribute(name));
-  const rise = (lift: number): number =>
-    PAWL_TIP.y - about(PAWL_TIP, PAWL_PIVOT, lift).y;
-  const slidOf = (el: Element): number => {
-    const found = /translateY\((-?[\d.e+-]+)px\)/u.exec(
-      el.getAttribute("style") ?? "",
-    );
-    expect(found, el.getAttribute("style") ?? "").not.toBeNull();
-    return Number(found![1]);
-  };
-  const plateAt = (lift: number): Box => {
-    const plate = part(drawn({ pawlLift: lift }), "edge-pawl");
-    return {
-      x: num(plate, "x"),
-      y: num(plate, "y") + slidOf(plate),
-      w: num(plate, "width"),
-      h: num(plate, "height"),
-    };
-  };
-  const viewX = (): Box => {
-    const { disc, boss, axis } = EDGE_VIEW;
-    const boxes: Box[] = [
-      disc,
-      boss,
-      { x: axis.x1, y: axis.y, w: axis.x2 - axis.x1, h: 0 },
-    ];
-    for (const lift of LIFTS) boxes.push(plateAt(lift));
-    const x = Math.min(...boxes.map((b) => b.x));
-    const y = Math.min(...boxes.map((b) => b.y));
-    return {
-      x,
-      y,
-      w: Math.max(...boxes.map((b) => b.x + b.w)) - x,
-      h: Math.max(...boxes.map((b) => b.y + b.h)) - y,
-    };
-  };
+  const viewX = (): Box => EDGE_VIEW.box;
 
   it("cuts at y 1110 still, through the whole wheel, and lets no line, bar, arrow or letter of it meet View X", () => {
     expect(CUT.y).toBe(1110);
@@ -806,49 +861,576 @@ describe("View X and section line C–C", () => {
     expect(CUT.x2).toBe(CUT.ends[1] + CUT.end);
   });
 
-  it("draws the pawl's plate edge-on in View X, orange, sitting on the rim when seated", () => {
-    const root = drawn();
-    const plate = part(root, "edge-pawl");
-    expect(part(root, "edge-view")).toContainElement(plate);
-    expect(plate.tagName.toLowerCase()).toBe("rect");
-    expect(plate.getAttribute("class")).toContain("fill-signal-base");
-    expect(num(plate, "y") + num(plate, "height")).toBe(EDGE_VIEW.disc.y);
-    expect(num(plate, "height")).toBe(WHEEL.cy - WHEEL.tip - PAWL_BOX.y);
-    expect(num(plate, "x")).toBeGreaterThan(EDGE_VIEW.disc.x);
-    expect(num(plate, "x") + num(plate, "width")).toBeLessThan(
-      EDGE_VIEW.disc.x + EDGE_VIEW.disc.w,
+  const yOfLines = (el: Element): number[] =>
+    [...(el.getAttribute("d") ?? "").matchAll(/M(-?[\d.]+) (-?[\d.]+)H/gu)].map(
+      (found) => Number(found[2]),
     );
-    expect(slidOf(plate)).toBe(0);
-  });
+  const xOfLines = (el: Element): number[] =>
+    [
+      ...(el.getAttribute("d") ?? "").matchAll(
+        /M(-?[\d.]+) -?[\d.]+H(-?[\d.]+)/gu,
+      ),
+    ].flatMap((found) => [Number(found[1]), Number(found[2])]);
+  const stretchOf = (el: Element): { t: number; k: number } => {
+    const style = el.getAttribute("style") ?? "";
+    const t = /translateY\((-?[\d.e+-]+)px\)/u.exec(style);
+    const k = /scaleY\((-?[\d.e+-]+)\)/u.exec(style);
+    expect(t, style).not.toBeNull();
+    return { t: Number(t![1]), k: k === null ? 1 : Number(k[1]) };
+  };
+  const edgeView = (over: Partial<WorldProps> = {}): HTMLElement =>
+    part(drawn(over), "edge-view");
+  const pick = (root: Element, selector: string): Element => {
+    const found = root.querySelectorAll(selector);
+    expect(found, selector).toHaveLength(1);
+    return found[0]!;
+  };
+  const traced = (d: string): Pt[] => outline(d, 400);
+  const pawlExtent = (lift: number): { top: number; bottom: number } => {
+    const ys = traced(PAWL_SHAPE.body)
+      .map((p) => about(p, PAWL_PIVOT, lift))
+      .map((p) => p.y);
+    return {
+      top: Math.min(...ys, PAWL_PIVOT.y - PAWL_SHAPE.boss),
+      bottom: Math.max(...ys, PAWL_PIVOT.y + PAWL_SHAPE.boss),
+    };
+  };
+  const springExtent = (lift: number): { top: number; bottom: number } => {
+    const { from, control, to, clamp, ratio, width } = SPRING;
+    const ys = traced(
+      `M${from.x} ${from.y}Q${control.x} ${control.y} ${to.x} ${to.y}`,
+    )
+      .map((p) => about(p, clamp, ratio * lift))
+      .map((p) => p.y);
+    return {
+      top: Math.min(...ys) - width / 2,
+      bottom: Math.max(...ys) + width / 2,
+    };
+  };
+  const LUG_YS = numbers(FRAME_LUG.d).filter((_, at) => at % 2 === 1);
 
-  it("makes the plate a follower of the pawl that slides up by the lift scale times the sine of the lift", () => {
-    const plate = part(drawn({ pawlLift: 20 }), "edge-pawl");
-    expect(plate).toHaveAttribute("data-follows", "pawl");
-    expect(plate).toHaveAttribute("data-slide");
-    expect(plate).toHaveAttribute("data-ratio", String(-PAWL_LIFT_SCALE));
-    expect(plate.style.getPropertyValue("--ratio")).toBe(
-      String(-PAWL_LIFT_SCALE),
-    );
-    expect(plate.getAttribute("style")).not.toContain("rotate");
-    expect(slidOf(plate)).toBeCloseTo(
-      -PAWL_LIFT_SCALE * Math.sin((20 * Math.PI) / 180),
-      3,
-    );
-  });
-
-  it("derives the lift scale from the nose's real rise: exact where the nose clears the tip, within 3.1 units from -8 to 28 degrees", () => {
-    expect(
-      PAWL_LIFT_SCALE * Math.sin((NOSE_CLEAR * Math.PI) / 180),
-    ).toBeCloseTo(rise(NOSE_CLEAR), 9);
-    for (let lift = -8; lift <= 28; lift += 0.5) {
-      const slid = PAWL_LIFT_SCALE * Math.sin((lift * Math.PI) / 180);
-      expect(Math.abs(slid - rise(lift)), `at ${lift}`).toBeLessThan(3.1);
+  it("projects every edge of View X from the main view: tip, root, hub, bore, lug, pivot, spring and pawl", () => {
+    const view = edgeView();
+    const disc = pick(view, "[data-disc]");
+    expect(num(disc, "y")).toBe(WHEEL.cy - WHEEL.tip);
+    expect(num(disc, "y") + num(disc, "height")).toBe(WHEEL.cy + WHEEL.tip);
+    const root = pick(view, "[data-root]");
+    expect(yOfLines(root)).toEqual([
+      WHEEL.cy - WHEEL.root,
+      WHEEL.cy + WHEEL.root,
+    ]);
+    expect(root).toHaveAttribute("stroke-dasharray", HIDDEN_DASH);
+    const boss = pick(view, "[data-boss]");
+    expect(num(boss, "y")).toBe(WHEEL.cy - WHEEL.hub);
+    expect(num(boss, "y") + num(boss, "height")).toBe(WHEEL.cy + WHEEL.hub);
+    const bore = pick(view, "[data-bore]");
+    expect(yOfLines(bore)).toEqual([
+      WHEEL.cy - WHEEL.bore,
+      WHEEL.cy + WHEEL.bore,
+    ]);
+    expect(bore).toHaveAttribute("stroke-dasharray", HIDDEN_DASH);
+    const lug = pick(view, "[data-lug]");
+    expect(num(lug, "y")).toBe(Math.min(...LUG_YS));
+    expect(num(lug, "y") + num(lug, "height")).toBe(Math.max(...LUG_YS));
+    expect(lug).toHaveAttribute("fill", `url(#${HATCHING.id})`);
+    const pin = pick(view, "[data-pivot]");
+    expect(num(pin, "y") + num(pin, "height") / 2).toBe(PAWL_PIVOT.y);
+    expect(num(pin, "height")).toBe(2 * PAWL_SHAPE.disc);
+    const plate = part(view, "edge-pawl").querySelector("rect")!;
+    const spring = part(view, "edge-spring").querySelector("rect")!;
+    for (const [name, rect, want] of [
+      ["pawl", plate, pawlExtent(0)],
+      ["spring", spring, springExtent(0)],
+    ] as const) {
+      expect(num(rect, "y"), name).toBeCloseTo(want.top, 1);
+      expect(num(rect, "y") + num(rect, "height"), name).toBeCloseTo(
+        want.bottom,
+        1,
+      );
     }
-    const clear = plateAt(NOSE_CLEAR);
-    expect(EDGE_VIEW.disc.y - (clear.y + clear.h)).toBeCloseTo(
-      rise(NOSE_CLEAR),
-      3,
+    expect(springExtent(0).bottom).toBe(SPRING.to.y + SPRING.width / 2);
+    const lines = pick(view, "[data-projection]");
+    expect(lines.getAttribute("class")).toContain("stroke-rule-faint");
+    expect(yOfLines(lines).sort((a, b) => a - b)).toEqual(
+      [
+        ...new Set([
+          WHEEL.cy - WHEEL.tip,
+          WHEEL.cy + WHEEL.tip,
+          WHEEL.cy - WHEEL.hub,
+          WHEEL.cy + WHEEL.hub,
+          PAWL_PIVOT.y,
+          Math.min(...LUG_YS),
+          Math.max(...LUG_YS),
+        ]),
+      ].sort((a, b) => a - b),
     );
+  });
+
+  it("puts the pawl, the spring and the pin in the wheel's plane and the lug behind it, third-angle: front toward the main view", () => {
+    const view = edgeView();
+    const disc = pick(view, "[data-disc]");
+    const [left, right] = [num(disc, "x"), num(disc, "x") + num(disc, "width")];
+    for (const name of ["edge-pawl", "edge-spring"]) {
+      const rect = part(view, name).querySelector("rect")!;
+      expect(num(rect, "x"), name).toBeGreaterThan(left);
+      expect(num(rect, "x") + num(rect, "width"), name).toBeLessThan(right);
+    }
+    for (const hole of view.querySelectorAll('[data-part="edge-hole"]')) {
+      expect(xOfLines(hole)).toEqual([left, right, left, right]);
+    }
+    const lug = pick(view, "[data-lug]");
+    expect(num(lug, "x")).toBeGreaterThan(right);
+    const pin = pick(view, "[data-pivot]");
+    const plate = part(view, "edge-pawl").querySelector("rect")!;
+    expect(num(pin, "x")).toBeLessThan(num(plate, "x"));
+    expect(num(pin, "x") + num(pin, "width")).toBeGreaterThan(
+      num(lug, "x") + num(lug, "width"),
+    );
+    const slot = EDGE_VIEW.pin;
+    expect(slot.rod.x1).toBeLessThan(num(plate, "x"));
+    expect(slot.rod.x2).toBe(num(lug, "x") + num(lug, "width"));
+    expect(slot.plate.top).toBe(num(plate, "y"));
+    expect(slot.plate.bottom).toBe(num(plate, "y") + num(plate, "height"));
+  });
+
+  it("slides each hole and the index hole edge-on to cy + r·sin(θ + φ), where the turned main-view hole is", () => {
+    for (const wheel of [0, 7.5, 15, 33, -45, 90, 200]) {
+      const root = drawn({ wheelAngle: wheel });
+      const circles = [
+        ...part(root, "wheel").querySelectorAll(
+          `circle[r="${WHEEL.holes.r}"], circle[data-index]`,
+        ),
+      ];
+      expect(circles).toHaveLength(7);
+      const turned = (index: boolean): number[] =>
+        circles
+          .filter((el) => el.hasAttribute("data-index") === index)
+          .map(
+            (el) => about({ x: num(el, "cx"), y: num(el, "cy") }, HUB, wheel).y,
+          )
+          .sort((a, b) => a - b);
+      const holes = [
+        ...part(root, "edge-view").querySelectorAll('[data-part="edge-hole"]'),
+      ];
+      expect(holes).toHaveLength(7);
+      const slid = (index: boolean): number[] =>
+        holes
+          .filter((el) => el.hasAttribute("data-index") === index)
+          .map((el) => {
+            const [top, bottom] = yOfLines(el);
+            const r = index ? WHEEL_EXTRAS.index.r : WHEEL.holes.r;
+            expect(bottom! - top!).toBe(2 * r);
+            expect(el).toHaveAttribute("data-follows", "wheel");
+            expect(el).toHaveAttribute("data-slide");
+            expect(el).toHaveAttribute("data-phase");
+            expect(el).toHaveAttribute("stroke-dasharray", HIDDEN_DASH);
+            return (top! + bottom!) / 2 + stretchOf(el).t;
+          })
+          .sort((a, b) => a - b);
+      for (const index of [false, true]) {
+        const want = turned(index);
+        const got = slid(index);
+        want.forEach((y, at) =>
+          expect(Math.abs(got[at]! - y), `${wheel}° ${index}`).toBeLessThan(
+            0.05,
+          ),
+        );
+      }
+    }
+  });
+
+  it("spans the pawl plate and the spring at their turned outline's extent at every lift from 0 to the release", () => {
+    for (let lift = -8; lift <= RELEASE_LIFT; lift += 0.5) {
+      for (const [plate, exact] of [
+        ["pawl", pawlExtent(lift)],
+        ["spring", springExtent(lift)],
+      ] as const) {
+        const span = spanAt(plate, lift);
+        expect(Math.abs(span.top - exact.top), `${plate} ${lift}`).toBeLessThan(
+          1,
+        );
+        expect(
+          Math.abs(span.bottom - exact.bottom),
+          `${plate} ${lift}`,
+        ).toBeLessThan(1);
+      }
+    }
+    for (const lift of [0, 4, NOSE_CLEAR, 20, RELEASE_LIFT]) {
+      const view = edgeView({ pawlLift: lift });
+      for (const plate of ["pawl", "spring"] as const) {
+        const span = spanAt(plate, lift);
+        const body = part(view, `edge-${plate}`);
+        expect(body).toHaveAttribute("data-follows", "pawl");
+        expect(body).toHaveAttribute("data-slide");
+        expect(body).toHaveAttribute("data-plate", plate);
+        const rect = body.querySelector("rect")!;
+        const top = num(rect, "y");
+        const tall = num(rect, "height");
+        const { t, k } = stretchOf(body);
+        expect(top + t, `${plate} ${lift}`).toBeCloseTo(span.top, 2);
+        expect(top + t + k * tall, `${plate} ${lift}`).toBeCloseTo(
+          span.bottom,
+          2,
+        );
+        const edges = [
+          ...view.querySelectorAll(`[data-part="edge-${plate}-edge"]`),
+        ];
+        expect(edges.map((el) => el.getAttribute("data-edge")).sort()).toEqual([
+          "bottom",
+          "top",
+        ]);
+        for (const edge of edges) {
+          const [y] = yOfLines(edge);
+          const want =
+            edge.getAttribute("data-edge") === "top" ? span.top : span.bottom;
+          expect(y! + stretchOf(edge).t, `${plate} ${lift}`).toBeCloseTo(
+            want,
+            2,
+          );
+          expect(stretchOf(edge).k).toBe(1);
+        }
+      }
+    }
+  });
+
+  it("reads the pawl's and the spring's extent from tables built from their outlines; pnpm --filter @pawl/ui edge rebuilds them", () => {
+    const built = edgeTables();
+    expect(PAWL_SPAN).toEqual(built.pawl);
+    expect(SPRING_SPAN).toEqual(built.spring);
+  });
+
+  it("holds the whole view in its box at every lift to the release and every turn, clear of the cut plane and Detail A", () => {
+    const { box } = EDGE_VIEW;
+    const inside = (b: Box, name: string): void => {
+      expect(b.x, name).toBeGreaterThanOrEqual(box.x);
+      expect(b.y, name).toBeGreaterThanOrEqual(box.y - 1e-9);
+      expect(b.x + b.w, name).toBeLessThanOrEqual(box.x + box.w);
+      expect(b.y + b.h, name).toBeLessThanOrEqual(box.y + box.h);
+    };
+    for (const lift of [0, NOSE_CLEAR, RELEASE_LIFT]) {
+      const view = edgeView({ pawlLift: lift, wheelAngle: 37 });
+      for (const el of view.querySelectorAll("rect")) {
+        const { t, k } = el.closest("[data-slide]")
+          ? stretchOf(el.closest("[data-slide]")!)
+          : { t: 0, k: 1 };
+        inside(
+          {
+            x: num(el, "x"),
+            y: num(el, "y") + t,
+            w: num(el, "width"),
+            h: num(el, "height") * k,
+          },
+          `rect at ${lift}`,
+        );
+      }
+    }
+    expect(box.x).toBeGreaterThan(CUT.x2);
+    expect(box.x + box.w).toBeLessThan(DETAIL.A.x);
+    expect(EDGE_VIEW.projection.x2).toBeLessThan(box.x);
+  });
+});
+
+describe("the safety pin, item 8", () => {
+  type Box = { x: number; y: number; w: number; h: number };
+  const centre: Pt = { x: SAFETY_PIN.cx, y: SAFETY_PIN.cy };
+  const num = (el: Element, name: string): number =>
+    Number(el.getAttribute(name));
+  const classes = (el: Element): string[] =>
+    (el.getAttribute("class") ?? "").split(/\s+/u);
+  const arm = (lift: number): Pt[] =>
+    outline(PAWL_SHAPE.body, 400).map((p) => about(p, PAWL_PIVOT, lift));
+  const springAt = (lift: number): Pt[] =>
+    outline(
+      `M${SPRING.from.x} ${SPRING.from.y}Q${SPRING.control.x} ${SPRING.control.y} ${SPRING.to.x} ${SPRING.to.y}`,
+      400,
+    ).map((p) => about(p, SPRING.clamp, SPRING.ratio * lift));
+  const toLine = (line: Pt[], p: Pt): number =>
+    Math.min(...line.slice(1).map((q, at) => toSegment(line[at]!, q, p)));
+  const leaders = (): { name: string; from: Pt; to: Pt }[] => [
+    ...(["A", "B"] as const).map((id) => ({
+      name: `leader ${id}`,
+      from: P(CALLOUT[id].leader[0]),
+      to: P(CALLOUT[id].leader[1]),
+    })),
+    ...ITEM_BALLOONS.filter((each) => each.item !== 8).map(
+      ({ item, at, to }) => ({ name: `leader ${item}`, from: at, to }),
+    ),
+    { name: "pointer D", from: POINTER_D.from, to: POINTER_D.to },
+  ];
+  const balloons = (): { name: string; c: Pt }[] => [
+    ...(["A", "B"] as const).map((id) => ({
+      name: `balloon ${id}`,
+      c: { x: CALLOUT[id].balloon.cx, y: CALLOUT[id].balloon.cy },
+    })),
+    ...ITEM_BALLOONS.filter((each) => each.item !== 8).map(({ item, at }) => ({
+      name: `balloon ${item}`,
+      c: at,
+    })),
+  ];
+
+  it("draws the hole behind the pawl and the spring, so a lifted arm crosses over it, and the pin and balloon 8 in front of them", () => {
+    const root = drawn();
+    const before = (a: Element, b: Element): boolean =>
+      (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
+    const hole = part(root, "pin-hole");
+    const pawl = part(root, "pawl");
+    const spring = part(root, "spring");
+    const pin = part(root, "pin");
+    const balloon = [
+      ...root.querySelectorAll('[data-part="item-balloon"]'),
+    ].find((each) => each.textContent === "8")!;
+    expect(before(hole, pawl)).toBe(true);
+    expect(before(hole, spring)).toBe(true);
+    expect(before(pawl, pin)).toBe(true);
+    expect(before(spring, pin)).toBe(true);
+    expect(before(pin, balloon)).toBe(true);
+  });
+
+  it("keeps one hole in the back plate always drawn, and the pin and the rod hidden until the catch", () => {
+    const root = drawn();
+    const hole = part(root, "pin-hole");
+    expect(hole.tagName.toLowerCase()).toBe("circle");
+    expect([num(hole, "cx"), num(hole, "cy"), num(hole, "r")]).toEqual([
+      SAFETY_PIN.cx,
+      SAFETY_PIN.cy,
+      SAFETY_PIN.r,
+    ]);
+    expect(classes(hole)).not.toContain("opacity-0");
+    expect(hole).toHaveAttribute("aria-hidden", "true");
+    const pin = part(root, "pin");
+    expect(classes(pin)).toEqual(
+      expect.arrayContaining(["opacity-0", "pointer-events-none"]),
+    );
+    expect(pin).toHaveAttribute("aria-hidden", "true");
+    const ring = pin.querySelector("circle")!;
+    expect([num(ring, "cx"), num(ring, "cy"), num(ring, "r")]).toEqual([
+      SAFETY_PIN.cx,
+      SAFETY_PIN.cy,
+      SAFETY_PIN.r,
+    ]);
+    expect(classes(ring)).toEqual(
+      expect.arrayContaining(["fill-signal-base", "stroke-ink-strong"]),
+    );
+    const cross = numbers(pin.querySelector("path")!.getAttribute("d")!);
+    expect(cross).toHaveLength(6);
+    for (const [at, value] of cross.entries()) {
+      expect(
+        Math.min(Math.abs(value - centre.x), Math.abs(value - centre.y)),
+        `cross ${at}`,
+      ).toBeLessThan(SAFETY_PIN.r);
+    }
+    expect(classes(part(root, "edge-pin"))).toContain("opacity-0");
+  });
+
+  it("sits above the arm with the arm's top within 1 unit below it at lift 0, and stops the pawl from lifting", () => {
+    const flat = arm(0);
+    expect(enclosed(flat, centre)).toBe(false);
+    expect(
+      enclosed(flat, { x: centre.x, y: centre.y + SAFETY_PIN.r + 3 }),
+    ).toBe(true);
+    const gap = toEdge(flat, centre) - SAFETY_PIN.r;
+    expect(gap).toBeGreaterThan(0);
+    expect(gap).toBeLessThanOrEqual(1);
+    for (const lift of [0.5, 1, 2, 5]) {
+      expect(
+        arm(lift).some((p) => radius(p, centre) < SAFETY_PIN.r),
+        `the arm lifted ${lift} meets the pin`,
+      ).toBe(true);
+    }
+  });
+
+  it("is at least 2 units clear of the spring at every lift, and of the leaders, balloons, rings, boss and lug", () => {
+    for (let lift = 0; lift <= RELEASE_LIFT; lift += 1) {
+      expect(
+        toLine(springAt(lift), centre) - SAFETY_PIN.r - SPRING.width / 2,
+        `spring at ${lift}`,
+      ).toBeGreaterThanOrEqual(2);
+    }
+    for (const { name, from, to } of leaders()) {
+      expect(
+        toSegment(from, to, centre) - SAFETY_PIN.r,
+        name,
+      ).toBeGreaterThanOrEqual(2);
+    }
+    for (const { name, c } of balloons()) {
+      expect(
+        radius(centre, c) - SAFETY_PIN.r - CALLOUT.balloonR,
+        name,
+      ).toBeGreaterThanOrEqual(2);
+    }
+    for (const id of ["A", "B"] as const) {
+      const ring = CALLOUT[id];
+      expect(
+        Math.abs(radius(centre, { x: ring.cx, y: ring.cy }) - ring.r) -
+          SAFETY_PIN.r,
+        `ring ${id}`,
+      ).toBeGreaterThanOrEqual(2);
+    }
+    expect(
+      radius(centre, PAWL_PIVOT) - PAWL_SHAPE.boss - SAFETY_PIN.r,
+    ).toBeGreaterThanOrEqual(2);
+    const lug = outline(FRAME_LUG.d, 50);
+    expect(enclosed(lug, centre)).toBe(false);
+    expect(toEdge(lug, centre) - SAFETY_PIN.r).toBeGreaterThanOrEqual(2);
+  });
+
+  it("is item 8: a balloon straight above the pin, its leader ending on the hole's rim at the top, and a row in the parts list", () => {
+    const item = ITEM_BALLOONS.find((each) => each.item === 8)!;
+    expect(radius(item.to, centre)).toBeCloseTo(SAFETY_PIN.r, 1);
+    expect(item.to.x).toBe(SAFETY_PIN.cx);
+    expect(item.to.y).toBeCloseTo(SAFETY_PIN.cy - SAFETY_PIN.r, 1);
+    expect(item.at.x).toBe(SAFETY_PIN.cx);
+    expect(item.at.y - CALLOUT.balloonR).toBeLessThan(item.to.y);
+    expect(item.to.y - item.at.y).toBeGreaterThan(CALLOUT.balloonR);
+    const row = [...part(drawn(), "parts-list").querySelectorAll("[data-row]")]
+      .map((each) =>
+        [...each.querySelectorAll("text")].map((cell) => cell.textContent),
+      )
+      .at(-1);
+    expect(row).toEqual(["8", "SAFETY PIN", "C45 HRD", "1"]);
+  });
+
+  it("lies in View X as a rod at the pin's own y, from the front over the pawl plate to the lug's back face", () => {
+    const root = drawn();
+    const rod = part(root, "edge-pin");
+    const shaft = rod.querySelector("[data-shaft]")!;
+    expect(num(shaft, "y") + num(shaft, "height") / 2).toBe(SAFETY_PIN.cy);
+    expect(num(shaft, "height")).toBe(2 * SAFETY_PIN.r);
+    const { rod: axle, plate: over } = EDGE_VIEW.pin;
+    expect(axle.y).toBe(SAFETY_PIN.cy);
+    expect(axle.r).toBe(SAFETY_PIN.r);
+    expect(num(shaft, "x") + num(shaft, "width")).toBe(axle.x2);
+    const head = rod.querySelector("[data-head]")!;
+    expect(num(head, "x")).toBe(axle.x1);
+    expect(num(head, "width")).toBe(axle.head);
+    expect(num(shaft, "x")).toBe(axle.x1 + axle.head);
+    const plate = part(root, "edge-pawl").querySelector("rect")!;
+    expect(axle.x1).toBeLessThan(num(plate, "x"));
+    const bottom = num(shaft, "y") + num(shaft, "height");
+    expect(bottom).toBeLessThanOrEqual(over.top);
+    expect(over.top - bottom).toBeLessThan(1);
+    expect(
+      part(root, "edge-pawl").compareDocumentPosition(rod) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).not.toBe(0);
+    const { box } = EDGE_VIEW;
+    const inside = (b: Box): void => {
+      expect(b.x).toBeGreaterThanOrEqual(box.x);
+      expect(b.y).toBeGreaterThanOrEqual(box.y);
+      expect(b.x + b.w).toBeLessThanOrEqual(box.x + box.w);
+      expect(b.y + b.h).toBeLessThanOrEqual(box.y + box.h);
+    };
+    for (const el of rod.querySelectorAll("rect")) {
+      inside({
+        x: num(el, "x"),
+        y: num(el, "y"),
+        w: num(el, "width"),
+        h: num(el, "height"),
+      });
+    }
+    expect(rod.getAttribute("style")).toContain(
+      `translateX(${-axle.travel}px)`,
+    );
+  });
+
+  it("derives the rod's y and the pin's centre from one constant, never two literals", () => {
+    const source = readFileSync(
+      resolve(import.meta.dirname, "geometry.ts"),
+      "utf8",
+    );
+    const literal = String(SAFETY_PIN.cy).replace(".", "\\.");
+    expect(source.match(new RegExp(`\\b${literal}\\b`, "gu"))).toHaveLength(1);
+    const rods = readFileSync(
+      resolve(import.meta.dirname, "../parts/SafetyPin.tsx"),
+      "utf8",
+    );
+    expect(rods).not.toMatch(/\b\d{3}(?:\.\d+)?\b/u);
+  });
+});
+
+describe("the projection lines of View X", () => {
+  const ENDS = EDGE_VIEW.projection;
+  const shift = 2 * (WHEEL.cx - (EDGE_VIEW.disc.x + EDGE_VIEW.disc.w / 2));
+  const POSES = [
+    { name: "third-angle, View X to the right", move: 0, hop: 0 },
+    {
+      name: "first-angle, View X to the left",
+      move: shift,
+      hop: ENDS.across,
+    },
+  ] as const;
+  const reach = (y: number): number =>
+    Math.sqrt(Math.max(0, WHEEL.tip ** 2 - (y - WHEEL.cy) ** 2));
+  const apart = (a: Pt, b: Pt, c: Pt, d: Pt): number =>
+    Math.min(
+      toSegment(c, d, a),
+      toSegment(c, d, b),
+      toSegment(a, b, c),
+      toSegment(a, b, d),
+    );
+
+  it("lie between View X and the main view in both poses of the projection egg", () => {
+    const { box } = EDGE_VIEW;
+    expect(ENDS.across).toBe(box.w + 2 * ENDS.gap + (ENDS.x2 - ENDS.x1));
+    for (const { name, move, hop } of POSES) {
+      const [left, right] = [box.x + move, box.x + box.w + move];
+      const [x1, x2] = [ENDS.x1 + move + hop, ENDS.x2 + move + hop];
+      for (const y of ENDS.ys) {
+        if (move === 0) {
+          expect(x2, `${name} at ${y}`).toBeLessThan(left);
+          expect(x1, `${name} at ${y}`).toBeGreaterThan(
+            WHEEL.cx + reach(y) + 2,
+          );
+        } else {
+          expect(x1, `${name} at ${y}`).toBeGreaterThan(right);
+          expect(x2, `${name} at ${y}`).toBeLessThan(WHEEL.cx - reach(y) - 2);
+        }
+      }
+    }
+  });
+
+  it("stay at least 2 units from every balloon and every leader, item 8's too, in both poses", () => {
+    const discs = [
+      ...(["A", "B"] as const).map((id) => ({
+        name: `balloon ${id}`,
+        c: { x: CALLOUT[id].balloon.cx, y: CALLOUT[id].balloon.cy },
+      })),
+      ...ITEM_BALLOONS.map(({ item, at }) => ({
+        name: `balloon ${item}`,
+        c: at,
+      })),
+    ];
+    const leaders = [
+      ...(["A", "B"] as const).map((id) => ({
+        name: `leader ${id}`,
+        from: P(CALLOUT[id].leader[0]),
+        to: P(CALLOUT[id].leader[1]),
+      })),
+      ...ITEM_BALLOONS.map(({ item, at, to }) => ({
+        name: `leader ${item}`,
+        from: at,
+        to,
+      })),
+    ];
+    expect(discs.map((each) => each.name)).toContain("balloon 8");
+    for (const { name, move, hop } of POSES) {
+      for (const y of ENDS.ys) {
+        const a = { x: ENDS.x1 + move + hop, y };
+        const b = { x: ENDS.x2 + move + hop, y };
+        for (const { name: what, c } of discs) {
+          expect(
+            toSegment(a, b, c) - CALLOUT.balloonR,
+            `${what} at ${y}, ${name}`,
+          ).toBeGreaterThanOrEqual(2);
+        }
+        for (const { name: what, from, to } of leaders) {
+          expect(
+            apart(a, b, from, to),
+            `${what} at ${y}, ${name}`,
+          ).toBeGreaterThanOrEqual(2);
+        }
+      }
+    }
   });
 });
 
@@ -1622,20 +2204,7 @@ describe("Detail D, the parts list, the pitch dimension, the balloons and the po
     ["notes card", DETAIL_N],
     ["revisions", REVISIONS],
     ["revisions card", DETAIL_TABLE],
-    ["edge disc", EDGE_VIEW.disc],
-    ["edge boss", EDGE_VIEW.boss],
-    ["edge label", { ...EDGE_VIEW.label, w: 50, h: 16 }],
-    [
-      "edge pawl, at every lift",
-      {
-        ...EDGE_VIEW.pawl,
-        y: EDGE_VIEW.pawl.y - PAWL_LIFT_SCALE * Math.sin((28 * Math.PI) / 180),
-        h:
-          EDGE_VIEW.pawl.h +
-          PAWL_LIFT_SCALE *
-            (Math.sin((28 * Math.PI) / 180) + Math.sin((8 * Math.PI) / 180)),
-      },
-    ],
+    ["View X", EDGE_VIEW.box],
   ];
   const CALLOUTS = (["A", "B"] as const).map((id) => {
     const at = CALLOUT[id];
@@ -1873,7 +2442,7 @@ describe("Detail D, the parts list, the pitch dimension, the balloons and the po
     expect(performance.now() - start).toBeLessThan(50);
   });
 
-  it("lists the seven parts under a header, at (2393, 1010)", () => {
+  it("lists the eight parts under a header, at (2393, 1010)", () => {
     const list = part(drawn(), "parts-list");
     expect(list).toHaveTextContent("PARTS LIST");
     const rows = [...list.querySelectorAll("[data-row]")];
@@ -1890,6 +2459,7 @@ describe("Detail D, the parts list, the pitch dimension, the balloons and the po
       ["5", "PINION z10 m20", "C45", "1"],
       ["6", "DRIVE GEAR z14 + CRANK", "C45", "1"],
       ["7", "FRAME LUG", "S235", "1"],
+      ["8", "SAFETY PIN", "C45 HRD", "1"],
     ]);
     expect(PARTS_LIST).toMatchObject({ x: 2393, y: 1010, w: 350, row: 28 });
     rows.forEach((row, at) => {
@@ -1961,7 +2531,7 @@ describe("Detail D, the parts list, the pitch dimension, the balloons and the po
     }
   });
 
-  it("numbers the parts 1 to 7 in balloons placed as in the design", () => {
+  it("numbers the parts 1 to 8 in balloons placed as in the design", () => {
     const root = drawn();
     const balloons = [...root.querySelectorAll('[data-part="item-balloon"]')];
     expect(balloons.map((each) => each.textContent)).toEqual([
@@ -1972,6 +2542,7 @@ describe("Detail D, the parts list, the pitch dimension, the balloons and the po
       "5",
       "6",
       "7",
+      "8",
     ]);
     expect(
       balloons.map((each) => {
@@ -1986,6 +2557,7 @@ describe("Detail D, the parts list, the pitch dimension, the balloons and the po
       [420, 470],
       [120, 820],
       [1130, 640],
+      [800, 420],
     ]);
     for (const each of balloons) {
       expect(discOf(each.querySelector("circle")!).r).toBe(CALLOUT.balloonR);
@@ -2200,7 +2772,7 @@ describe("TitleBlock", () => {
     fireEvent.click(sound);
     expect(rev).toHaveBeenCalledTimes(1);
     const symbol = block.getByRole("button", {
-      name: "PROJ ⊕◁, first-angle projection",
+      name: "PROJ ⊕◁, third-angle projection",
     });
     expect(symbol).toHaveAttribute("data-cell", "proj");
     expect(symbol).not.toHaveAttribute("tabindex");
@@ -2222,7 +2794,7 @@ describe("TitleBlock", () => {
     const block = part(root, "title-block");
     expect(
       within(block).getByRole("button", {
-        name: "PROJ ◁⊕, third-angle projection",
+        name: "PROJ ◁⊕, first-angle projection",
       }),
     ).toBeInTheDocument();
     for (const button of block.querySelectorAll("button")) {
@@ -2255,19 +2827,12 @@ describe("TitleBlock", () => {
     expect(block.getAllByRole("link")).toHaveLength(2);
   });
 
-  it("keeps the PRIVACY and TERMS cells in the same tab, and opens them in a new one when the page asks", () => {
-    const plain = within(part(drawn(), "title-block")).getAllByRole("link");
-    for (const link of plain) {
+  it("keeps the PRIVACY and TERMS cells in the same tab", () => {
+    const links = within(part(drawn(), "title-block")).getAllByRole("link");
+    expect(links).toHaveLength(2);
+    for (const link of links) {
       expect(link).not.toHaveAttribute("target");
       expect(link).not.toHaveAttribute("rel");
-    }
-    const apart = within(
-      part(drawn({ newTab: true }), "title-block"),
-    ).getAllByRole("link");
-    expect(apart).toHaveLength(2);
-    for (const link of apart) {
-      expect(link).toHaveAttribute("target", "_blank");
-      expect(link).toHaveAttribute("rel", "noopener noreferrer");
     }
   });
 
@@ -2398,18 +2963,12 @@ describe("Notes", () => {
     expect(notes.getAllByRole("link")).toHaveLength(2);
   });
 
-  it("keeps notes 4 and 5 in the same tab, and opens them in a new one when the page asks", () => {
-    for (const link of within(part(drawn(), "notes")).getAllByRole("link")) {
+  it("keeps notes 4 and 5 in the same tab", () => {
+    const links = within(part(drawn(), "notes")).getAllByRole("link");
+    expect(links).toHaveLength(2);
+    for (const link of links) {
       expect(link).not.toHaveAttribute("target");
       expect(link).not.toHaveAttribute("rel");
-    }
-    const apart = within(part(drawn({ newTab: true }), "notes")).getAllByRole(
-      "link",
-    );
-    expect(apart).toHaveLength(2);
-    for (const link of apart) {
-      expect(link).toHaveAttribute("target", "_blank");
-      expect(link).toHaveAttribute("rel", "noopener noreferrer");
     }
   });
 

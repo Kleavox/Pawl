@@ -1,4 +1,4 @@
-import { BACKLASH_DEG, NOSE_CLEAR, transformFor } from "@pawl/ui";
+import { BACKLASH_DEG, EDGE_VIEW, NOSE_CLEAR, transformFor } from "@pawl/ui";
 import { EASE } from "@pawl/ui/motion";
 import { act, fireEvent, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -1145,6 +1145,13 @@ describe("E5 · the coffee ring", () => {
     expect(ring()).toHaveStyle({ left: "1960px", top: "1388px" });
   });
 
+  it("sits near detail B at the safety catch's framing too", () => {
+    mount();
+    document.documentElement.dataset.framing = "LOCK";
+    wait(3 * MINUTE);
+    expect(ring()).toHaveStyle({ left: "1960px", top: "1388px" });
+  });
+
   it("waits for three minutes with no input", () => {
     mount();
     wait(2 * MINUTE + 50_000);
@@ -1253,10 +1260,25 @@ describe("E6 · flipping the projection", () => {
     expect(slide.opts).toMatchObject({ duration: 400, easing: EASE.draft });
     fireEvent.click(cell("proj"));
     expect(value("proj")).toBe("⊕◁");
-    expect(ofId("egg-proj")[1]!.keys.at(-1)).toEqual({
+    expect(ofId("egg-proj")[2]!.keys.at(-1)).toEqual({
       transform: "translateX(0px)",
       opacity: 1,
     });
+  });
+
+  it("hops the projection lines to View X's other side as it crosses, and back", () => {
+    mount();
+    fireEvent.click(cell("proj"));
+    const [slide, lines] = ofId("egg-proj");
+    const hop = `translateX(${EDGE_VIEW.projection.across}px)`;
+    expect(lines!.el).toHaveAttribute("data-projection");
+    expect(slide!.el.contains(lines!.el)).toBe(true);
+    expect(lines!.keys.at(-1)).toEqual({ transform: hop });
+    expect(lines!.opts).toMatchObject({ duration: 400, easing: EASE.draft });
+    fireEvent.click(cell("proj"));
+    const back = ofId("egg-proj")[3]!;
+    expect(back.el).toBe(lines!.el);
+    expect(back.keys.at(-1)).toEqual({ transform: "translateX(0px)" });
   });
 
   it("draws the edge view before the wheel, so it slides behind it", () => {
@@ -1272,15 +1294,15 @@ describe("E6 · flipping the projection", () => {
     mount();
     expect(cell("proj")).not.toHaveAttribute("tabindex");
     expect(cell("proj")).toHaveAccessibleName(
-      "PROJ ⊕◁, first-angle projection",
+      "PROJ ⊕◁, third-angle projection",
     );
     cell("proj").focus();
     expect(cell("proj")).toHaveFocus();
     fireEvent.click(cell("proj"));
     expect(cell("proj")).toHaveAccessibleName(
-      "PROJ ◁⊕, third-angle projection",
+      "PROJ ◁⊕, first-angle projection",
     );
-    expect(ofId("egg-proj")).toHaveLength(1);
+    expect(ofId("egg-proj")).toHaveLength(2);
   });
 
   it("names REV by what it shows and what it switches, with no block inside", () => {

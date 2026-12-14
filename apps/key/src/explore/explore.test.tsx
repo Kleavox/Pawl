@@ -1,11 +1,5 @@
-import { transformFor } from "@pawl/ui";
-import {
-  act,
-  renderHook,
-  screen,
-  waitFor,
-  within,
-} from "@testing-library/react";
+import { STOP_REGIONS, transformFor } from "@pawl/ui";
+import { act, renderHook, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useRef } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -13,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "../helpers";
 import { stepping } from "../motion/parts";
 import { renderPass } from "../test-kit";
-import { STOPS, useExplore, type Stop } from "./useExplore";
+import { REGIONS, useExplore, type Stop } from "./useExplore";
 
 vi.mock("../helpers", async (actual) => ({
   ...(await actual<typeof import("../helpers")>()),
@@ -44,7 +38,7 @@ const USER = {
 
 const VIEW = { width: window.innerWidth, height: window.innerHeight };
 
-const CONTROL = "View sheet";
+const CONTROL = "Zoom out";
 
 const OFFERED = [
   "methods",
@@ -86,14 +80,6 @@ const SECTIONS: readonly string[] = [
 ];
 
 let animate: ReturnType<typeof vi.spyOn>;
-Object.defineProperty(SVGElement.prototype, "getBBox", {
-  configurable: true,
-  value: function getBBox(this: SVGElement) {
-    const x = Number(this.getAttribute("x") ?? 0);
-    const y = Number(this.getAttribute("y") ?? 0);
-    return { x, y: y - 20, width: 120, height: 24 };
-  },
-});
 
 beforeEach(() => {
   vi.mocked(api).mockClear();
@@ -124,6 +110,21 @@ function cards(): HTMLElement[] {
   return [...document.querySelectorAll<HTMLElement>("[data-detail]")];
 }
 
+function regions(): HTMLElement[] {
+  return [...document.querySelectorAll<HTMLElement>("[data-region]")];
+}
+
+function region(name: string): HTMLElement {
+  return screen.getByRole("button", { name });
+}
+
+function exploring(): boolean {
+  return (
+    screen.queryByRole("button", { name: /^Back to (sign-in|your key)$/u }) !==
+    null
+  );
+}
+
 function worldMoves(): Keyframe[][] {
   const world = document.querySelector("[data-world]");
   return (animate.mock.calls as unknown[][]).flatMap((call, at) =>
@@ -131,31 +132,62 @@ function worldMoves(): Keyframe[][] {
   );
 }
 
-function index(): HTMLElement {
-  return screen.getByRole("navigation", { name: "Views on the sheet" });
-}
-
 async function settled(): Promise<void> {
   await waitFor(() => expect(stepping()).toBe(false));
 }
 
-describe("the explore control", () => {
-  it.each(OFFERED)("is offered in %s, a toggle that is not pressed", (view) => {
+const TAB_ORDER = [
+  "See sheet 2: privacy",
+  "See sheet 3: terms of use",
+  "cell proj",
+  "cell privacy",
+  "cell terms",
+  "cell rev",
+  "A",
+  "B",
+  "MAIN",
+  "D",
+  "X",
+  "C",
+  "N",
+  "PARTS",
+  "TABLE",
+  "Zoom out",
+  "Back to your key",
+];
+
+const NAMES = [
+  "Detail A",
+  "Detail B",
+  "Main view",
+  "Detail D",
+  "View X",
+  "Section C–C",
+  "Notes",
+  "Parts list",
+  "Revisions",
+] as const;
+
+describe("the zoom out control", () => {
+  it.each(OFFERED)("is offered in %s, desktop only", (view) => {
     open(view);
     const found = control();
     expect(found).not.toBeNull();
-    expect(found).toHaveAttribute("aria-pressed", "false");
+    expect(found).not.toHaveAttribute("aria-pressed");
     expect(found!.closest("[data-explore]")).toHaveClass("max-[700px]:hidden");
+    expect(exploring()).toBe(false);
   });
 
-  it("is named View sheet, with the glyph drawn but not read", () => {
+  it("is named Zoom out, reads ZOOM OUT, and draws its glyph without reading it", () => {
     open("methods");
     const found = control()!;
-    expect(found).toHaveTextContent("VIEW SHEET ⤢");
+    expect(found).toHaveTextContent("ZOOM OUT ⤢");
     const glyph = [...found.querySelectorAll("span")].find(
       (span) => span.textContent === "⤢",
     );
     expect(glyph).toHaveAttribute("aria-hidden", "true");
+    expect(screen.queryByRole("button", { name: /view sheet/iu })).toBeNull();
+    expect(screen.queryByText(/view sheet/iu)).toBeNull();
   });
 
   it.each(NOT_OFFERED)("is absent in %s", (view) => {
@@ -181,30 +213,33 @@ describe("the explore control", () => {
     window.innerWidth = 390;
     open("methods");
     await userEvent.click(control()!);
-    expect(control()).toHaveAttribute("aria-pressed", "false");
+    expect(exploring()).toBe(false);
     expect(document.documentElement.dataset.framing).toBe("A");
     expect(worldMoves()).toEqual([]);
   });
 });
 
-describe("entering explore", () => {
-  it("glides to the whole sheet and hides every card: inert, aria-hidden, by the stylesheet", async () => {
+describe("zooming out", () => {
+  it("glides to the whole sheet and leaves every card drawn, inert and aria-hidden", async () => {
     open("methods");
     await userEvent.click(control()!);
-    expect(control()).toHaveAttribute("aria-pressed", "true");
     expect(document.documentElement.dataset.framing).toBe("OVERVIEW");
     expect(worldMoves().at(-1)).toEqual([
       { transform: transformFor("A", VIEW) },
       { transform: transformFor("OVERVIEW", VIEW) },
     ]);
-    expect(document.querySelector("[data-camera]")).toHaveAttribute(
-      "data-exploring",
-    );
     expect(cards().length).toBeGreaterThanOrEqual(4);
     for (const card of cards()) {
       expect(card.inert, card.dataset.detail).toBe(true);
       expect(card).toHaveAttribute("aria-hidden", "true");
+      expect(card.style.opacity, card.dataset.detail).toBe("");
+      expect(card.style.transform, card.dataset.detail).toBe("");
+      expect(card.style.visibility, card.dataset.detail).toBe("");
+      expect(card.style.display, card.dataset.detail).toBe("");
     }
+    expect(document.querySelector("[data-camera]")).not.toHaveAttribute(
+      "data-exploring",
+    );
   });
 
   it("keeps the focus out of the cards, so typing reaches no field", async () => {
@@ -220,26 +255,29 @@ describe("entering explore", () => {
     );
   });
 
-  it("lists the ten stops, then the two other sheets as links that open apart", async () => {
+  it("has no index of the views and no control named View sheet", async () => {
     open("methods");
     await userEvent.click(control()!);
-    const items = within(index()).getAllByRole("listitem");
-    expect(items.map((item) => item.textContent)).toEqual([
-      "WHOLE SHEET",
-      "DETAIL A",
-      "DETAIL B",
-      "MAIN VIEW",
-      "DETAIL D",
-      "VIEW X",
-      "SECTION C–C",
-      "NOTES",
-      "PARTS LIST",
-      "REVISIONS",
-      "SHEET 2 · PRIVACY",
-      "SHEET 3 · TERMS",
-    ]);
-    expect(STOPS.map((each) => each.stop)).toEqual([
-      "WHOLE",
+    expect(
+      screen.queryByRole("navigation", { name: "Views on the sheet" }),
+    ).toBeNull();
+    expect(screen.queryByRole("list")).toBeNull();
+    expect(document.querySelector("[data-stop-label]")).toBeNull();
+    expect(screen.queryByRole("link", { name: /^SHEET [23]/u })).toBeNull();
+  });
+
+  it("makes one real button per view of the sheet, named by the view, in reading order", async () => {
+    open("methods");
+    expect(regions()).toHaveLength(0);
+    await userEvent.click(control()!);
+    expect(regions().map((each) => each.tagName)).toEqual(
+      NAMES.map(() => "BUTTON"),
+    );
+    expect(regions().map((each) => each.getAttribute("aria-label"))).toEqual(
+      NAMES,
+    );
+    expect(REGIONS.map((each) => each.name)).toEqual(NAMES);
+    expect(regions().map((each) => each.dataset.region)).toEqual([
       "A",
       "B",
       "MAIN",
@@ -250,122 +288,250 @@ describe("entering explore", () => {
       "PARTS",
       "TABLE",
     ]);
-    for (const [name, href] of [
-      ["SHEET 2 · PRIVACY", "/privacy"],
-      ["SHEET 3 · TERMS", "/terms"],
-    ] as const) {
-      const link = within(index()).getByRole("link", { name });
-      expect(link).toHaveAttribute("href", href);
-      expect(link).toHaveAttribute("target", "_blank");
-      expect(link).toHaveAttribute("rel", "noopener noreferrer");
+    for (const each of regions()) {
+      expect(each, each.dataset.region).not.toHaveAttribute("tabindex");
+      expect(each, each.dataset.region).not.toBeDisabled();
+      expect(each.closest("[aria-hidden='true']")).toBeNull();
+      expect(each.closest("[data-detail]")).toBeNull();
     }
-    expect(
-      within(index()).getByRole("button", { name: "WHOLE SHEET" }),
-    ).toHaveAttribute("aria-current", "true");
-  });
-
-  it("glides to the stop a chip names and marks it current", async () => {
-    open("methods");
-    await userEvent.click(control()!);
-    for (const { stop, name } of STOPS) {
-      await userEvent.click(within(index()).getByRole("button", { name }));
-      expect(document.documentElement.dataset.framing).toBe(
-        stop === "WHOLE" ? "OVERVIEW" : stop,
-      );
-      expect(within(index()).getByRole("button", { name })).toHaveAttribute(
-        "aria-current",
-        "true",
-      );
+    for (const name of NAMES) {
+      expect(screen.getAllByRole("button", { name })).toHaveLength(1);
     }
   });
 
-  it("makes each view's label on the sheet a button for its stop, and plain text again on leaving", async () => {
+  it("puts each button where its view lies on the sheet, from the table of regions", async () => {
     open("methods");
-    const layer = document.querySelector<HTMLElement>("[data-layer]")!;
-    expect(layer.querySelectorAll("[data-stop-label]")).toHaveLength(0);
     await userEvent.click(control()!);
-    const labels = [
-      ...layer.querySelectorAll<HTMLButtonElement>("[data-stop-label]"),
-    ];
-    expect(labels.map((label) => label.dataset.stopLabel).sort()).toEqual(
-      ["A", "B", "C", "D", "MAIN", "N", "PARTS", "TABLE", "X"].sort(),
-    );
-    const d = labels.find((label) => label.dataset.stopLabel === "D")!;
-    expect(d.tagName).toBe("BUTTON");
-    for (const label of labels) {
-      expect(label.tabIndex, label.dataset.stopLabel).toBe(-1);
-      expect(label.closest("[aria-hidden='true']")).not.toBeNull();
+    for (const each of regions()) {
+      const { x, y, w, h } =
+        STOP_REGIONS[each.dataset.region as keyof typeof STOP_REGIONS];
+      expect(each.style.left, each.dataset.region).toBe(`${x}px`);
+      expect(each.style.top, each.dataset.region).toBe(`${y}px`);
+      expect(each.style.width, each.dataset.region).toBe(`${w}px`);
+      expect(each.style.height, each.dataset.region).toBe(`${h}px`);
     }
-    for (const { name } of STOPS) {
-      expect(screen.getAllByRole("button", { name }), name).toHaveLength(1);
-    }
-    await userEvent.click(d);
-    expect(document.documentElement.dataset.framing).toBe("D");
-    await userEvent.click(
-      screen.getByRole("button", { name: "Back to sign-in" }),
+  });
+
+  it("names the way in the tag of each button, which the reader does not hear", async () => {
+    open("methods");
+    await userEvent.click(control()!);
+    const tags = Object.fromEntries(
+      regions().map((each) => {
+        const tag = each.querySelector("[data-tag]")!;
+        expect(tag).toHaveAttribute("aria-hidden", "true");
+        return [each.dataset.region, tag.textContent];
+      }),
     );
-    expect(layer.querySelectorAll("[data-stop-label]")).toHaveLength(0);
+    expect(tags).toEqual({
+      A: "BACK TO SIGN-IN ←",
+      B: "GO TO DETAIL B →",
+      MAIN: "GO TO MAIN VIEW →",
+      D: "GO TO DETAIL D →",
+      X: "GO TO VIEW X →",
+      C: "GO TO SECTION C–C →",
+      N: "GO TO NOTES →",
+      PARTS: "GO TO PARTS LIST →",
+      TABLE: "GO TO REVISIONS →",
+    });
+  });
+
+  it("marks the card's own region and says in words that it returns to the card, and no other", async () => {
+    open("methods");
+    await userEvent.click(control()!);
     expect(
-      [...document.querySelectorAll("[data-stop]")].every(
-        (text) => text.tagName.toLowerCase() === "text",
+      regions()
+        .filter((each) => each.hasAttribute("data-own"))
+        .map((each) => each.dataset.region),
+    ).toEqual(["A"]);
+    expect(region("Detail A")).toHaveAccessibleDescription(
+      "Returns to the sign-in",
+    );
+    for (const each of regions().filter((one) => one.dataset.region !== "A")) {
+      expect(each, each.dataset.region).not.toHaveAttribute("aria-description");
+    }
+  });
+
+  it("marks Detail B as its own region once signed in", async () => {
+    open("security");
+    await userEvent.click(control()!);
+    expect(
+      regions()
+        .filter((each) => each.hasAttribute("data-own"))
+        .map((each) => each.dataset.region),
+    ).toEqual(["B"]);
+    expect(region("Detail B")).toHaveAccessibleDescription(
+      "Returns to your key",
+    );
+  });
+
+  it("is not the first stop of the page in the normal flow: the control comes after the drawing, and a first Tab lands on the drawing's own link", async () => {
+    open("methods");
+    await settled();
+    await userEvent.tab();
+    expect(document.activeElement).not.toBe(control());
+    expect(document.activeElement?.closest("[data-explore]")).toBeNull();
+    const all = [
+      ...document.querySelectorAll<HTMLElement>(
+        "a[href], button, [data-world]",
       ),
-    ).toBe(true);
+    ];
+    expect(all.indexOf(control()!)).toBeGreaterThan(
+      all.indexOf(document.querySelector<HTMLElement>("[data-world]")!),
+    );
   });
 
-  it("moves along the index with the arrow keys, and never turns a tab", async () => {
+  it("glides to the framing of the view a button names, and takes every button off the sheet while it is there", async () => {
+    open("methods");
+    for (const { stop, name } of REGIONS.filter((each) => each.stop !== "A")) {
+      await userEvent.click(control()!);
+      expect(regions(), name).toHaveLength(9);
+      await userEvent.click(region(name));
+      expect(document.documentElement.dataset.framing, name).toBe(stop);
+      expect(exploring(), name).toBe(true);
+      expect(regions(), name).toHaveLength(0);
+      expect(control(), name).toHaveFocus();
+    }
+    expect(worldMoves().at(-1)).toEqual([
+      { transform: transformFor("OVERVIEW", VIEW) },
+      { transform: transformFor("TABLE", VIEW) },
+    ]);
+  });
+
+  it("zooms out again from a view, brings the buttons back and puts the focus on the one the person came from", async () => {
+    open("methods");
+    await userEvent.click(control()!);
+    await userEvent.click(region("Detail D"));
+    expect(regions()).toHaveLength(0);
+    await userEvent.click(control()!);
+    expect(document.documentElement.dataset.framing).toBe("OVERVIEW");
+    expect(exploring()).toBe(true);
+    expect(regions()).toHaveLength(9);
+    expect(region("Detail D")).toHaveFocus();
+    expect(worldMoves().at(-1)).toEqual([
+      { transform: transformFor("D", VIEW) },
+      { transform: transformFor("OVERVIEW", VIEW) },
+    ]);
+  });
+
+  it("goes to the whole sheet on Escape and focuses the region it came from, and leaves on a second Escape, back on the control, without stepping back", async () => {
+    open("methods");
+    await userEvent.click(control()!);
+    expect(control()).toHaveFocus();
+    await userEvent.click(region("Notes"));
+    expect(control()).toHaveFocus();
+    await userEvent.keyboard("{Escape}");
+    expect(document.documentElement.dataset.framing).toBe("OVERVIEW");
+    expect(exploring()).toBe(true);
+    expect(region("Notes")).toHaveFocus();
+    await userEvent.keyboard("{Escape}");
+    expect(exploring()).toBe(false);
+    expect(regions()).toHaveLength(0);
+    expect(control()).toHaveFocus();
+    expect(document.documentElement.dataset.framing).toBe("A");
+    expect(document.querySelector("[data-view-panel='methods']")).toBeVisible();
+  });
+
+  it("puts the focus on the zoom control after Enter on a region, and on that region again after Escape", async () => {
     open("profile");
     await userEvent.click(control()!);
-    await userEvent.keyboard("{ArrowDown}");
-    expect(document.activeElement).toHaveTextContent("WHOLE SHEET");
-    await userEvent.keyboard("{ArrowDown}{ArrowDown}");
-    expect(document.activeElement).toHaveTextContent("DETAIL B");
-    await userEvent.keyboard("{ArrowUp}");
-    expect(document.activeElement).toHaveTextContent("DETAIL A");
-    await userEvent.keyboard("{ArrowRight}");
-    expect(document.activeElement).toHaveTextContent("DETAIL B");
+    region("Parts list").focus();
+    await userEvent.keyboard("{Enter}");
+    expect(document.documentElement.dataset.framing).toBe("PARTS");
+    expect(control()).toHaveFocus();
+    expect(document.body).not.toHaveFocus();
+    await userEvent.keyboard("{Escape}");
+    expect(region("Parts list")).toHaveFocus();
+    await userEvent.keyboard("{Escape}");
+    expect(control()).toHaveFocus();
+    expect(exploring()).toBe(false);
+  });
+
+  it("leaves the focus on the zoom control on a fresh entry, and forgets the region it came from when explore ends", async () => {
+    open("methods");
+    await userEvent.click(control()!);
+    expect(control()).toHaveFocus();
+    expect(region("Detail A")).not.toHaveFocus();
+    await userEvent.click(region("Notes"));
+    await userEvent.keyboard("{Escape}{Escape}");
+    expect(exploring()).toBe(false);
+    await userEvent.click(control()!);
+    expect(control()).toHaveFocus();
+    expect(regions().every((each) => each !== document.activeElement)).toBe(
+      true,
+    );
+  });
+
+  it("does not leave when Enter is pressed again, or held, right after entering from the keyboard", async () => {
+    open("methods");
+    control()!.focus();
+    await userEvent.keyboard("{Enter}");
+    expect(exploring()).toBe(true);
+    expect(control()).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
+    expect(exploring()).toBe(true);
+    await userEvent.keyboard("{Enter>3}{/Enter}");
+    expect(exploring()).toBe(true);
+    expect(regions()).toHaveLength(9);
+    expect(document.documentElement.dataset.framing).toBe("OVERVIEW");
+    expect(control()).toHaveFocus();
+  });
+
+  it("walks, outside the cards (jsdom does not know inert; the e2e checks the cards in a real browser), from the top of the page the drawing's two note links and the title block's four stops, the nine buttons in reading order, then the zoom control and Back, and never turns a tab with the arrows", async () => {
+    open("profile");
+    await userEvent.click(control()!);
+    expect(control()).toHaveFocus();
+    act(() => (document.activeElement as HTMLElement).blur());
+    const label = (at: HTMLElement): string =>
+      at.dataset.region ??
+      (at.dataset.cell === undefined
+        ? (at.getAttribute("aria-label") ?? at.tagName)
+        : `cell ${at.dataset.cell}`);
+    const seen: string[] = [];
+    for (let press = 0; press < 80; press += 1) {
+      await userEvent.tab();
+      const at = document.activeElement as HTMLElement;
+      if (at.closest("[data-detail]") !== null) continue;
+      seen.push(label(at));
+      if (at.getAttribute("aria-label") === "Back to your key") break;
+    }
+    expect(seen).toEqual(TAB_ORDER);
+    region("Detail D").focus();
+    await userEvent.keyboard("{Enter}");
+    expect(document.documentElement.dataset.framing).toBe("D");
+    await userEvent.keyboard("{ArrowRight}{ArrowLeft}");
     expect(
       document.querySelector("[data-view-panel='profile']"),
     ).not.toBeNull();
     expect(window.location.pathname).toBe("/key/profile");
+    expect(exploring()).toBe(true);
   });
 
-  it("goes to the whole sheet on Escape, and leaves on a second Escape, without stepping back", async () => {
+  it("starts no easter egg while exploring", async () => {
     open("methods");
+    await settled();
     await userEvent.click(control()!);
-    await userEvent.click(
-      within(index()).getByRole("button", { name: "NOTES" }),
-    );
-    await userEvent.keyboard("{Escape}");
-    expect(document.documentElement.dataset.framing).toBe("OVERVIEW");
-    expect(control()).toHaveAttribute("aria-pressed", "true");
-    await userEvent.keyboard("{Escape}");
-    expect(control()).toHaveAttribute("aria-pressed", "false");
-    expect(document.documentElement.dataset.framing).toBe("A");
-    expect(document.querySelector("[data-view-panel='methods']")).toBeVisible();
+    await userEvent.keyboard("{Control>}9{/Control}");
+    expect(screen.queryByLabelText("Command")).toBeNull();
   });
 });
 
 describe("leaving explore", () => {
-  it("glides back to the sign-in, gives the cards back and keeps what was typed", async () => {
+  it("goes back to the sign-in from its button, gives the cards back and keeps what was typed", async () => {
     open("methods");
     const field = screen.getByLabelText("Email or passkey");
     await userEvent.clear(field);
     await userEvent.type(field, "ana@b.test");
     await userEvent.click(control()!);
-    await userEvent.click(
-      within(index()).getByRole("button", { name: "DETAIL D" }),
-    );
-    await userEvent.click(
-      screen.getByRole("button", { name: "Back to sign-in" }),
-    );
+    await userEvent.click(region("Detail D"));
+    const back = screen.getByRole("button", { name: "Back to sign-in" });
+    expect(back).toHaveTextContent("BACK TO SIGN-IN");
+    await userEvent.click(back);
     expect(document.documentElement.dataset.framing).toBe("A");
     expect(worldMoves().at(-1)).toEqual([
       { transform: transformFor("D", VIEW) },
       { transform: transformFor("A", VIEW) },
     ]);
-    expect(document.querySelector("[data-camera]")).not.toHaveAttribute(
-      "data-exploring",
-    );
+    expect(exploring()).toBe(false);
     for (const card of cards()) {
       expect(card.inert).toBe(false);
       expect(card).not.toHaveAttribute("aria-hidden");
@@ -381,19 +547,58 @@ describe("leaving explore", () => {
     expect(
       screen.queryByRole("button", { name: "Back to sign-in" }),
     ).toBeNull();
-    await userEvent.click(
-      screen.getByRole("button", { name: "Back to your key" }),
-    );
+    const back = screen.getByRole("button", { name: "Back to your key" });
+    expect(back).toHaveTextContent("BACK TO YOUR KEY");
+    await userEvent.click(back);
     expect(document.documentElement.dataset.framing).toBe("B");
     expect(document.querySelector("[data-view-panel='devices']")).toBeVisible();
+  });
+
+  it("leaves when the button over the card is pressed: Detail A signed out, Detail B signed in", async () => {
+    open("methods");
+    const field = screen.getByLabelText("Email or passkey");
+    await userEvent.clear(field);
+    await userEvent.type(field, "kept@b.test");
+    await userEvent.click(control()!);
+    await userEvent.click(region("Detail D"));
+    await userEvent.click(control()!);
+    await userEvent.click(region("Detail A"));
+    expect(exploring()).toBe(false);
+    expect(document.documentElement.dataset.framing).toBe("A");
+    expect(worldMoves().at(-1)).toEqual([
+      { transform: transformFor("OVERVIEW", VIEW) },
+      { transform: transformFor("A", VIEW) },
+    ]);
+    expect(screen.getByLabelText("Email or passkey")).toHaveValue(
+      "kept@b.test",
+    );
+    expect(control()).toHaveFocus();
+    for (const card of cards()) expect(card.inert).toBe(false);
+  });
+
+  it("does the same from Detail B when signed in, and only there", async () => {
+    open("apps");
+    await userEvent.click(control()!);
+    expect(region("Detail B").querySelector("[data-tag]")).toHaveTextContent(
+      "BACK TO YOUR KEY ←",
+    );
+    expect(region("Detail A").querySelector("[data-tag]")).toHaveTextContent(
+      "GO TO DETAIL A →",
+    );
+    await userEvent.click(region("Detail A"));
+    expect(document.documentElement.dataset.framing).toBe("A");
+    expect(exploring()).toBe(true);
+    await userEvent.click(control()!);
+    await userEvent.click(region("Detail B"));
+    expect(exploring()).toBe(false);
+    expect(document.documentElement.dataset.framing).toBe("B");
+    expect(document.querySelector("[data-view-panel='apps']")).toBeVisible();
   });
 
   it("ends first when the flow moves to another view", async () => {
     open("profile");
     await userEvent.click(control()!);
-    await userEvent.click(
-      within(index()).getByRole("button", { name: "DETAIL D" }),
-    );
+    await userEvent.click(region("Detail D"));
     window.history.pushState(null, "", "/key/apps");
     act(() => {
       window.dispatchEvent(new PopStateEvent("popstate"));
@@ -401,8 +606,20 @@ describe("leaving explore", () => {
     await waitFor(() =>
       expect(document.querySelector("[data-view-panel='apps']")).toBeVisible(),
     );
-    expect(control()).toHaveAttribute("aria-pressed", "false");
+    expect(exploring()).toBe(false);
     expect(document.documentElement.dataset.framing).toBe("B");
+    for (const card of cards()) expect(card.inert).toBe(false);
+  });
+
+  it("ends when the window narrows below 700 px", async () => {
+    open("methods");
+    await userEvent.click(control()!);
+    expect(exploring()).toBe(true);
+    window.innerWidth = 600;
+    act(() => {
+      window.dispatchEvent(new Event("resize"));
+    });
+    await waitFor(() => expect(exploring()).toBe(false));
     for (const card of cards()) expect(card.inert).toBe(false);
   });
 
@@ -410,9 +627,7 @@ describe("leaving explore", () => {
     open("profile");
     await settled();
     await userEvent.click(control()!);
-    await userEvent.click(
-      within(index()).getByRole("button", { name: "PARTS LIST" }),
-    );
+    await userEvent.click(region("Parts list"));
     vi.mocked(api).mockImplementation(async () => ({ authenticated: false }));
     await act(async () => {
       document.dispatchEvent(new Event("visibilitychange"));
@@ -423,6 +638,7 @@ describe("leaving explore", () => {
       ).not.toBeNull(),
     );
     expect(control()).toBeNull();
+    expect(exploring()).toBe(false);
     expect(document.documentElement.dataset.framing).toBe("B");
     expect(worldMoves().at(-1)).toEqual([
       { transform: transformFor("PARTS", VIEW) },
@@ -430,25 +646,15 @@ describe("leaving explore", () => {
     ]);
   });
 
-  it("starts no easter egg while exploring", async () => {
-    open("methods");
-    await settled();
-    await userEvent.click(control()!);
-    await userEvent.keyboard("{Control>}9{/Control}");
-    expect(screen.queryByLabelText("Command")).toBeNull();
-  });
-
   it("makes no request on entering, moving or leaving", async () => {
     open("methods");
     await settled();
     vi.mocked(api).mockClear();
     await userEvent.click(control()!);
-    await userEvent.click(
-      within(index()).getByRole("button", { name: "MAIN VIEW" }),
-    );
-    await userEvent.click(
-      screen.getByRole("button", { name: "Back to sign-in" }),
-    );
+    await userEvent.click(region("Main view"));
+    await userEvent.click(control()!);
+    await userEvent.click(region("Detail A"));
+    expect(exploring()).toBe(false);
     expect(api).not.toHaveBeenCalled();
   });
 });

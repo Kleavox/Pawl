@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Dialog, type Page } from "@playwright/test";
 
 import {
   confirmByCode,
@@ -37,6 +37,8 @@ interface Listed {
   backchannelLogoutUri: string | null;
   allowedScopes: string[];
   pkceExemptUntil: string | null;
+  access: string;
+  allowedEmails: string[];
 }
 
 const MONTHS = [
@@ -181,7 +183,21 @@ async function toAccess(page: Page, editing = false) {
   return { more, access };
 }
 
-test("the owner registers an app in six steps; the secret is shown once, copyable, and gone after Done", async ({
+async function onWho(page: Page, editing = false) {
+  const lead = editing ? "Edit app" : "New app";
+  await goKey(page).click();
+  const rule = view(page, "registry-who");
+  await expect(rule).toContainText(`${lead} — who.`);
+  await fits(page, "registry-who");
+  return rule;
+}
+
+async function toWho(page: Page, editing = false) {
+  const steps = await toAccess(page, editing);
+  return { ...steps, rule: await onWho(page, editing) };
+}
+
+test("the owner registers an app in seven steps; the secret is shown once, copyable, and gone after Done", async ({
   page,
   context,
 }) => {
@@ -194,7 +210,11 @@ test("the owner registers an app in six steps; the secret is shown once, copyabl
   const name = person("shownonce").user;
   const { address, back } = await register(page, name, "First-party");
   await fits(page, "registry-return");
-  const { access } = await toAccess(page);
+  const { access, rule } = await toWho(page);
+  await expect(
+    rule.locator('[data-card="everyone"] [data-current]'),
+  ).toBeVisible();
+  await expect(rule.getByLabel("People and domains")).toHaveCount(0);
   await confirmByCode(page, who.owner, () => goKey(page).click());
 
   const shown = view(page, "registry-secret");
@@ -216,6 +236,8 @@ test("the owner registers an app in six steps; the secret is shown once, copyabl
     name,
     trust: "first_party",
     redirectUris: [`${address}/auth/callback`],
+    access: "everyone",
+    allowedEmails: [],
   });
   expect(
     JSON.stringify(await listed(page)),
@@ -231,6 +253,7 @@ test("the owner registers an app in six steps; the secret is shown once, copyabl
   ).toBe(false);
   await reveal(page, name);
   await expect(access).toBeHidden();
+  await expect(rule).toBeHidden();
   await expect(back).toBeHidden();
 });
 
@@ -242,7 +265,7 @@ test("a secret that is on screen is wiped when the page is hidden, and cannot be
   await openSection(page, "Registry");
   const name = person("wiped").user;
   await register(page, name, "Outside");
-  await toAccess(page);
+  await toWho(page);
   await confirmByCode(page, who.owner, () => goKey(page).click());
 
   const shown = view(page, "registry-secret");
@@ -264,6 +287,42 @@ test("a secret that is on screen is wiped when the page is hidden, and cannot be
   await reveal(page, name);
 });
 
+test("a secret that is on screen is asked about before the page is left, and a refusal keeps it", async ({
+  page,
+}) => {
+  test.setTimeout(240_000);
+  await signIn(page, who.owner);
+  await openSection(page, "Registry");
+  const name = person("asked").user;
+  await register(page, name, "Outside");
+  await toWho(page);
+  await confirmByCode(page, who.owner, () => goKey(page).click());
+
+  const shown = view(page, "registry-secret");
+  await expect(shown).toBeVisible({ timeout: 20_000 });
+  const [, secret] = await shown.locator("dd span").allTextContents();
+  expect(await secretIsOnPage(page, secret!)).toBe(true);
+
+  const asked: Dialog[] = [];
+  page.on("dialog", (dialog) => {
+    asked.push(dialog);
+    void dialog.dismiss();
+  });
+  await page
+    .goto(`${PROVIDER}/privacy`, { timeout: 5_000 })
+    .catch(() => undefined);
+  expect(asked.map((dialog) => dialog.type())).toEqual(["beforeunload"]);
+  expect(page.url()).toBe(`${PROVIDER}/key/registry`);
+  await expect(shown).toBeVisible();
+  expect(await secretIsOnPage(page, secret!), "a refusal keeps it").toBe(true);
+
+  await shown.getByRole("button", { name: "Done" }).click();
+  await expect(view(page, "registry")).toBeVisible();
+  await page.goto(`${PROVIDER}/privacy`);
+  expect(asked, "nothing asks once the secret is gone").toHaveLength(1);
+  await expect(page).toHaveURL(`${PROVIDER}/privacy`);
+});
+
 test("Edit changes the name and return address, and trust is read-only", async ({
   page,
 }) => {
@@ -272,7 +331,7 @@ test("Edit changes the name and return address, and trust is read-only", async (
   await openSection(page, "Registry");
   const name = person("editable").user;
   await register(page, name, "First-party");
-  await toAccess(page);
+  await toWho(page);
   await confirmByCode(page, who.owner, () => goKey(page).click());
   const shown = view(page, "registry-secret");
   await expect(shown).toBeVisible({ timeout: 20_000 });
@@ -304,7 +363,7 @@ test("Edit changes the name and return address, and trust is read-only", async (
   await expect(back).toContainText("Edit app — return.");
   const returnTo = `${RELYING_PARTY}/${name}/elsewhere`;
   await back.getByLabel("Return address", { exact: true }).fill(returnTo);
-  await toAccess(page, true);
+  await toWho(page, true);
   confirmationLapsed(who.owner);
   await confirmByCode(page, who.owner, () => goKey(page).click());
 
@@ -330,7 +389,7 @@ test("Edit changes the name and return address, and trust is read-only", async (
   );
 });
 
-test("More and Access set the other return, post-logout and back-channel addresses and the scopes, and Edit shows them", async ({
+test("More, Access and Who set the other addresses, the scopes and who may sign in, and Edit shows them", async ({
   page,
 }) => {
   test.setTimeout(240_000);
@@ -355,6 +414,13 @@ test("More and Access set the other return, post-logout and back-channel address
   await expect(access).toContainText("New app — access.");
   await access.getByRole("checkbox", { name: "profile" }).uncheck();
   await fits(page, "registry-access");
+  const rule = await onWho(page);
+  await expect(rule.getByLabel("People and domains")).toHaveCount(0);
+  await rule.getByRole("button", { name: "Choose Only these people" }).click();
+  const people = rule.getByLabel("People and domains");
+  await people.fill("Sam@Example.org\n\n  @Example.net  \nsam@example.org");
+  await fits(page, "registry-who");
+  await canSpill(page, "registry-who");
   await confirmByCode(page, who.setter, () => goKey(page).click());
 
   const shown = view(page, "registry-secret");
@@ -371,7 +437,13 @@ test("More and Access set the other return, post-logout and back-channel address
     backchannelLogoutUri: hook,
     allowedScopes: ["openid", "email"],
     pkceExemptUntil: null,
+    access: "listed",
+    allowedEmails: ["sam@example.org", "@example.net"],
   });
+  await reveal(page, name);
+  await expect(
+    view(page, "registry").locator('[data-part="row"]', { hasText: name }),
+  ).toContainText("2 listed");
 
   await (await reveal(page, name)).click();
   await goKey(page).click();
@@ -402,6 +474,29 @@ test("More and Access set the other return, post-logout and back-channel address
     0,
   );
   await expect(edit).toContainText("PKCE is required.");
+
+  const editWho = await onWho(page, true);
+  await expect(
+    editWho.locator('[data-card="listed"] [data-current]'),
+  ).toBeVisible();
+  await expect(editWho.getByLabel("People and domains")).toHaveValue(
+    "sam@example.org\n@example.net",
+  );
+  await editWho.getByRole("button", { name: "Choose Only the owner" }).click();
+  await expect(editWho.getByLabel("People and domains")).toHaveCount(0);
+  confirmationLapsed(who.setter);
+  await confirmByCode(page, who.setter, () => goKey(page).click());
+  const saved = view(page, "registry-secret");
+  await expect(saved).toBeVisible({ timeout: 20_000 });
+  await expect(saved).toContainText("Edit app — saved.");
+  await saved.getByRole("button", { name: "Done" }).click();
+  expect(
+    (await listed(page)).find((each) => each.id === clientId),
+  ).toMatchObject({ access: "owner", allowedEmails: [] });
+  await reveal(page, name);
+  await expect(
+    view(page, "registry").locator('[data-part="row"]', { hasText: name }),
+  ).toContainText("owner only");
 });
 
 test("a test-suite app is marked for seven days, the list says until when, and only an outside, confidential app is offered the mark", async ({
@@ -420,6 +515,7 @@ test("a test-suite app is marked for seven days, the list says until when, and o
   await access.getByRole("button", { name: "Choose Confidential" }).click();
   await access.getByRole("checkbox", { name: suite }).check();
   await fits(page, "registry-access");
+  await onWho(page);
   await confirmByCode(page, who.setter, () => goKey(page).click());
 
   const shown = view(page, "registry-secret");
@@ -452,7 +548,7 @@ test("a test-suite app is marked for seven days, the list says until when, and o
 test.describe("on a phone", () => {
   test.use({ viewport: { width: 390, height: 844 } });
 
-  test("the return, more and access cards keep inside the phone's card, and the button to go on is reachable", async ({
+  test("the return, more, access and who cards keep inside the phone's card, and the button to go on is reachable", async ({
     page,
   }) => {
     test.setTimeout(240_000);
@@ -467,6 +563,16 @@ test.describe("on a phone", () => {
         name: "Test suite client: no PKCE for 7 days",
       }),
     ).toBeVisible();
+    const rule = await onWho(page);
+    await expect(rule.getByLabel("People and domains")).toHaveCount(0);
+    await rule
+      .getByRole("button", { name: "Choose Only these people" })
+      .click();
+    await rule
+      .getByLabel("People and domains")
+      .fill("one@example.org\ntwo@example.org");
+    await fits(page, "registry-who");
+    await canSpill(page, "registry-who");
   });
 });
 

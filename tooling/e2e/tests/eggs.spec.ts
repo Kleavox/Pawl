@@ -638,6 +638,24 @@ test.describe("E5 · the coffee ring", () => {
   });
 });
 
+function edges(page: Page): Promise<{
+  lines: { left: number; right: number };
+  disc: { left: number; right: number };
+  wheel: { left: number; right: number };
+}> {
+  return page.evaluate(() => {
+    const of = (selector: string): { left: number; right: number } => {
+      const box = document.querySelector(selector)!.getBoundingClientRect();
+      return { left: box.left, right: box.right };
+    };
+    return {
+      lines: of("[data-projection]"),
+      disc: of("[data-disc]"),
+      wheel: of('[data-part="wheel"]'),
+    };
+  });
+}
+
 test.describe("E6 and the title block · the projection and the revision sound", () => {
   test("the projection symbol flips the edge view to the other side and back, and REV toggles the sound", async ({
     page,
@@ -652,17 +670,25 @@ test.describe("E6 and the title block · the projection and the revision sound",
     await still(page);
     const proj = page.locator('[data-cell="proj"]');
     await expect(proj.locator("[data-value]")).toHaveText("⊕◁");
-    await expect(proj).toHaveAttribute("aria-label", /first-angle/u);
+    await expect(proj).toHaveAttribute("aria-label", /third-angle/u);
 
     let from = motion.mark();
     await proj.click();
     await expect(proj.locator("[data-value]")).toHaveText("◁⊕");
-    await expect(proj).toHaveAttribute("aria-label", /third-angle/u);
+    await expect(proj).toHaveAttribute("aria-label", /first-angle/u);
     let seen = await motion.after(from, {
       "egg-proj": [must(BAR.proj.slide, "draft")],
     });
     expectBars(seen, { "egg-proj": [must(BAR.proj.slide, "draft")] });
     await still(page);
+    const flipped = await edges(page);
+    expect(
+      flipped.lines.left,
+      "the lines stand right of View X",
+    ).toBeGreaterThan(flipped.disc.right);
+    expect(flipped.lines.right, "and left of the wheel's middle").toBeLessThan(
+      (flipped.wheel.left + flipped.wheel.right) / 2,
+    );
 
     from = motion.mark();
     await proj.click();
@@ -671,6 +697,11 @@ test.describe("E6 and the title block · the projection and the revision sound",
       "egg-proj": [must(BAR.proj.slide, "draft")],
     });
     expectBars(seen, { "egg-proj": [must(BAR.proj.slide, "draft")] });
+    await still(page);
+    const home = await edges(page);
+    expect(home.lines.right, "the lines stand left of View X").toBeLessThan(
+      home.disc.left,
+    );
 
     const rev = page.locator('[data-cell="rev"]');
     await expect(rev).toHaveAttribute("aria-pressed", "false");

@@ -54,7 +54,7 @@ export interface Eggs {
 
 interface Memory {
   letter: string;
-  third: boolean;
+  first: boolean;
   open: boolean;
   said: boolean;
   stamp: boolean;
@@ -68,7 +68,7 @@ interface Memory {
   hubTimer: ReturnType<typeof setTimeout> | undefined;
 }
 
-const THIRD_ANGLE = "◁⊕";
+const FIRST_ANGLE = "◁⊕";
 
 export function useEggs(
   parts: () => MotionParts | null,
@@ -78,7 +78,7 @@ export function useEggs(
   latest.current = { parts, options };
   const memory = useRef<Memory>({
     letter: "A",
-    third: false,
+    first: false,
     open: false,
     said: false,
     stamp: false,
@@ -93,7 +93,7 @@ export function useEggs(
   });
   const [letter, setLetter] = useState("A");
   const [sounding, setSounding] = useState(false);
-  const [third, setThird] = useState(false);
+  const [first, setFirst] = useState(false);
   const [april, setApril] = useState(false);
   const [open, setOpen] = useState(false);
   const [value, setValue] = useState("");
@@ -283,9 +283,9 @@ export function useEggs(
     if (!press.current?.ok()) return;
     const world = latest.current.parts()?.world;
     if (world === undefined) return;
-    const next = !memory.current.third;
-    memory.current.third = next;
-    setThird(next);
+    const next = !memory.current.first;
+    memory.current.first = next;
+    setFirst(next);
     flipView(world, next);
   }
 
@@ -316,7 +316,7 @@ export function useEggs(
       onProj: projection,
       onRev: () => setSounding(toggleSound()),
       ...(april ? { scale: NOT_TO_SCALE } : {}),
-      ...(third ? { proj: THIRD_ANGLE } : {}),
+      ...(first ? { proj: FIRST_ANGLE } : {}),
     },
     hub,
     bar: { open, history, value, onChange: setValue, onSubmit: submit },

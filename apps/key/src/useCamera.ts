@@ -1,4 +1,4 @@
-import { moveTo, setFraming, type Framing } from "@pawl/ui";
+import { durationOf, moveTo, setFraming, type Framing } from "@pawl/ui";
 import { BAR } from "@pawl/ui/motion";
 import { useEffect, useLayoutEffect, useRef, type RefObject } from "react";
 
@@ -78,14 +78,17 @@ export function stepFor(from: Pose, to: Pose): Step | null {
   }
   if (b === "catch") {
     return (parts) => {
-      catchIn(parts);
+      const here = framingOf(parts.world, from.framing);
+      catchIn(parts, here === to.framing ? 0 : durationOf(here, to.framing));
       glide(parts, from, to);
     };
   }
   if (b === "slipped") {
     return (parts) => {
-      if (a === "catch") catchOut(parts);
-      loose(parts);
+      if (a === "catch") {
+        catchOut(parts);
+        loose(parts, BAR.pin.out[0] + BAR.pin.out[1]);
+      } else loose(parts);
       glide(parts, from, to);
     };
   }
@@ -213,6 +216,7 @@ export function useCamera(
     turning.current = null;
     holding.current = false;
     if (still) {
+      if (before?.view === "catch" && pose.view !== "catch") catchOut(parts);
       setFraming(parts.world, pose.framing);
       setAngle(parts.wheel, pose.angle);
       return;

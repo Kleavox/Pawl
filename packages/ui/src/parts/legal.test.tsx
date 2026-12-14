@@ -11,8 +11,6 @@ const FACTS = {
   contact: "hello@kleavox.xyz",
 };
 
-const OPENS_ELSEWHERE = { target: "_blank", rel: "noopener noreferrer" };
-
 function clauseOne(): string {
   const { container, unmount } = render(<Terms {...FACTS} />);
   const text = container.querySelector('[data-clause="1.1"]')!.lastElementChild!
@@ -44,7 +42,7 @@ describe("the agreement line", () => {
     );
   });
 
-  it("links 'terms' to /terms and 'privacy note' to /privacy, each opening a new page", () => {
+  it("links 'terms' to /terms and 'privacy note' to /privacy, each in the same tab", () => {
     render(<Agreement />);
     const terms = screen.getByRole("link", { name: "terms" });
     const privacy = screen.getByRole("link", { name: "privacy note" });
@@ -52,8 +50,8 @@ describe("the agreement line", () => {
     expect(privacy).toHaveAttribute("href", "/privacy");
     expect(screen.getAllByRole("link")).toHaveLength(2);
     for (const link of [terms, privacy]) {
-      expect(link).toHaveAttribute("target", OPENS_ELSEWHERE.target);
-      expect(link).toHaveAttribute("rel", OPENS_ELSEWHERE.rel);
+      expect(link).not.toHaveAttribute("target");
+      expect(link).not.toHaveAttribute("rel");
       expect(link.classList).toContain("underline");
       expect(link.classList).toContain("hover:decoration-signal-base");
       expect(link.classList).toContain("focus-visible:decoration-signal-base");
@@ -79,19 +77,11 @@ describe("the sheet line", () => {
     expect(screen.getAllByRole("link")).toHaveLength(2);
   });
 
-  it("stays in the same tab unless the page says otherwise", () => {
+  it("stays in the same tab", () => {
     render(<SheetLinks />);
     for (const link of screen.getAllByRole("link")) {
       expect(link).not.toHaveAttribute("target");
       expect(link).not.toHaveAttribute("rel");
-    }
-  });
-
-  it("opens each sheet in a new page, with no opener, when told to", () => {
-    render(<SheetLinks newTab />);
-    for (const link of screen.getAllByRole("link")) {
-      expect(link).toHaveAttribute("target", OPENS_ELSEWHERE.target);
-      expect(link).toHaveAttribute("rel", OPENS_ELSEWHERE.rel);
     }
   });
 

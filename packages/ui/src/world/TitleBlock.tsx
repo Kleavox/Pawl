@@ -1,6 +1,5 @@
 import type { ReactNode } from "react";
 
-import { NEW_TAB } from "../parts/SheetLinks";
 import { TITLE_BLOCK } from "./geometry";
 
 export interface TitleBlockProps {
@@ -21,7 +20,7 @@ const ROW =
 const CELL =
   "flex min-w-0 flex-col justify-center px-[8px] box-border border-l border-rule-strong first:border-l-0 no-underline";
 
-const FIRST_ANGLE = "⊕◁";
+const THIRD_ANGLE = "⊕◁";
 
 const PRESS =
   "h-full w-full cursor-pointer border-t-0 border-r-0 border-b-0 bg-transparent p-0 text-left hover:bg-paper-sunk";
@@ -31,7 +30,6 @@ export function Cell(props: {
   label: string;
   value: string;
   href?: string;
-  newTab?: boolean;
   strike?: boolean;
   press?: {
     run: () => void;
@@ -87,20 +85,13 @@ export function Cell(props: {
       {inside}
     </div>
   ) : (
-    <a
-      data-cell={props.id}
-      href={props.href}
-      {...(props.newTab === true ? NEW_TAB : undefined)}
-      className={CELL}
-    >
+    <a data-cell={props.id} href={props.href} className={CELL}>
       {inside}
     </a>
   );
 }
 
-export function TitleBlock(
-  props: TitleBlockProps & { newTab?: boolean },
-): ReactNode {
+export function TitleBlock(props: TitleBlockProps): ReactNode {
   const { x, y, w, h } = TITLE_BLOCK;
   return (
     <>
@@ -129,16 +120,16 @@ export function TitleBlock(
             <Cell
               id="proj"
               label="PROJ"
-              value={props.proj ?? FIRST_ANGLE}
+              value={props.proj ?? THIRD_ANGLE}
               press={
                 props.onProj === undefined
                   ? undefined
                   : {
                       run: props.onProj,
                       note:
-                        props.proj === undefined || props.proj === FIRST_ANGLE
-                          ? "first-angle projection"
-                          : "third-angle projection",
+                        props.proj === undefined || props.proj === THIRD_ANGLE
+                          ? "third-angle projection"
+                          : "first-angle projection",
                     }
               }
             />
@@ -149,15 +140,8 @@ export function TitleBlock(
               label="PRIVACY"
               value="SHEET 2"
               href="/privacy"
-              newTab={props.newTab}
             />
-            <Cell
-              id="terms"
-              label="TERMS"
-              value="SHEET 3"
-              href="/terms"
-              newTab={props.newTab}
-            />
+            <Cell id="terms" label="TERMS" value="SHEET 3" href="/terms" />
             <Cell
               id="rev"
               label="REV"

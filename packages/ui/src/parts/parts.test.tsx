@@ -22,7 +22,6 @@ import { OtpCells } from "./OtpCells";
 import { Rack } from "./Rack";
 import { Released } from "./Released";
 import { RevisionCloud } from "./RevisionCloud";
-import { SafetyPin } from "./SafetyPin";
 import { Stamp, type StampKind } from "./Stamp";
 import { StickyNote } from "./StickyNote";
 import { Tabs } from "./Tabs";
@@ -1158,17 +1157,6 @@ describe("the small parts", () => {
     expect(document.querySelector("circle")).toHaveAttribute(
       "stroke-width",
       "1.25",
-    );
-  });
-
-  it("draws the safety pin as a rod, a cap and a ring, with no text", () => {
-    render(<SafetyPin />);
-    const pin = document.querySelector("[data-part='pin']")!;
-    expect(pin).toHaveAttribute("viewBox", "0 0 40 90");
-    expect(pin).toHaveAttribute("aria-hidden", "true");
-    expect(pin.textContent).toBe("");
-    expect(tokens(pin.querySelector("[data-rod]")!)).toContain(
-      "fill-signal-base",
     );
   });
 

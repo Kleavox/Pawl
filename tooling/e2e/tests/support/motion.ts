@@ -117,7 +117,11 @@ export function following(bars: Table): Table {
     spring: pawl,
     "detail-wheel": wheel,
     "detail-pawl": pawl,
+    "edge-hole": wheel.map((spec) => ({ ...spec, ease: "linear" })),
     "edge-pawl": pawl.map((spec) => ({ ...spec, ease: "linear" })),
+    "edge-pawl-edge": pawl.map((spec) => ({ ...spec, ease: "linear" })),
+    "edge-spring": pawl.map((spec) => ({ ...spec, ease: "linear" })),
+    "edge-spring-edge": pawl.map((spec) => ({ ...spec, ease: "linear" })),
     note: pawl.map((spec) => ({ ...spec, ease: "linear", must: false })),
   };
 }

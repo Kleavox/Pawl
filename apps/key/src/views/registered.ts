@@ -2,6 +2,8 @@ import { shortDay } from "../when";
 
 export type Trust = "first_party" | "outside";
 
+export type Access = "everyone" | "owner" | "listed";
+
 export type RegisteredClient = {
   id: string;
   name: string;
@@ -14,6 +16,8 @@ export type RegisteredClient = {
   allowedScopes: string[];
   createdAt: string;
   pkceExemptUntil: string | null;
+  access: Access;
+  allowedEmails: string[];
 };
 
 export type Draft = {
@@ -28,6 +32,8 @@ export type Draft = {
   profile: boolean;
   confidential: boolean;
   testSuite: boolean;
+  access: Access;
+  people: string;
 };
 
 export type Made = { client: RegisteredClient; secret: string | null };
@@ -44,6 +50,8 @@ export const EMPTY: Draft = {
   profile: true,
   confidential: true,
   testSuite: false,
+  access: "everyone",
+  people: "",
 };
 
 export function originFrom(address: string): string {
@@ -67,17 +75,19 @@ export function draftOf(app: RegisteredClient): Draft {
     profile: app.allowedScopes.includes("profile"),
     confidential: app.confidential,
     testSuite: false,
+    access: app.access,
+    people: app.allowedEmails.join("\n"),
   };
 }
 
-export function linesOf(text: string): string[] {
+function linesOf(text: string): string[] {
   return text
     .split("\n")
     .map((line) => line.trim())
     .filter((line) => line !== "");
 }
 
-export function scopesOf(draft: Draft): string[] {
+function scopesOf(draft: Draft): string[] {
   return [
     "openid",
     ...(draft.email ? ["email"] : []),
@@ -94,4 +104,23 @@ export function pkceLine(app: RegisteredClient): string | null {
     Date.parse(app.pkceExemptUntil) > Date.now()
     ? `no PKCE until ${shortDay(app.pkceExemptUntil, "utc")}`
     : null;
+}
+
+export function accessLine(app: RegisteredClient): string | null {
+  if (app.access === "owner") return "owner only";
+  return app.access === "listed" ? `${app.allowedEmails.length} listed` : null;
+}
+
+export function settingsOf(draft: Draft) {
+  const backchannel = draft.backchannel.trim();
+  return {
+    name: draft.title.trim(),
+    homepage: draft.address.trim() === "" ? null : originFrom(draft.address),
+    redirectUris: [draft.returnTo.trim(), ...linesOf(draft.more)],
+    postLogoutRedirectUris: linesOf(draft.postLogout),
+    backchannelLogoutUri: backchannel === "" ? null : backchannel,
+    allowedScopes: scopesOf(draft),
+    access: draft.access,
+    allowedEmails: draft.access === "listed" ? linesOf(draft.people) : [],
+  };
 }

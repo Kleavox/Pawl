@@ -251,7 +251,11 @@ export async function signOutVia(
   }
 }
 
-const OFF_CARD: ReadonlySet<PassView> = new Set(["revisions", "note"]);
+const OFF_CARD: ReadonlySet<PassView> = new Set([
+  "revisions",
+  "note",
+  "registry-secret",
+]);
 
 function keyCard(name: PassView): boolean {
   return sectionOf(name) !== null && !OFF_CARD.has(name);
@@ -336,7 +340,7 @@ export function Frame(props: {
       {back === null ? null : (
         <Back label={back} onClick={() => pass.dispatch({ type: "back" })} />
       )}
-      {keyCard(props.name) ? <SheetLinks newTab /> : null}
+      {keyCard(props.name) ? <SheetLinks /> : null}
     </View>
   );
 }

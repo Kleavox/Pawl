@@ -1,25 +1,13 @@
 import { FocusMarks } from "@pawl/ui";
-import { useId, type FormEvent, type ReactNode } from "react";
+import { useId, type ReactNode } from "react";
 
-import { apiFetch } from "../api";
-import {
-  begin,
-  failed,
-  Frame,
-  SCREEN_FORM,
-  usePass,
-  withConfirmation,
-} from "./context";
+import { Frame, SCREEN_FORM, usePass } from "./context";
 import { Form, Note, Title } from "./panel";
 import {
   leadOf,
-  linesOf,
-  originFrom,
   pkceLine,
-  scopesOf,
   suiteOffered,
   type Draft,
-  type Made,
   type RegisteredClient,
 } from "./registered";
 import { ChoiceRows } from "./Trust";
@@ -61,18 +49,6 @@ function Tick(props: {
   );
 }
 
-function settingsOf(draft: Draft) {
-  const backchannel = draft.backchannel.trim();
-  return {
-    name: draft.title.trim(),
-    homepage: draft.address.trim() === "" ? null : originFrom(draft.address),
-    redirectUris: [draft.returnTo.trim(), ...linesOf(draft.more)],
-    postLogoutRedirectUris: linesOf(draft.postLogout),
-    backchannelLogoutUri: backchannel === "" ? null : backchannel,
-    allowedScopes: scopesOf(draft),
-  };
-}
-
 function pkceNote(app: RegisteredClient): string {
   const until = pkceLine(app);
   if (until !== null) return `Test suite client: ${until}.`;
@@ -85,64 +61,21 @@ export function AccessStep(props: {
   draft: Draft;
   editing: RegisteredClient | null;
   onDraft: (draft: Draft) => void;
-  onMade: (made: Made) => void;
 }): ReactNode {
   const pass = usePass();
   const shown = pass.state.view === "registry-access";
   const { draft, editing, onDraft } = props;
   const suiteId = useId();
 
-  function register(): Promise<Made> {
-    return withConfirmation(
-      pass,
-      () =>
-        apiFetch<Made>("/api/registry/clients", {
-          method: "POST",
-          body: JSON.stringify({
-            ...settingsOf(draft),
-            confidential: draft.confidential,
-            trust: draft.trust,
-            testSuite: suiteOffered(draft) && draft.testSuite,
-          }),
-        }),
-      "register an app",
-    );
-  }
-
-  async function change(app: RegisteredClient): Promise<Made> {
-    const { client } = await withConfirmation(
-      pass,
-      () =>
-        apiFetch<{ client: RegisteredClient }>(
-          `/api/registry/clients/${encodeURIComponent(app.id)}`,
-          { method: "PATCH", body: JSON.stringify(settingsOf(draft)) },
-        ),
-      "change an app",
-    );
-    return { client, secret: null };
-  }
-
-  async function save(event: FormEvent): Promise<void> {
-    event.preventDefault();
-    if (pass.state.busy) return;
-    begin(pass);
-    try {
-      props.onMade(await (editing === null ? register() : change(editing)));
-    } catch (cause) {
-      failed(pass, cause);
-    }
-  }
-
   return (
-    <Frame
-      name="registry-access"
-      labelledBy="registry-access-title"
-      go={editing === null ? "Register" : "Save"}
-    >
+    <Frame name="registry-access" labelledBy="registry-access-title" go="Next">
       <Title id="registry-access-title">{`${leadOf(editing !== null)} — access.`}</Title>
       <Form
         id={shown ? SCREEN_FORM : undefined}
-        onSubmit={(event) => void save(event)}
+        onSubmit={(event) => {
+          event.preventDefault();
+          pass.dispatch({ type: "open", view: "registry-who" });
+        }}
       >
         <fieldset className="m-0 flex min-w-0 flex-col gap-[10px] border-0 p-0">
           <legend className="type-label mb-[8px] min-w-0 p-0 text-ink-body">

@@ -3,6 +3,14 @@ import { timingSafeEqual } from "@pawl/crypto";
 import type { Env } from "../env";
 import { hashToken } from "../lib/crypto";
 
+export type Access = "everyone" | "owner" | "listed";
+
+export interface Who {
+  email: string;
+  verified: boolean;
+  role: string;
+}
+
 export interface OidcClient {
   id: string;
   name: string;
@@ -13,6 +21,8 @@ export interface OidcClient {
   firstParty: boolean;
   sector: string;
   pkceExemptUntil: string | null;
+  access: Access;
+  allowedEmails: string[];
 }
 
 interface ClientRow {
@@ -25,6 +35,8 @@ interface ClientRow {
   trust: string;
   sector: string;
   pkce_exempt_until: string | null;
+  access: Access;
+  allowed_emails: string;
 }
 
 export const SUPPORTED_SCOPES = ["openid", "email", "profile"];
@@ -38,6 +50,26 @@ export function pkceExempt(client: OidcClient, nowMs: number): boolean {
     !client.firstParty &&
     client.pkceExemptUntil !== null &&
     Date.parse(client.pkceExemptUntil) > nowMs
+  );
+}
+
+export function lowerAscii(text: string): string {
+  return text.replaceAll(/[A-Z]/gu, (letter) => letter.toLowerCase());
+}
+
+export function accessAllows(
+  client: Pick<OidcClient, "access" | "allowedEmails">,
+  who: Who,
+): boolean {
+  if (client.access === "everyone") return true;
+  if (client.access === "owner") return who.role === "ADMIN";
+  if (!who.verified) return false;
+  const email = lowerAscii(who.email.trim());
+  const domain = email.slice(email.lastIndexOf("@"));
+  return (
+    email.includes("@") &&
+    (client.allowedEmails.includes(email) ||
+      client.allowedEmails.includes(domain))
   );
 }
 
@@ -91,7 +123,8 @@ export async function findClient(
 ): Promise<OidcClient | null> {
   const row = await env.DB.prepare(
     `SELECT id, name, redirect_uris, post_logout_redirect_uris,
-            allowed_scopes, confidential, trust, sector, pkce_exempt_until
+            allowed_scopes, confidential, trust, sector, pkce_exempt_until,
+            access, allowed_emails
      FROM oauth_clients
      WHERE id = ? AND ${SERVABLE}
      LIMIT 1`,
@@ -111,6 +144,8 @@ export async function findClient(
     firstParty: row.trust === "first_party",
     sector: row.sector,
     pkceExemptUntil: row.pkce_exempt_until,
+    access: row.access,
+    allowedEmails: JSON.parse(row.allowed_emails) as string[],
   };
 }
 

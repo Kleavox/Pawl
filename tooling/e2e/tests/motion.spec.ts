@@ -1,4 +1,5 @@
-import { expect, mergeTests } from "@playwright/test";
+import { expect, mergeTests, type Page } from "@playwright/test";
+import { durationOf } from "@pawl/ui/camera";
 import { BAR, CELL_GAP, DUR, MOVE } from "@pawl/ui/motion";
 
 import {
@@ -137,14 +138,42 @@ const TAB: Table = {
   "panel-in": [must(BAR.tab.in, "out")],
 };
 
+const RISE = durationOf("B", "LOCK");
+const LOWER = durationOf("LOCK", "B");
+
 const CATCH_IN: Table = {
-  pin: [must(BAR.pin.in, "click")],
+  pin: [must([RISE + BAR.pin.in[0], BAR.pin.in[1]], "click")],
+  rod: [must([RISE + BAR.pin.in[0], BAR.pin.in[1]], "click")],
   hub: [must(BAR.pin.hub)],
 };
 
 const CATCH_OUT: Table = {
   pin: [must(BAR.pin.out, "in")],
+  rod: [must(BAR.pin.out, "in")],
 };
+
+function pinCentres(page: Page): Promise<{
+  pin: number;
+  rod: number;
+  opacity: { pin: string; rod: string };
+}> {
+  return page.evaluate(() => {
+    const middle = (el: Element): number => {
+      const box = el.getBoundingClientRect();
+      return box.top + box.height / 2;
+    };
+    const pin = document.querySelector('[data-part="pin"]')!;
+    const rod = document.querySelector('[data-part="edge-pin"]')!;
+    return {
+      pin: middle(pin.querySelector("circle")!),
+      rod: middle(rod.querySelector("[data-shaft]")!),
+      opacity: {
+        pin: getComputedStyle(pin).opacity,
+        rod: getComputedStyle(rod).opacity,
+      },
+    };
+  });
+}
 
 const STRIKE: Table = {
   strike: [must([0, BAR.rows.strike], "out")],
@@ -321,18 +350,32 @@ test("the account: a tab, the safety catch, a row struck and folded, and the rel
   await expect(view(page, "catch")).toBeVisible({ timeout: 20_000 });
   seen = await motion.after(from, CATCH_IN);
   expectBars(seen, CATCH_IN);
-  noCamera(seen);
+  expectCamera(seen, { duration: RISE });
   await still(page);
+  const inside = await pinCentres(page);
+  expect(inside.opacity, "the pin and the rod are shown").toEqual({
+    pin: "1",
+    rod: "1",
+  });
+  expect(
+    Math.abs(inside.pin - inside.rod),
+    "the rod lies at the end-on pin's own y",
+  ).toBeLessThan(0.5);
 
   from = motion.mark();
   await page.keyboard.press("Escape");
   await expect(view(page, "security")).toBeVisible();
   seen = await motion.after(from, CATCH_OUT);
   expectBars(
-    seen.filter((record) => record.id === "pin"),
+    seen.filter((record) => record.id === "pin" || record.id === "rod"),
     CATCH_OUT,
   );
+  expectCamera(seen, { duration: LOWER });
   await still(page);
+  expect((await pinCentres(page)).opacity, "both are out again").toEqual({
+    pin: "0",
+    rod: "0",
+  });
 
   await openSection(page, "Devices");
   await expect(view(page, "devices").locator("[data-sign-out]")).toHaveCount(1);

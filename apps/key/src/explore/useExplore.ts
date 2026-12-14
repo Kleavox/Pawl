@@ -1,4 +1,4 @@
-import { moveTo, type Framing } from "@pawl/ui";
+import { moveTo, type Framing, type Region } from "@pawl/ui";
 import {
   useEffect,
   useLayoutEffect,
@@ -9,20 +9,18 @@ import {
 
 import { framingOf, viewportOf } from "../motion/parts";
 
-export type Stop =
-  "WHOLE" | "A" | "B" | "MAIN" | "D" | "X" | "C" | "N" | "PARTS" | "TABLE";
+export type Stop = "WHOLE" | Region;
 
-export const STOPS: readonly { stop: Stop; name: string }[] = [
-  { stop: "WHOLE", name: "WHOLE SHEET" },
-  { stop: "A", name: "DETAIL A" },
-  { stop: "B", name: "DETAIL B" },
-  { stop: "MAIN", name: "MAIN VIEW" },
-  { stop: "D", name: "DETAIL D" },
-  { stop: "X", name: "VIEW X" },
-  { stop: "C", name: "SECTION C–C" },
-  { stop: "N", name: "NOTES" },
-  { stop: "PARTS", name: "PARTS LIST" },
-  { stop: "TABLE", name: "REVISIONS" },
+export const REGIONS: readonly { stop: Region; name: string }[] = [
+  { stop: "A", name: "Detail A" },
+  { stop: "B", name: "Detail B" },
+  { stop: "MAIN", name: "Main view" },
+  { stop: "D", name: "Detail D" },
+  { stop: "X", name: "View X" },
+  { stop: "C", name: "Section C–C" },
+  { stop: "N", name: "Notes" },
+  { stop: "PARTS", name: "Parts list" },
+  { stop: "TABLE", name: "Revisions" },
 ];
 
 const OFFERED: ReadonlySet<string> = new Set([
@@ -46,16 +44,17 @@ export function offeredIn(view: string): boolean {
 export interface Explore {
   exploring: boolean;
   stop: Stop | null;
+  came: Region | null;
   enter: () => void;
   go: (stop: Stop) => void;
   leave: () => void;
 }
 
-function hideCards(root: HTMLElement | null, hidden: boolean): void {
+function holdCards(root: HTMLElement | null, held: boolean): void {
   for (const card of root?.querySelectorAll<HTMLElement>("[data-detail]") ??
     []) {
-    card.inert = hidden;
-    if (hidden) card.setAttribute("aria-hidden", "true");
+    card.inert = held;
+    if (held) card.setAttribute("aria-hidden", "true");
     else card.removeAttribute("aria-hidden");
   }
 }
@@ -66,6 +65,7 @@ export function useExplore(
   view: string,
 ): Explore {
   const [stop, setStop] = useState<Stop | null>(null);
+  const [came, setCame] = useState<Region | null>(null);
   const now = useRef({ stop, home });
   now.current.home = home;
 
@@ -78,7 +78,9 @@ export function useExplore(
 
   function go(to: Stop): void {
     if (now.current.stop === null && window.innerWidth < WIDE) return;
-    if (now.current.stop === null) hideCards(root.current, true);
+    if (now.current.stop === null) holdCards(root.current, true);
+    if (to !== "WHOLE") setCame(to);
+    else if (now.current.stop === null) setCame(null);
     now.current.stop = to;
     setStop(to);
     glide(to === "WHOLE" ? "OVERVIEW" : to);
@@ -88,7 +90,8 @@ export function useExplore(
     if (now.current.stop === null) return;
     now.current.stop = null;
     setStop(null);
-    hideCards(root.current, false);
+    setCame(null);
+    holdCards(root.current, false);
     glide(now.current.home);
   }
 
@@ -109,5 +112,5 @@ export function useExplore(
     return () => window.removeEventListener("resize", narrowed);
   }, [exploring]);
 
-  return { exploring, stop, enter: () => go("WHOLE"), go, leave };
+  return { exploring, stop, came, enter: () => go("WHOLE"), go, leave };
 }
