@@ -21,6 +21,7 @@ const ADMIN = {
 const SECTIONS = ["profile", "devices", "apps", "security", "registry"];
 
 const CARDS = [
+  "note",
   "profile",
   "profile-name",
   "profile-key",
@@ -38,7 +39,7 @@ const CARDS = [
   "registry-remove",
 ];
 
-const OFF_CARD = ["revisions", "note", "registry-secret"];
+const OFF_CARD = ["revisions", "registry-secret"];
 
 const SAID = "By making a key or signing in, you accept the terms";
 
@@ -124,11 +125,15 @@ describe("the agreement line on the signed-out page", () => {
     }
   });
 
-  it("puts no sheet line on any signed-out view", () => {
+  it("puts no sheet line on any signed-out view but the note", () => {
     renderPass({ view: "methods" });
-    expect(document.querySelectorAll('[data-part="sheet-links"]')).toHaveLength(
-      0,
-    );
+    const lines = document.querySelectorAll('[data-part="sheet-links"]');
+    expect(
+      [...lines].map(
+        (line) =>
+          line.closest<HTMLElement>("[data-view-panel]")!.dataset.viewPanel,
+      ),
+    ).toEqual(["note"]);
   });
 });
 
@@ -141,9 +146,11 @@ describe("the signed-in key", () => {
     }
   });
 
-  it("names every signed-in key card: each view that has a section, but the revisions table and the notes", () => {
+  it("names every signed-in key card: each view that has a section, and the note, but not the revisions table or the secret", () => {
     const named = VIEWS.filter(
-      (view) => sectionOf(view) !== null && !OFF_CARD.includes(view),
+      (view) =>
+        view === "note" ||
+        (sectionOf(view) !== null && !OFF_CARD.includes(view)),
     );
     expect([...named].sort()).toEqual([...CARDS].sort());
   });

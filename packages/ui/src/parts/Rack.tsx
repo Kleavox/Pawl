@@ -44,7 +44,7 @@ export function Rack(props: {
       ) : null}
       <p
         data-part="rack-tag"
-        className="type-label m-0 min-w-0 text-ink-muted [overflow-wrap:anywhere]"
+        className="type-label m-0 min-w-0 text-ink-muted wrap-anywhere"
       >
         {props.tag}
       </p>

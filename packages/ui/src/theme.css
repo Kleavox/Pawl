@@ -87,6 +87,99 @@
   --ease-in: cubic-bezier(0.7, 0, 0.84, 0);
   --ease-free: cubic-bezier(0.1, 0.7, 0.2, 1);
   --ease-spin: cubic-bezier(0.3, 0, 0.2, 1);
+  --ease-swing: linear(
+    0,
+    0.0003,
+    0.00122,
+    0.00274,
+    0.00487,
+    0.0076,
+    0.01093,
+    0.01485,
+    0.01937,
+    0.02447,
+    0.03015,
+    0.03641,
+    0.04323,
+    0.0506,
+    0.05853,
+    0.06699,
+    0.07598,
+    0.08548,
+    0.09549,
+    0.10599,
+    0.11698,
+    0.12843,
+    0.14033,
+    0.15267,
+    0.16543,
+    0.17861,
+    0.19217,
+    0.20611,
+    0.2204,
+    0.23504,
+    0.25,
+    0.26526,
+    0.28081,
+    0.29663,
+    0.3127,
+    0.32899,
+    0.34549,
+    0.36218,
+    0.37904,
+    0.39604,
+    0.41318,
+    0.43041,
+    0.44774,
+    0.46512,
+    0.48255,
+    0.5,
+    0.51745,
+    0.53488,
+    0.55226,
+    0.56959,
+    0.58682,
+    0.60396,
+    0.62096,
+    0.63782,
+    0.65451,
+    0.67101,
+    0.6873,
+    0.70337,
+    0.71919,
+    0.73474,
+    0.75,
+    0.76496,
+    0.7796,
+    0.79389,
+    0.80783,
+    0.82139,
+    0.83457,
+    0.84733,
+    0.85967,
+    0.87157,
+    0.88302,
+    0.89401,
+    0.90451,
+    0.91452,
+    0.92402,
+    0.93301,
+    0.94147,
+    0.9494,
+    0.95677,
+    0.96359,
+    0.96985,
+    0.97553,
+    0.98063,
+    0.98515,
+    0.98907,
+    0.9924,
+    0.99513,
+    0.99726,
+    0.99878,
+    0.9997,
+    1
+  );
   --dur-tick: 60ms;
   --dur-flick: 80ms;
   --dur-out: 120ms;
@@ -99,6 +192,7 @@
   --dur-pan-min: 560ms;
   --dur-pan-max: 700ms;
   --dur-coast: 900ms;
+  --dur-lap: 24s;
   --turn-dip: -5deg;
   --turn-open: 24deg;
   --turn-drop: 1.127deg;
@@ -211,6 +305,7 @@
   }
 
   html {
+    height: 100%;
     -webkit-text-size-adjust: 100%;
     text-size-adjust: 100%;
   }
@@ -307,6 +402,8 @@
       --mid-y: 0;
       --card-x: 0px;
       --card-y: calc(var(--win-h) * 1px);
+      --card-pad: 20px;
+      --card-line: 1.25px;
       --kb: 0px;
       --pan: 0px;
     }
@@ -356,6 +453,19 @@
 
     html[data-keyboard] {
       --card-y: var(--pan);
+    }
+  }
+
+  @media (width < 700px), (height < 500px) {
+    html:is([data-framing="SHEET"], [data-framing="OFF"], [data-framing="N"]) {
+      --card-x: 0px;
+      --card-y: 0px;
+      --card-pad: max(20px, calc(50vw - 320px));
+      --card-line: 0px;
+
+      & [data-sheet] {
+        visibility: hidden;
+      }
     }
   }
 
@@ -460,9 +570,9 @@
   }
 
   html[data-framing="MAIN"] {
-    --world-s: 0.85;
-    --world-x: 197.2px;
-    --world-y: -272px;
+    --world-s: 0.9;
+    --world-x: 112.5px;
+    --world-y: -312.3px;
     --phone-x: 40;
     --phone-y: 345;
     --phone-w: 1250;
@@ -473,16 +583,6 @@
     --world-s: 1.6;
     --world-x: -2312px;
     --world-y: -2366.4px;
-    --phone-x: 40;
-    --phone-y: 345;
-    --phone-w: 1250;
-    --phone-h: 690;
-  }
-
-  html[data-framing="X"] {
-    --world-s: 0.96;
-    --world-x: -441.6px;
-    --world-y: -380.16px;
     --phone-x: 40;
     --phone-y: 345;
     --phone-w: 1250;
@@ -654,6 +754,24 @@
   }
 }
 
+@keyframes run {
+  from {
+    transform: rotate(calc(var(--ratio, 1) * 45deg));
+  }
+  to {
+    transform: rotate(calc(var(--ratio, 1) * -1755deg));
+  }
+}
+
+@keyframes swing {
+  from {
+    transform: translateY(calc(var(--reach) * 1px));
+  }
+  to {
+    transform: translateY(calc(var(--reach) * -1px));
+  }
+}
+
 @keyframes grow {
   from {
     transform: scaleY(0);
@@ -816,6 +934,15 @@
 
   html[data-page] [data-follows][data-slide] {
     animation: none;
+  }
+
+  html[data-run] :is([data-part="wheel"], [data-follows="wheel"]) {
+    animation: run calc(5 * var(--dur-lap)) linear infinite;
+  }
+
+  html[data-run] [data-follows="wheel"][data-slide] {
+    animation: swing calc(var(--dur-lap) / 2) var(--ease-swing)
+      calc(var(--dur-lap) * (var(--phase) - 405) / 360) infinite alternate;
   }
 
   html[data-page="bad"] [data-part="cloud"] {

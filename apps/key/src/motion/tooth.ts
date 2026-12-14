@@ -28,10 +28,13 @@ export function tooth(
   const held = engaged(restAngle(parts.pawl));
   const pawl = held ? rotor(parts.pawl) : null;
   const back = delta < 0 ? pawl : null;
+  const more = Math.round(
+    bars.wheel[1] * (Math.sqrt(Math.max(1, Math.abs(to - from))) - 1),
+  );
   const turn = (lead: number): Animation =>
     wheel.by(
       delta,
-      [lead + bars.wheel[0], bars.wheel[1]],
+      [lead + bars.wheel[0], bars.wheel[1] + more],
       "click",
       "wheel",
       back ? undefined : "tick",
@@ -39,13 +42,22 @@ export function tooth(
   const animations = [
     ...(back ? [back.by(CLEAR, bars.lift, "out", "pawl-lift")] : []),
     held ? turn(0) : freely(parts.wheel, turn),
-    ...(back ? [back.by(-CLEAR, bars.drop, "linear", "pawl-drop")] : []),
+    ...(back
+      ? [
+          back.by(
+            -CLEAR,
+            [bars.drop[0] + more, bars.drop[1]],
+            "linear",
+            "pawl-drop",
+          ),
+        ]
+      : []),
     ...flip(parts.hub, bars.hub),
     ...panels(parts, delta < 0 ? -1 : 1, bars.out, bars.in),
     ...(delta > 0 ? grow(parts, to - 1, bars.rack) : []),
     ...mark(parts, bars.focus),
   ];
-  if (back) sound(parts.pawl, "tick", bars.tick);
+  if (back) sound(parts.pawl, "tick", bars.tick + more);
   return animations;
 }
 

@@ -22,11 +22,11 @@ export function ListRow(props: {
           aria-hidden="true"
           className="pointer-events-none absolute top-1/2 left-0 h-[2px] w-full origin-left bg-ink-strong [transform:scaleX(0)]"
         />
-        <span className="type-body-strong min-w-0 text-ink-strong [overflow-wrap:anywhere]">
+        <span className="type-body-strong min-w-0 text-ink-strong wrap-anywhere">
           {props.title}
         </span>
         {props.meta === undefined ? null : (
-          <span className="type-data min-w-0 text-ink-muted [overflow-wrap:anywhere]">
+          <span className="type-data min-w-0 text-ink-muted wrap-anywhere">
             {props.meta}
           </span>
         )}

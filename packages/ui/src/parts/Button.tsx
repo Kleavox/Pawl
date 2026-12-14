@@ -6,7 +6,7 @@ export type ButtonKind =
   "primary" | "secondary" | "signal" | "ghost" | "danger";
 
 const BASE = join(
-  "group type-button relative min-w-0 items-center justify-center gap-[12px] py-[15px] text-center [overflow-wrap:anywhere]",
+  "group type-button relative min-w-0 items-center justify-center gap-[12px] py-[15px] text-center wrap-anywhere",
   "transition-transform duration-(--dur-tick) ease-in active:translate-y-[1px]",
   FOCUS,
   "focus-visible:outline-signal-base",
@@ -23,7 +23,7 @@ const KIND: Record<ButtonKind, string> = {
 };
 
 const WHY =
-  "type-body-s absolute top-full left-0 z-10 mt-[6px] w-max max-w-[280px] min-w-0 text-ink-body [overflow-wrap:anywhere]";
+  "type-body-s absolute top-full left-0 z-10 mt-[6px] w-max max-w-[280px] min-w-0 text-ink-body wrap-anywhere";
 
 const WHY_TOLD = "border border-ink-strong bg-paper-raised px-[10px] py-[6px]";
 

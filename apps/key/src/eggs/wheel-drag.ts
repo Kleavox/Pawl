@@ -2,6 +2,7 @@ import { engaged } from "@pawl/ui";
 import { BAR, DUR } from "@pawl/ui/motion";
 
 import {
+  grip,
   restAngle,
   room,
   rotor,
@@ -63,6 +64,7 @@ export function installWheelDrag(env: Env, hand: Hand): () => void {
     const free = !engaged(restAngle(parts.pawl));
     const home = free ? rotor(parts.wheel).at : restAngle(parts.wheel);
     if (free) setAngle(parts.wheel, home);
+    const letGo = grip(parts.wheel);
     const trail: [at: number, turned: number][] = [];
     const { framing } = document.documentElement.dataset;
     let last = angleOf(down);
@@ -175,6 +177,7 @@ export function installWheelDrag(env: Env, hand: Hand): () => void {
       document.removeEventListener("pointerup", finish);
       document.removeEventListener("pointercancel", finish);
       held = null;
+      letGo();
     };
     document.addEventListener("pointermove", move);
     document.addEventListener("pointerup", finish);

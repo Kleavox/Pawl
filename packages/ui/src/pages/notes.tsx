@@ -15,9 +15,9 @@ export interface NotesFacts {
 }
 
 const BODY =
-  "m-0 min-w-0 font-sans text-[21px] leading-[1.55] text-ink-body [overflow-wrap:anywhere] phone:text-[16px]";
+  "m-0 min-w-0 font-sans text-[21px] leading-[1.55] text-ink-body wrap-anywhere phone:text-[16px]";
 const LEAD =
-  "m-0 min-w-0 max-w-[992px] font-sans text-[24px] leading-[1.5] text-ink-strong [overflow-wrap:anywhere] phone:text-[17px]";
+  "m-0 min-w-0 max-w-[992px] font-sans text-[24px] leading-[1.5] text-ink-strong wrap-anywhere phone:text-[17px]";
 const MARGIN =
   "min-w-0 pt-[6px] font-mono text-[17px] leading-none font-medium tracking-[0.04em] text-ink-muted phone:pt-[4px] phone:text-[12px]";
 const GRID =
@@ -305,7 +305,7 @@ function Cookies(): ReactNode {
           <tr key={row.name} data-cookie={row.name} className={TR}>
             <td
               data-label="NAME"
-              className={`${CELL} font-mono text-[18px] text-ink-strong [overflow-wrap:anywhere] phone:text-[14px]`}
+              className={`${CELL} font-mono text-[18px] text-ink-strong wrap-anywhere phone:text-[14px]`}
             >
               {row.name}
             </td>

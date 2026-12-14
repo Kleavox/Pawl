@@ -14,7 +14,7 @@ import {
   type Plate,
   type Viewport,
 } from "@pawl/ui";
-import { DUR, EASE } from "@pawl/ui/motion";
+import { BAR, DUR, EASE } from "@pawl/ui/motion";
 
 import { play, type SoundName } from "../sound";
 
@@ -65,7 +65,7 @@ interface BarOptions {
   strike?: SoundName;
 }
 
-const QUIET = /^(?:egg-|dial$)/u;
+const QUIET = /^(?:egg-|dial$|run$)/u;
 
 const live = new WeakMap<Element, Held[]>();
 const timers = new WeakMap<Element, ReturnType<typeof setTimeout>[]>();
@@ -354,6 +354,13 @@ export function bar(
     outer?.push(...mine);
     owned.set(animation, mine);
   }
+  if (
+    options.driven !== true &&
+    turns(keys) &&
+    /^(?:wheel|pawl)$/u.test(part ?? "")
+  ) {
+    wake(el);
+  }
   return animation;
 }
 
@@ -557,6 +564,108 @@ function sampled(span: Span, value: (x: number) => number): Sample[] {
 
 const keyed = (points: readonly Sample[]): Keyframe[] =>
   points.map(([offset, degrees]) => ({ transform: spin(degrees), offset }));
+
+const RATE = 360 / BAR.run.turn;
+const LAPS = 360 * BAR.run.laps;
+const FACET = 2;
+const NEAR = 1e-3;
+
+interface Run {
+  main: Animation;
+  from: number;
+  lead: number;
+}
+
+const runs = new WeakMap<Element, Run>();
+const gripped = new WeakSet<Element>();
+const waking = new WeakMap<Element, ReturnType<typeof setTimeout>>();
+
+function runningAt(wheel: Element): number | null {
+  const run = runs.get(wheel);
+  if (run === undefined) return null;
+  const gone = Number(run.main.currentTime ?? 0) - run.lead;
+  return gone > 0 ? (run.from - gone * RATE) % LAPS : null;
+}
+
+function endless(
+  el: Element,
+  keys: Keyframe[],
+  delay: number,
+  duration: number,
+): Animation {
+  const animation = el.animate(keys, {
+    delay,
+    duration,
+    iterations: Number.POSITIVE_INFINITY,
+  });
+  animation.id = "run";
+  live.set(el, [...(live.get(el) ?? []), { animation, keep: false }]);
+  return animation;
+}
+
+function run(wheel: Element): void {
+  const { start, turn, laps } = BAR.run;
+  const lead = start[0] + start[1];
+  const swift = (1 - curveOf(EASE.in)(1 - NEAR)) / NEAR;
+  const turner = rotor(wheel);
+  turner.by((-RATE * start[1]) / swift, start, "in", "run");
+  const from = turner.rest;
+  const around = (ratio: number): Keyframe[] => [
+    { transform: spin(ratio * from) },
+    { transform: spin(ratio * (from - LAPS)) },
+  ];
+  for (const { el, ratio, slide } of followersOf(wheel)) {
+    if (slide === null) endless(el, around(ratio), lead, turn * laps);
+    else {
+      endless(
+        el,
+        Array.from({ length: 360 / FACET + 1 }, (_, at) => ({
+          transform: slideTransform(slide, from - at * FACET),
+        })),
+        lead,
+        turn,
+      );
+    }
+  }
+  const main = endless(wheel, around(1), lead, turn * laps);
+  runs.set(wheel, { main, from, lead });
+}
+
+function leftOn(el: Element): number {
+  const now = performance.now();
+  let left = 0;
+  for (const { animation } of live.get(el) ?? []) {
+    const known = shapes.get(animation);
+    if (known !== undefined)
+      left = Math.max(left, known.begin + known.dur - now);
+  }
+  return left;
+}
+
+function wake(part: Element): void {
+  const wheel = partOf(part, "wheel");
+  const pawl = partOf(part, "pawl");
+  if (wheel === null || pawl === null) return;
+  const wait = (): number => Math.max(leftOn(wheel), leftOn(pawl));
+  clearTimeout(waking.get(wheel));
+  waking.set(
+    wheel,
+    setTimeout(() => {
+      if (!wheel.isConnected || runs.has(wheel) || gripped.has(wheel)) return;
+      if (engaged(restAngle(pawl))) return;
+      if (wait() > 0) wake(wheel);
+      else run(wheel);
+    }, Math.ceil(wait())),
+  );
+}
+
+export function grip(wheel: Element): () => void {
+  gripped.add(wheel);
+  return () => {
+    gripped.delete(wheel);
+    wake(wheel);
+  };
+}
 
 function partOf(el: Element, name: "wheel" | "pawl"): Element | null {
   const scope = el.closest("[data-world]") ?? el.ownerDocument;
@@ -868,6 +977,7 @@ function still(el: Element): boolean {
   const held = live.get(el);
   if (!held?.length) return false;
   remember(el);
+  const ran = runningAt(el);
   const orphans = held.flatMap(({ animation }) => owned.get(animation) ?? []);
   const wheel = orphans.length > 0 ? partOf(el, "wheel") : null;
   if (wheel !== null) remember(wheel);
@@ -882,6 +992,11 @@ function still(el: Element): boolean {
     }
   }
   for (const failure of failures) reportError(failure);
+  if (runs.delete(el) && ran !== null) {
+    el.setAttribute("data-angle", String(ran));
+    styleOf(el).transform = spin(ran);
+    follow(el, ran);
+  }
   return true;
 }
 
@@ -904,6 +1019,8 @@ export function begin(
 }
 
 export function restAngle(el: Element): number {
+  const running = runningAt(el);
+  if (running !== null) return running;
   const stored = el.getAttribute("data-angle");
   if (stored !== null) return Number(stored);
   return degreesOf(styleOf(el).transform) ?? 0;
@@ -914,6 +1031,7 @@ export function setAngle(el: Element, degrees: number): void {
   el.setAttribute("data-angle", String(degrees));
   styleOf(el).transform = spin(degrees);
   follow(el, degrees);
+  wake(el);
   if (el.getAttribute("data-part") !== "wheel") return;
   const pawl = partOf(el, "pawl");
   if (pawl !== null && !live.get(pawl)?.length && engaged(restAngle(pawl))) {
@@ -972,10 +1090,10 @@ export function room(parts: Pick<MotionParts, "wheel" | "pawl">): number {
 }
 
 export function rotor(el: Element) {
-  let rest = restAngle(el);
   if (!el.hasAttribute("data-angle"))
-    el.setAttribute("data-angle", String(rest));
+    el.setAttribute("data-angle", String(restAngle(el)));
   const cut = calm(el);
+  let rest = restAngle(el);
   const pose = cut ? degreesOf(styleOf(el).transform) : undefined;
   let at =
     pose === undefined ? rest : pose + 360 * Math.round((rest - pose) / 360);

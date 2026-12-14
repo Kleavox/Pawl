@@ -491,7 +491,7 @@ export function CodeStep(): ReactNode {
         {left > 0 ? (
           <p
             role="timer"
-            className="type-body-s m-0 min-w-0 text-ink-muted [overflow-wrap:anywhere]"
+            className="type-body-s m-0 min-w-0 text-ink-muted wrap-anywhere"
           >
             {`A new code in ${clock(left)}`}
           </p>

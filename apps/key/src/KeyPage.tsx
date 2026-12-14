@@ -600,7 +600,7 @@ export function KeyPage(props: {
                     <a
                       href={backTo}
                       data-back-to-client=""
-                      className="type-button min-w-0 text-ink-strong no-underline [overflow-wrap:anywhere] hover:underline"
+                      className="type-button min-w-0 text-ink-strong no-underline wrap-anywhere hover:underline"
                     >
                       {`‹ Back to ${client.name}`}
                     </a>
@@ -608,7 +608,7 @@ export function KeyPage(props: {
                 </div>
               </Detail>
               <Detail at="N">
-                <div className="box-border min-w-0 p-[8px] phone:p-0">
+                <div className="box-border min-w-0 p-2 phone:p-0">
                   <NoteStep />
                 </div>
               </Detail>

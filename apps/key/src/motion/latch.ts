@@ -10,6 +10,8 @@ import {
   type Span,
 } from "./parts";
 
+const EDGE = 1e-3;
+
 export const LATCH_MS = BAR.latch.fall[0] + BAR.latch.fall[1];
 
 export function raise(parts: MotionParts, wait = 0): Animation[] {
@@ -34,7 +36,7 @@ export function fall(
       ? []
       : [
           wheel.by(
-            TOOTH * Math.round(wheel.at / TOOTH) - wheel.rest,
+            TOOTH * Math.floor(wheel.at / TOOTH + EDGE) - wheel.rest,
             [start - turn, turn],
             "out",
             "wheel",

@@ -313,10 +313,16 @@ function EdgeView(props: { wheel: number; lift: number }): ReactNode {
           data-phase={hole.phase}
           data-index={hole.index ? "" : undefined}
           d={rulesAt(...faces, [WHEEL.cy - hole.r, WHEEL.cy + hole.r])}
-          style={slidStyle(
-            { ratio: hole.at, phase: hole.phase, plate: null, edge: null },
-            props.wheel,
-          )}
+          style={
+            {
+              ...slidStyle(
+                { ratio: hole.at, phase: hole.phase, plate: null, edge: null },
+                props.wheel,
+              ),
+              "--reach": hole.at,
+              "--phase": hole.phase,
+            } as CSSProperties
+          }
           className={HIDDEN}
           strokeWidth={1}
           strokeDasharray={HIDDEN_DASH}
@@ -351,7 +357,6 @@ function EdgeView(props: { wheel: number; lift: number }): ReactNode {
       />
       <SafetyRod />
       <text
-        data-stop="X"
         x={label.x}
         y={label.y + BASELINE.label}
         className="type-label fill-ink-muted"
@@ -394,7 +399,11 @@ function Callout(props: { id: "A" | "B" }): ReactNode {
   const { cx, cy, r, leader, balloon } = CALLOUT[props.id];
   const [[fromX, fromY], [toX, toY]] = leader;
   return (
-    <g data-part={`callout-${props.id.toLowerCase()}`} aria-hidden="true">
+    <g
+      data-part={`callout-${props.id.toLowerCase()}`}
+      aria-hidden="true"
+      className="pointer-events-none"
+    >
       <circle cx={cx} cy={cy} r={r} className={LINE} strokeWidth={1.5} />
       <path
         d={`M${fromX} ${fromY}L${toX} ${toY}`}

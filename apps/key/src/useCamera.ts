@@ -68,20 +68,14 @@ function unwind(wheel: Element, to: number): void {
   if (turns !== 0) setAngle(wheel, at - 360 * turns);
 }
 
-function turnTo(parts: MotionParts, to: number): void {
+function turnTo(parts: MotionParts, from: number, to: number): void {
   if (engaged(restAngle(parts.pawl))) {
     setAngle(parts.wheel, to);
     return;
   }
   const wheel = rotor(parts.wheel);
-  const off = to - wheel.rest;
   freely(parts.wheel, (lead) =>
-    wheel.by(
-      off - 360 * Math.round((to - wheel.at) / 360),
-      [lead, BAR.latch.seat[1]],
-      "out",
-      "wheel",
-    ),
+    wheel.by(to - from, [lead, BAR.latch.seat[1]], "out", "wheel"),
   );
 }
 
@@ -135,7 +129,7 @@ export function stepFor(from: Pose, to: Pose): Step | null {
   }
   if (b === "released") return (parts) => void release(parts);
   if (b === "gone") return (parts) => void grind(parts);
-  if (a === "released" || a === "gone") {
+  if (a === "released" || a === "gone" || (a === "slipped" && !to.open)) {
     return (parts) => {
       mend(parts);
       lower(parts);
@@ -157,7 +151,7 @@ export function stepFor(from: Pose, to: Pose): Step | null {
         viewportOf(parts.world),
       );
   }
-  if (a === "offer") return (parts) => turnTo(parts, to.angle);
+  if (a === "offer") return (parts) => turnTo(parts, from.angle, to.angle);
   if (a === "methods" && b === "register") {
     return (parts) => {
       tooth(parts, { from: 1, to: 2 });
@@ -245,7 +239,9 @@ export function useCamera(
       const pinned = before?.view === "catch" && pose.view !== "catch";
       if (pinned) catchOut(parts);
       setFraming(parts.world, pose.framing);
-      setAngle(parts.wheel, pose.angle);
+      if (!pose.open || before?.open !== true) {
+        setAngle(parts.wheel, pose.angle);
+      }
       if (pinned && pose.open) raise(parts, PIN_OUT);
       else if (before?.open !== pose.open) {
         setAngle(parts.pawl, pose.open ? RELEASE_LIFT : 0);
@@ -270,7 +266,7 @@ export function useCamera(
         viewportOf(parts.world),
       );
     }
-    if (before.angle !== pose.angle) turnTo(parts, pose.angle);
+    if (before.angle !== pose.angle) turnTo(parts, before.angle, pose.angle);
     if (before.open === pose.open) return;
     if (pose.open) raise(parts);
     else lower(parts);

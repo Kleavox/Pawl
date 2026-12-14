@@ -199,7 +199,17 @@ describe("the key's camera", () => {
     expect(document.documentElement.dataset.framing).toBe("B");
   });
 
-  it("follows back and forward to the section without a move", async () => {
+  const moved = (): string[] =>
+    animate.mock.results
+      .filter(
+        (_: unknown, at: number) =>
+          !(animate.mock.contexts[at] as Element).matches(
+            '[data-part="wheel"], [data-follows="wheel"]',
+          ) || animate.mock.results[at].value.id === "wheel",
+      )
+      .map((made: { value: Animation }) => made.value.id);
+
+  it("follows back and forward to the section without a move, and leaves the free wheel alone", async () => {
     visit("/key/profile");
     renderPass({ view: "profile" }, { user: USER, path: "/key/profile" });
     window.history.pushState(null, "", "/key/apps");
@@ -210,8 +220,7 @@ describe("the key's camera", () => {
       expect(document.querySelector("[data-view-panel='apps']")).toBeVisible(),
     );
     expect(document.documentElement.dataset.framing).toBe("B");
-    expect(wheel().style.transform).toBe("rotate(45deg)");
-    expect(animate).not.toHaveBeenCalled();
+    expect(moved()).toEqual([]);
     expect(tab).not.toHaveBeenCalled();
   });
 
@@ -226,8 +235,7 @@ describe("the key's camera", () => {
       expect(document.querySelector("[data-view-panel='apps']")).toBeVisible(),
     );
     expect(document.documentElement.dataset.framing).toBe("B");
-    expect(wheel().style.transform).toBe("rotate(45deg)");
-    expect(animate).not.toHaveBeenCalled();
+    expect(moved()).toEqual([]);
   });
 
   it("arrives through the session at /key/devices: B, the wheel at 30 degrees, and only the pawl rises once the session is known", async () => {
@@ -246,11 +254,10 @@ describe("the key's camera", () => {
     );
     expect(api).toHaveBeenCalledWith("/api/session");
     expect(document.documentElement.dataset.framing).toBe("B");
-    expect(wheel().style.transform).toBe("rotate(30deg)");
-    expect(wheel().getAttribute("data-angle")).toBe("30");
-    expect(
-      animate.mock.results.map((made: { value: Animation }) => made.value.id),
-    ).not.toContain("wheel");
+    const turned = Number(wheel().getAttribute("data-angle"));
+    expect(turned).toBeLessThanOrEqual(30);
+    expect(turned).toBeGreaterThan(25);
+    expect(moved()).not.toContain("wheel");
     expect(
       document.querySelector('[data-part="pawl"]')!.getAttribute("data-angle"),
     ).toBe("24");

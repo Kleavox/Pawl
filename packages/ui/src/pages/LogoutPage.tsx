@@ -25,10 +25,9 @@ interface ReleasedPageOptions {
   signIn: string;
 }
 
-const HEADING =
-  "type-heading-m m-0 min-w-0 text-ink-strong [overflow-wrap:anywhere]";
+const HEADING = "type-heading-m m-0 min-w-0 text-ink-strong wrap-anywhere";
 
-const TEXT = "type-body-s m-0 min-w-0 text-ink-body [overflow-wrap:anywhere]";
+const TEXT = "type-body-s m-0 min-w-0 text-ink-body wrap-anywhere";
 
 export function renderLogoutAskPage(options: LogoutAskOptions): string {
   const { client } = options;

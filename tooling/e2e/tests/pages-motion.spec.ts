@@ -46,7 +46,11 @@ test.afterAll(() => {
 const READ = (): Styled[] =>
   document
     .getAnimations()
-    .filter((animation) => animation instanceof CSSAnimation)
+    .filter(
+      (animation) =>
+        animation instanceof CSSAnimation &&
+        !["run", "swing"].includes(animation.animationName),
+    )
     .map((animation) => {
       const effect = animation.effect as KeyframeEffect;
       const timing = effect.getTiming();

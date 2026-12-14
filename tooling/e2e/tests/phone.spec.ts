@@ -78,21 +78,35 @@ async function faults(page: Page): Promise<string[]> {
     );
     say(card.scrollTop !== 0, `the card opens scrolled by ${card.scrollTop}`);
     const share = flat ? box.left / innerWidth : box.top / innerHeight;
-    say(share < 0.2 || share > 0.42, `the drawing has ${share} of the screen`);
+    const reading = ["SHEET", "OFF", "N"].includes(root.dataset.framing!);
+    const sheet = document.querySelector("[data-sheet]")!;
+    say(
+      (getComputedStyle(sheet).visibility === "hidden") !== reading,
+      "the drawing is hidden under a drawing's card, or shown under a page to read",
+    );
+    if (reading) say(share !== 0, `the drawing has ${share} of a page to read`);
+    else {
+      say(
+        share < 0.2 || share > 0.42,
+        `the drawing has ${share} of the screen`,
+      );
+    }
 
-    for (const [x, y] of flat
-      ? [
-          [2, 2],
-          [box.left - 3, 2],
-          [2, innerHeight - 3],
-          [box.left - 3, innerHeight - 3],
-        ]
-      : [
-          [2, 2],
-          [innerWidth - 3, 2],
-          [2, box.top - 3],
-          [innerWidth - 3, box.top - 3],
-        ]) {
+    for (const [x, y] of reading
+      ? []
+      : flat
+        ? [
+            [2, 2],
+            [box.left - 3, 2],
+            [2, innerHeight - 3],
+            [box.left - 3, innerHeight - 3],
+          ]
+        : [
+            [2, 2],
+            [innerWidth - 3, 2],
+            [2, box.top - 3],
+            [innerWidth - 3, box.top - 3],
+          ]) {
       const hit = document.elementFromPoint(x!, y!);
       say(
         hit?.closest("[data-detail]") != null,
@@ -103,7 +117,9 @@ async function faults(page: Page): Promise<string[]> {
     const seen = (el: Element): boolean =>
       el.getClientRects().length > 0 &&
       getComputedStyle(el).visibility !== "hidden";
-    const room = card.clientWidth - 40;
+    const { paddingLeft, paddingRight } = getComputedStyle(card);
+    const room =
+      card.clientWidth - parseFloat(paddingLeft) - parseFloat(paddingRight);
     for (const each of card.querySelectorAll<HTMLElement>(
       "[data-kind='primary'], [data-kind='secondary'], [data-kind='danger'], [data-kind='signal']",
     )) {

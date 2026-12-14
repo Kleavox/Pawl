@@ -1138,7 +1138,7 @@ export const STOP_REGIONS = {
   MAIN: {
     x: HEADER.brand.x,
     y: MAIN_TOP,
-    w: EDGE_VIEW.box.x - HEADER.brand.x,
+    w: EDGE_VIEW.box.x + EDGE_VIEW.box.w - HEADER.brand.x,
     h: DETAIL_LABELS.C.y - MAIN_TOP,
   },
   D: hull(
@@ -1155,7 +1155,6 @@ export const STOP_REGIONS = {
       h: 0,
     },
   ),
-  X: EDGE_VIEW.box,
   C: hull(DETAIL.C, heading(DETAIL_LABELS.C)),
   N: hull({ x: NOTES.x, y: NOTES.headingY, w: NOTES.w, h: LABEL_H }, DETAIL_N),
   PARTS: {

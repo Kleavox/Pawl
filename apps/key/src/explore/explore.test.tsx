@@ -147,7 +147,6 @@ const TAB_ORDER = [
   "B",
   "MAIN",
   "D",
-  "X",
   "C",
   "N",
   "PARTS",
@@ -161,7 +160,6 @@ const NAMES = [
   "Detail B",
   "Main view",
   "Detail D",
-  "View X",
   "Section C–C",
   "Notes",
   "Parts list",
@@ -282,7 +280,6 @@ describe("zooming out", () => {
       "B",
       "MAIN",
       "D",
-      "X",
       "C",
       "N",
       "PARTS",
@@ -327,7 +324,6 @@ describe("zooming out", () => {
       B: "GO TO DETAIL B →",
       MAIN: "GO TO MAIN VIEW →",
       D: "GO TO DETAIL D →",
-      X: "GO TO VIEW X →",
       C: "GO TO SECTION C–C →",
       N: "GO TO NOTES →",
       PARTS: "GO TO PARTS LIST →",
@@ -384,7 +380,7 @@ describe("zooming out", () => {
     open("methods");
     for (const { stop, name } of REGIONS.filter((each) => each.stop !== "A")) {
       await userEvent.click(control()!);
-      expect(regions(), name).toHaveLength(9);
+      expect(regions(), name).toHaveLength(8);
       await userEvent.click(region(name));
       expect(document.documentElement.dataset.framing, name).toBe(stop);
       expect(exploring(), name).toBe(true);
@@ -405,7 +401,7 @@ describe("zooming out", () => {
     await userEvent.click(control()!);
     expect(document.documentElement.dataset.framing).toBe("OVERVIEW");
     expect(exploring()).toBe(true);
-    expect(regions()).toHaveLength(9);
+    expect(regions()).toHaveLength(8);
     expect(region("Detail D")).toHaveFocus();
     expect(worldMoves().at(-1)).toEqual([
       { transform: transformFor("D", VIEW), offset: 0 },
@@ -471,12 +467,12 @@ describe("zooming out", () => {
     expect(exploring()).toBe(true);
     await userEvent.keyboard("{Enter>3}{/Enter}");
     expect(exploring()).toBe(true);
-    expect(regions()).toHaveLength(9);
+    expect(regions()).toHaveLength(8);
     expect(document.documentElement.dataset.framing).toBe("OVERVIEW");
     expect(control()).toHaveFocus();
   });
 
-  it("walks, outside the cards (jsdom does not know inert; the e2e checks the cards in a real browser), from the top of the page the drawing's two note links and the title block's four stops, the nine buttons in reading order, then the zoom control and Back, and never turns a tab with the arrows", async () => {
+  it("walks, outside the cards (jsdom does not know inert; the e2e checks the cards in a real browser), from the top of the page the drawing's two note links and the title block's four stops, the eight buttons in reading order, then the zoom control and Back, and never turns a tab with the arrows", async () => {
     open("profile");
     await userEvent.click(control()!);
     expect(control()).toHaveFocus();
@@ -674,9 +670,9 @@ describe("useExplore", () => {
   it("ends on a change of view, and on nothing else", () => {
     const { result, rerender } = hook({ view: "locked" });
     act(() => result.current.enter());
-    act(() => result.current.go("X" as Stop));
+    act(() => result.current.go("D" as Stop));
     rerender({ view: "locked" });
-    expect(result.current).toMatchObject({ exploring: true, stop: "X" });
+    expect(result.current).toMatchObject({ exploring: true, stop: "D" });
     rerender({ view: "methods" });
     expect(result.current).toMatchObject({ exploring: false, stop: null });
   });

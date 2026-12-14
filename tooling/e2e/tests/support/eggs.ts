@@ -88,6 +88,62 @@ export async function dragWheel(
   await cdp.detach();
 }
 
+export interface Hand {
+  turn: (degrees: number) => Promise<void>;
+  release: () => Promise<void>;
+}
+
+export async function holdWheel(page: Page): Promise<Hand> {
+  const dial = await dialOf(page);
+  let turned = 0;
+  const go = (): Promise<void> => {
+    const angle = dial.from + (turned * Math.PI) / 180;
+    return page.mouse.move(
+      dial.cx + dial.r * Math.cos(angle),
+      dial.cy + dial.r * Math.sin(angle),
+    );
+  };
+  await go();
+  await page.mouse.down();
+  return {
+    turn: async (degrees) => {
+      const count = Math.ceil(Math.abs(degrees) / 3);
+      for (let index = 0; index < count; index += 1) {
+        turned += degrees / count;
+        await go();
+      }
+    },
+    release: async () => {
+      await page.waitForTimeout(STILL_HAND);
+      await page.mouse.up();
+    },
+  };
+}
+
+export async function speedOf(page: Page): Promise<number> {
+  return page.evaluate(
+    () =>
+      new Promise<number>((resolve) => {
+        const wheel = document.querySelector('[data-part="wheel"]')!;
+        const angle = (): number => {
+          const { a, b } = new DOMMatrix(getComputedStyle(wheel).transform);
+          return (Math.atan2(b, a) * 180) / Math.PI;
+        };
+        let first: [at: number, angle: number] | undefined;
+        const tick = (now: number): void => {
+          first ??= [now, angle()];
+          if (now - first[0] < 800) {
+            requestAnimationFrame(tick);
+            return;
+          }
+          const gone = ((angle() - first[1] + 540) % 360) - 180;
+          resolve((1000 * gone) / (now - first[0]));
+        };
+        requestAnimationFrame(tick);
+      }),
+  );
+}
+
 export async function wheelTurn(page: Page): Promise<number> {
   return page.evaluate(() => {
     const css = getComputedStyle(

@@ -16,13 +16,13 @@ export function StickyNote(props: {
         props.className,
       )}
     >
-      <p className="m-0 min-w-0 font-display text-[26px] leading-[1.1] font-bold text-ink-strong [overflow-wrap:anywhere]">
+      <p className="m-0 min-w-0 font-display text-[26px] leading-[1.1] font-bold text-ink-strong wrap-anywhere">
         {props.title}
       </p>
-      <p className="type-data m-0 min-w-0 text-ink-body [overflow-wrap:anywhere]">
+      <p className="type-data m-0 min-w-0 text-ink-body wrap-anywhere">
         {props.body}
       </p>
-      <p className="type-data m-0 min-w-0 text-ink-muted [overflow-wrap:anywhere]">
+      <p className="type-data m-0 min-w-0 text-ink-muted wrap-anywhere">
         {props.signature}
       </p>
     </div>

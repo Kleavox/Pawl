@@ -253,12 +253,11 @@ export async function signOutVia(
 
 const OFF_CARD: ReadonlySet<PassView> = new Set([
   "revisions",
-  "note",
   "registry-secret",
 ]);
 
 function keyCard(name: PassView): boolean {
-  return sectionOf(name) !== null && !OFF_CARD.has(name);
+  return name === "note" || (sectionOf(name) !== null && !OFF_CARD.has(name));
 }
 
 export function Frame(props: {

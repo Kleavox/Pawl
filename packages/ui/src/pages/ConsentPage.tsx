@@ -63,16 +63,16 @@ function Row(props: {
       className="m-0 grid min-w-0 grid-cols-[auto_minmax(0,1fr)_auto] items-baseline gap-x-[24px] phone:grid-cols-[minmax(0,1fr)_auto] border-t border-rule-faint py-[10px] first:border-t-0"
     >
       <div className="min-w-0">
-        <p className="type-body-strong m-0 min-w-0 text-ink-strong [overflow-wrap:anywhere]">
+        <p className="type-body-strong m-0 min-w-0 text-ink-strong wrap-anywhere">
           {props.label}
         </p>
         {props.note === null ? null : (
-          <p className="type-body-s m-0 min-w-0 text-ink-body [overflow-wrap:anywhere]">
+          <p className="type-body-s m-0 min-w-0 text-ink-body wrap-anywhere">
             {props.note}
           </p>
         )}
       </div>
-      <p className="type-data m-0 min-w-0 justify-self-end text-ink-strong phone:col-start-1 phone:row-start-2 phone:justify-self-start [overflow-wrap:anywhere]">
+      <p className="type-data m-0 min-w-0 justify-self-end text-ink-strong phone:col-start-1 phone:row-start-2 phone:justify-self-start wrap-anywhere">
         {props.value}
       </p>
       <p
@@ -115,12 +115,12 @@ export function renderConsentPage(options: ConsentPageOptions): string {
           <div className={DENIED}>
             <Rack teeth={[]} tag="OUTSIDE APP · DENIED" />
           </div>
-          <h1 className="type-heading-m m-0 min-w-0 text-ink-strong [overflow-wrap:anywhere]">
+          <h1 className="type-heading-m m-0 min-w-0 text-ink-strong wrap-anywhere">
             <span className={ASK}>{`${client} wants to know you.`}</span>
             <span className={ALLOWED}>{`Handing it to ${client}.`}</span>
             <span className={DENIED}>{`${client} gets nothing.`}</span>
           </h1>
-          <p className="type-body-s m-0 min-w-0 text-ink-body [overflow-wrap:anywhere]">
+          <p className="type-body-s m-0 min-w-0 text-ink-body wrap-anywhere">
             <span className={ASK}>
               Below the cut is everything that crosses over. Nothing else does.
             </span>

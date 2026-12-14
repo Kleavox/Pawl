@@ -410,7 +410,7 @@ describe("the consent script", () => {
       );
     });
     document.open();
-    document.write(PAGES.consent!.html);
+    document.write(PAGES.consent!.html.replace(FIT_SCRIPT, ""));
     document.close();
     delete root().dataset.decision;
     new Function(CONSENT_SCRIPT)();
@@ -496,7 +496,12 @@ describe("the release script (L2)", () => {
   function load(next: string | null): void {
     document.open();
     document.write(
-      renderReleasedPage({ issuer: ISSUER, client: "Docs", next, signIn: "/" }),
+      renderReleasedPage({
+        issuer: ISSUER,
+        client: "Docs",
+        next,
+        signIn: "/",
+      }).replace(FIT_SCRIPT, ""),
     );
     document.close();
     new Function(RELEASE_SCRIPT)();

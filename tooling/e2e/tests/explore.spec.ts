@@ -4,7 +4,13 @@ import { type Framing } from "@pawl/ui/camera";
 import { openSection, PROVIDER, signIn, view } from "./pass-account";
 import { person, seed } from "./support/accounts";
 import { apart, expectedPose, poseOf } from "./support/drawing";
-import { dialOf, dragWheel, STILL_HAND, wheelTurn } from "./support/eggs";
+import {
+  dialOf,
+  dragWheel,
+  holdWheel,
+  speedOf,
+  wheelTurn,
+} from "./support/eggs";
 import { still } from "./support/motion";
 
 const DESK = { width: 1440, height: 900 } as const;
@@ -14,7 +20,6 @@ const REGIONS = [
   { stop: "B", name: "Detail B" },
   { stop: "MAIN", name: "Main view" },
   { stop: "D", name: "Detail D" },
-  { stop: "X", name: "View X" },
   { stop: "C", name: "Section C–C" },
   { stop: "N", name: "Notes" },
   { stop: "PARTS", name: "Parts list" },
@@ -62,7 +67,7 @@ async function atSignIn(page: Page): Promise<void> {
 
 async function enter(page: Page): Promise<void> {
   await control(page).click();
-  await expect(page.locator("[data-region]")).toHaveCount(9);
+  await expect(page.locator("[data-region]")).toHaveCount(8);
   await expect(page.locator("html")).toHaveAttribute(
     "data-framing",
     "OVERVIEW",
@@ -210,7 +215,7 @@ test("there is no index: two controls at the top right, then one button over eac
   await expect(page.getByRole("button", { name: /view sheet/iu })).toHaveCount(
     0,
   );
-  await expect(page.locator("[data-region]")).toHaveCount(9);
+  await expect(page.locator("[data-region]")).toHaveCount(8);
   const named = await page
     .locator("[data-region]")
     .evaluateAll((els) => els.map((el) => el.getAttribute("aria-label")));
@@ -423,7 +428,6 @@ test("the button over the card is outlined and tagged the way back, and the othe
     ["B", "GO TO DETAIL B →", SIGNAL],
     ["MAIN", "GO TO MAIN VIEW →", SIGNAL],
     ["D", "GO TO DETAIL D →", SIGNAL],
-    ["X", "GO TO VIEW X →", SIGNAL],
     ["C", "GO TO SECTION C–C →", SIGNAL],
     ["N", "GO TO NOTES →", SIGNAL],
     ["PARTS", "GO TO PARTS LIST →", SIGNAL],
@@ -445,7 +449,7 @@ test("a button glides to its view and rests at its framing; the cards stay drawn
     await expect(control(page), name).toBeFocused();
     await control(page).click();
     await landedAt(page, "OVERVIEW");
-    await expect(page.locator("[data-region]")).toHaveCount(9);
+    await expect(page.locator("[data-region]")).toHaveCount(8);
     await expect(
       region(page, name),
       `${name}: where it came from`,
@@ -556,7 +560,7 @@ test("by keyboard alone: ZOOM OUT is not the page's first stop; zoomed out, Tab 
   }
   await expect(control(page)).toBeFocused();
   await page.keyboard.press("Enter");
-  await expect(page.locator("[data-region]")).toHaveCount(9);
+  await expect(page.locator("[data-region]")).toHaveCount(8);
   await landedAt(page, "OVERVIEW");
   await expect(control(page)).toBeFocused();
   await page.keyboard.press("Enter");
@@ -564,7 +568,7 @@ test("by keyboard alone: ZOOM OUT is not the page's first stop; zoomed out, Tab 
   await page.keyboard.down("Enter");
   await page.keyboard.down("Enter");
   await page.keyboard.up("Enter");
-  await expect(page.locator("[data-region]")).toHaveCount(9);
+  await expect(page.locator("[data-region]")).toHaveCount(8);
   await landedAt(page, "OVERVIEW");
   await expect(control(page)).toBeFocused();
 
@@ -632,7 +636,7 @@ test("the arrow keys turn no tab behind the zoomed-out sheet", async ({
   await still(page);
   await expect(view(page, "devices")).toBeVisible();
   expect(new URL(page.url()).pathname).toBe("/key/devices");
-  await expect(page.locator("[data-region]")).toHaveCount(9);
+  await expect(page.locator("[data-region]")).toHaveCount(8);
 });
 
 test("the button over the card goes back to it: Detail A to the same sign-in step with what was typed, Detail B to the same section", async ({
@@ -713,7 +717,7 @@ test("makes no request on entering, moving or leaving", async ({ page }) => {
   const asked: string[] = [];
   page.on("request", (request) => asked.push(request.url()));
   await enter(page);
-  for (const name of ["Main view", "Detail D", "View X", "Parts list"]) {
+  for (const name of ["Main view", "Detail D", "Parts list"]) {
     await region(page, name).click();
     await still(page);
     await control(page).click();
@@ -736,7 +740,7 @@ test("frames each new stop on the first paint when the document names it", async
   for (const size of [DESK, { width: 1280, height: 720 }]) {
     await page.setViewportSize(size);
     await atSignIn(page);
-    for (const at of ["MAIN", "D", "X", "PARTS", "OVERVIEW"] as const) {
+    for (const at of ["MAIN", "D", "PARTS", "OVERVIEW"] as const) {
       const transform = await page.evaluate((name) => {
         document.documentElement.dataset.framing = name;
         return getComputedStyle(document.querySelector("[data-world]")!)
@@ -824,7 +828,7 @@ test("the tag the card's own button shows at rest hangs inside its top edge and 
     expect(seen.inside, `${where}: the tag lies inside Detail ${own}`).toBe(
       true,
     );
-    expect(seen.headings.length, where).toBeGreaterThanOrEqual(9);
+    expect(seen.headings.length, where).toBeGreaterThanOrEqual(8);
     expect(
       seen.headings.filter((each) => each.hit),
       `${where}: the tag covers a view's heading`,
@@ -962,7 +966,7 @@ for (const how of ["mouse", "touch"] as const) {
     await still(page);
     expect(apartBy(rest, await wheelTurn(page))).toBeCloseTo(45, 0);
     await landedAt(page, "OVERVIEW");
-    await expect(page.locator("[data-region]")).toHaveCount(9);
+    await expect(page.locator("[data-region]")).toHaveCount(8);
     await cardsHeld(page, true);
     const turned = await wheelTurn(page);
     await dragWheel(page, -45, how);
@@ -1001,17 +1005,21 @@ test("zoomed out, a plain click on the wheel still goes to the main view and tur
   await landedAt(page, "MAIN");
 });
 
-test("signed in and zoomed out, the wheel turns freely both ways and stays where it is left", async ({
+test("signed in and zoomed out, the wheel runs by itself, stands under a hand and turns with it", async ({
   page,
 }) => {
   test.setTimeout(120_000);
   await signIn(page, owner);
   await still(page);
   await enter(page);
+  await expect.poll(() => speedOf(page)).toBeCloseTo(-15, 0);
+  const hand = await holdWheel(page);
   const rest = await wheelTurn(page);
-  await dragWheel(page, -42, "mouse", 3, STILL_HAND);
-  await still(page);
+  expect(await speedOf(page)).toBe(0);
+  await hand.turn(-42);
   expect(apartBy(rest, await wheelTurn(page))).toBeCloseTo(-42, 0);
+  await hand.release();
+  await expect.poll(() => speedOf(page)).toBeCloseTo(-15, 0);
   await landedAt(page, "OVERVIEW");
 
   const dial = await dialOf(page);
@@ -1029,6 +1037,9 @@ test("signed in and zoomed out, the wheel turns freely both ways and stays where
   await page.mouse.move(...at(0.9));
   await still(page);
   await page.mouse.move(...at(1.2));
-  expect(await wheelTurn(page), "leaving lets go of the wheel").toBe(held);
+  expect(
+    apartBy(held, await wheelTurn(page)),
+    "leaving lets go of the wheel, which runs on left",
+  ).toBeLessThanOrEqual(0);
   await page.mouse.up();
 });

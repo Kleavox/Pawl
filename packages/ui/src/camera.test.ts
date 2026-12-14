@@ -52,7 +52,6 @@ const ALL: Framing[] = [
   "SHEET",
   "MAIN",
   "D",
-  "X",
   "PARTS",
   "OVERVIEW",
 ];
@@ -99,9 +98,8 @@ describe("the framings of the camera map", () => {
       OFF: { s: 0.857, x: 2500, y: 1300 },
       TABLE: { s: 1.2, x: 1970, y: -105 },
       SHEET: { s: 0.8, x: 4127, y: -60 },
-      MAIN: { s: 0.85, x: -232, y: 320 },
+      MAIN: { s: 0.9, x: -125, y: 347 },
       D: { s: 1.6, x: 1445, y: 1479 },
-      X: { s: 0.96, x: 460, y: 396 },
       PARTS: { s: 1.6, x: 2120, y: 834 },
       OVERVIEW: { s: 0.43, x: -40, y: -46.5 },
     });
@@ -123,9 +121,8 @@ describe("the framings of the camera map", () => {
       OFF: "translate(-2142.5px, -1114.1px) scale(0.857)",
       TABLE: "translate(-2364px, 126px) scale(1.2)",
       SHEET: "translate(-3301.6px, 48px) scale(0.8)",
-      MAIN: "translate(197.2px, -272px) scale(0.85)",
+      MAIN: "translate(112.5px, -312.3px) scale(0.9)",
       D: "translate(-2312px, -2366.4px) scale(1.6)",
-      X: "translate(-441.6px, -380.16px) scale(0.96)",
       PARTS: "translate(-3392px, -1334.4px) scale(1.6)",
       OVERVIEW: "translate(17.2px, 19.995px) scale(0.43)",
     });
@@ -156,7 +153,7 @@ describe("the framings of the camera map", () => {
   });
 
   it("show each view the explore regions name whole at 1440 × 900, left of the zoom controls", () => {
-    for (const name of ["MAIN", "D", "X", "PARTS"] as const) {
+    for (const name of ["MAIN", "D", "PARTS"] as const) {
       const seen = onScreen(name, DESKTOP, STOP_REGIONS[name]);
       expect(seen.left, name).toBeGreaterThanOrEqual(0);
       expect(seen.top, name).toBeGreaterThanOrEqual(0);
@@ -847,6 +844,15 @@ describe("FIT_SCRIPT", () => {
       innerHeight: height,
       addEventListener: (type: string, listener: () => void) =>
         listeners.set(type, listener),
+      ResizeObserver: class {
+        readonly seen: () => void;
+        constructor(seen: () => void) {
+          this.seen = seen;
+        }
+        observe(el: unknown) {
+          if (el === root) listeners.set("layout", this.seen);
+        }
+      },
     };
     new Function("document", "window", FIT_SCRIPT)(
       { documentElement: root },
@@ -856,10 +862,10 @@ describe("FIT_SCRIPT", () => {
       fit: () => properties.get("--fit"),
       win: () => [properties.get("--win-w"), properties.get("--win-h")],
       phone: () => attributes.has("data-phone"),
-      resize: (w: number, h: number) => {
+      resize: (w: number, h: number, by: "resize" | "layout" = "resize") => {
         view.innerWidth = w;
         view.innerHeight = h;
-        listeners.get("resize")!();
+        listeners.get(by)!();
       },
     };
   }
@@ -873,7 +879,14 @@ describe("FIT_SCRIPT", () => {
   it("leaves no binding behind, so a second script may declare the same names", () => {
     expect(FIT_SCRIPT.startsWith("{")).toBe(true);
     expect(FIT_SCRIPT.endsWith("}")).toBe(true);
-    const view = { innerWidth: 1440, innerHeight: 900, addEventListener() {} };
+    const view = {
+      innerWidth: 1440,
+      innerHeight: 900,
+      addEventListener() {},
+      ResizeObserver: class {
+        observe() {}
+      },
+    };
     const root = { style: { setProperty() {} }, toggleAttribute() {} };
     expect(() =>
       new Function("document", "window", `${FIT_SCRIPT}${FIT_SCRIPT}`)(
@@ -881,6 +894,13 @@ describe("FIT_SCRIPT", () => {
         view,
       ),
     ).not.toThrow();
+  });
+
+  it("reads again when the root is laid out at another size and no resize event says so", () => {
+    const ran = run(1358, 620);
+    ran.resize(1358, 654, "layout");
+    expect(Number(ran.fit())).toBeCloseTo(654 / 900, 9);
+    expect(theme).toMatch(/\n  html \{\n    height: 100%;/);
   });
 
   it("sets --fit and data-phone to what fitOf says, for every kind of viewport", () => {
@@ -992,6 +1012,20 @@ describe("where a phone's card sits", () => {
       ).exec(flat)![1]!;
       expect(block, name).not.toContain("--card");
     }
+  });
+
+  it("takes the whole phone for what is there to be read: the sheets, the 404 and a note", () => {
+    const [, names, body] =
+      /html:is\(([^)]*)\) \{ --card-x: 0px; --card-y: 0px; ([^}]*\{[^}]*\})/.exec(
+        flat,
+      )!;
+    expect([...names!.matchAll(/"(\w+)"/g)].map((found) => found[1])).toEqual([
+      "SHEET",
+      "OFF",
+      "N",
+    ]);
+    expect(body).toContain("--card-line: 0px;");
+    expect(body).toContain("& [data-sheet] { visibility: hidden; }");
   });
 
   it("shows the active detail alone, by the framing the document names", () => {

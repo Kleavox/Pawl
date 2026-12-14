@@ -29,7 +29,7 @@ const LAID =
   "relative box-border min-w-0 border border-rule-faint bg-paper-base [grid-area:1/1]";
 
 const PAGE =
-  "flex min-h-[2000px] flex-col gap-[56px] pt-[96px] pr-[96px] pb-[42.5px] pl-[96px] phone:min-h-0 phone:gap-[28px] phone:border-0 phone:bg-transparent phone:p-0";
+  "flex min-h-[2000px] flex-col gap-[56px] pt-[96px] pr-[96px] pb-[42.5px] pl-[96px] phone:min-h-0 phone:shrink-0 phone:gap-[28px] phone:border-0 phone:bg-transparent phone:p-0";
 
 export function renderSheetPage(options: SheetPageOptions): string {
   const which = options.which;

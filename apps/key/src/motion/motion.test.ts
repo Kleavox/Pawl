@@ -2233,11 +2233,12 @@ describe("the pawl's two states", () => {
 
   it.each([
     [7, 0],
-    [8, 15],
+    [8, 0],
+    [30, 30],
     [-38, -45],
-    [371, 375],
+    [371, 360],
   ])(
-    "seats a wheel left at %i degrees at %i before the pawl falls",
+    "seats a wheel left at %i degrees at %i, the tooth that comes next on its way left, before the pawl falls",
     (at, to) => {
       const parts = scene();
       setAngle(parts.pawl, 24);

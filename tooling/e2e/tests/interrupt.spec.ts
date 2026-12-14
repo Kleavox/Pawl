@@ -55,6 +55,7 @@ async function settle(page: Page): Promise<void> {
         .every(
           (animation) =>
             animation.id === "dial" ||
+            animation.effect?.getTiming().iterations === Infinity ||
             animation.playState === "finished" ||
             animation.playState === "idle",
         )

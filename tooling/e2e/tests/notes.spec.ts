@@ -16,6 +16,7 @@ const LINKS = [
     note: 4,
     name: "See sheet 2: privacy",
     text: "SEE SHEET 2",
+    card: "SHEET 2 · PRIVACY",
     path: "/privacy",
     by: "key",
   },
@@ -23,6 +24,7 @@ const LINKS = [
     note: 5,
     name: "See sheet 3: terms of use",
     text: "SEE SHEET 3",
+    card: "SHEET 3 · TERMS",
     path: "/terms",
     by: "pointer",
   },
@@ -137,9 +139,12 @@ for (const size of SIZES) {
         page,
       }) => {
         await atNotes(page);
-        const here = page.getByRole("link", { name: link.name });
+        const phone = size.name === "phone";
+        const here = page.getByRole("link", {
+          name: phone ? link.card : link.name,
+        });
         await expect(here).toHaveAttribute("href", link.path);
-        await expect(here).toHaveText(link.text);
+        await expect(here).toHaveText(phone ? link.card : link.text);
 
         const quiet = await seen(here);
         expect(quiet.line).toContain("underline");

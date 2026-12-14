@@ -96,6 +96,14 @@ export async function openSection(
   target: Page,
   name: keyof typeof TABS,
 ): Promise<void> {
+  await target.waitForFunction(() =>
+    [...document.querySelectorAll("[data-world], [data-sheet]")].every(
+      (layer) =>
+        layer
+          .getAnimations()
+          .every((animation) => animation.playState !== "running"),
+    ),
+  );
   await target.getByRole("tab", { name: TABS[name], exact: true }).click();
   await expect(view(target, name.toLowerCase())).toBeVisible();
 }

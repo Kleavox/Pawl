@@ -8,6 +8,10 @@ const ROOTS = ["apps", "packages"];
 const EXTENSIONS = [".ts", ".tsx", ".css"];
 const SKIP_DIRECTORIES = ["node_modules", "dist", ".wrangler"];
 const TOKEN_FILES = ["packages/ui/src/motion.ts", "packages/ui/src/theme.css"];
+const RUNNING = {
+  "apps/key/src/motion/parts.ts": 1,
+  "packages/ui/src/theme.css": 2,
+};
 const GENERATED = ["packages/ui/src/page-css.ts"];
 
 const TIMED_CALLS = /\b(?:setTimeout|setInterval|animate)\s*\(/gu;
@@ -69,6 +73,7 @@ const RULES = [
   },
   {
     name: "animation that repeats",
+    but: RUNNING,
     lines: byLine(
       /iterations\s*:\s*(?:Infinity|Number\.POSITIVE_INFINITY)|iteration-count\s*:\s*infinite|(?:animation[\w-]*\s*:|animate-)[^;]*(?<![A-Za-z])infinite(?![A-Za-z])/u,
     ),
@@ -82,7 +87,10 @@ export function findMotionOffences(root, files) {
     const text = readFileSync(join(root, file), "utf8");
     return RULES.filter((rule) => !isToken || rule.inTokens)
       .flatMap((rule) =>
-        rule.lines(text).map((line) => ({ file, line, rule: rule.name })),
+        rule
+          .lines(text)
+          .slice(rule.but?.[file] ?? 0)
+          .map((line) => ({ file, line, rule: rule.name })),
       )
       .sort((a, b) => a.line - b.line);
   });
