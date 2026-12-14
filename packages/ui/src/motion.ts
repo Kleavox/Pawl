@@ -81,6 +81,7 @@ export const BAR = {
     camera: 120,
     holder: [200, 60],
     stamp: 360,
+    lift: [240, DUR.pawl],
   },
   passkey: {
     sweep: [0, 420],
@@ -88,6 +89,7 @@ export const BAR = {
     rack: 140,
     hub: [420, DUR.in],
     tail: 240,
+    lift: [480, DUR.pawl],
   },
   slip: {
     wobble: [0, 70, 150, 220, 300],
@@ -98,7 +100,12 @@ export const BAR = {
     digits: [420, DUR.out],
     focus: [420, 10],
   },
-  leave: { pawl: [0, DUR.pawl], dim: [0, DUR.out] },
+  leave: { dim: [0, DUR.out] },
+  latch: {
+    lift: [0, DUR.pawl],
+    seat: [0, DUR.tooth],
+    fall: [DUR.tooth, DUR.tick],
+  },
   lock: { hang: 160 },
   consent: {
     cut: [0, DUR.cut],
@@ -119,12 +126,9 @@ export const BAR = {
     test: [0, DUR.pawl],
   },
   release: {
-    pawl: [0, DUR.pawl],
     camera: 60,
-    wheel: [60, DUR.coast],
     hub: [120, DUR.in],
     strike: [120, DUR.in],
-    whirr: 60,
   },
   tab: { hub: [0, DUR.in], out: [0, DUR.out], in: [80, DUR.in] },
   wait: {
@@ -150,7 +154,6 @@ export const BAR = {
   key: { fill: [0, 100], empty: [0, DUR.flick] },
   check: { free: [0, DUR.out] },
   listen: { tap: [0, DUR.in], every: 1200, poll: 5000 },
-  land: { pawl: [80, DUR.tick] },
   reseat: { rack: [0, DUR.out] },
   wind: {
     teeth: 8,
@@ -170,6 +173,7 @@ export const BAR = {
   hand: {
     snap: [0, DUR.flick],
     knock: [0, DUR.out],
+    coast: { least: 0.06, most: 2 },
     stamp: [0, DUR.stamp],
     say: [0, DUR.in],
     unsay: [0, DUR.out],

@@ -1,4 +1,4 @@
-import { moveTo, type Framing, type Region } from "@pawl/ui";
+import { moveTo, onPhone, type Framing, type Region } from "@pawl/ui";
 import {
   useEffect,
   useLayoutEffect,
@@ -35,7 +35,8 @@ const OFFERED: ReadonlySet<string> = new Set([
   "registry",
 ]);
 
-const WIDE = 700;
+const small = (): boolean =>
+  onPhone({ width: window.innerWidth, height: window.innerHeight });
 
 export function offeredIn(view: string): boolean {
   return OFFERED.has(view);
@@ -77,7 +78,7 @@ export function useExplore(
   }
 
   function go(to: Stop): void {
-    if (now.current.stop === null && window.innerWidth < WIDE) return;
+    if (now.current.stop === null && small()) return;
     if (now.current.stop === null) holdCards(root.current, true);
     if (to !== "WHOLE") setCame(to);
     else if (now.current.stop === null) setCame(null);
@@ -106,7 +107,7 @@ export function useExplore(
   useEffect(() => {
     if (!exploring) return;
     const narrowed = (): void => {
-      if (window.innerWidth < WIDE) leave();
+      if (small()) leave();
     };
     window.addEventListener("resize", narrowed);
     return () => window.removeEventListener("resize", narrowed);

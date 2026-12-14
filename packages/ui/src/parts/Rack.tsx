@@ -14,7 +14,7 @@ function Tooth(props: { state: ToothState }): ReactNode {
       data-part="tooth"
       data-state={props.state}
       viewBox="0 0 44 24"
-      className="block h-auto w-[31px] shrink-0 [transform-box:fill-box] origin-center max-[700px]:w-[22px]"
+      className="block h-auto w-[31px] shrink-0 [transform-box:fill-box] origin-center phone:w-[20px]"
     >
       <path
         d="M1 3L1 23L40 23Z"
@@ -33,7 +33,7 @@ export function Rack(props: {
   return (
     <div
       data-part="rack"
-      className="flex min-w-0 flex-wrap items-center gap-x-[10px] gap-y-[6px]"
+      className="flex min-w-0 flex-wrap items-center gap-x-[8px] gap-y-[6px]"
     >
       {props.teeth.length > 0 ? (
         <div aria-hidden="true" className="flex shrink-0 gap-[4px]">

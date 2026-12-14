@@ -558,9 +558,9 @@ describe("X4 · S12 · the hand-off", () => {
     ).toHaveLength(3);
     expect(
       document.querySelector('[data-detail="A"] [data-part="rack-tag"]'),
-    ).toHaveTextContent("PASSKEY · ENGAGED");
+    ).toHaveTextContent("PASSKEY · OPEN");
     expect(document.querySelector('[data-part="hub"]')).toHaveTextContent(
-      "STATEENGAGED",
+      "STATEOPEN",
     );
   });
 

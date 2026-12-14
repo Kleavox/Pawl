@@ -429,8 +429,8 @@ async function consentRows(page: Page): Promise<Seen[]> {
         split,
         labelWidth: label.offsetWidth,
         gap: filled
-          ? value.getBoundingClientRect().left -
-            label.getBoundingClientRect().right
+          ? value.getBoundingClientRect().top -
+            label.getBoundingClientRect().bottom
           : null,
         valueSpill: value.scrollWidth - value.offsetWidth,
         rowSpill: row.scrollWidth - row.offsetWidth,
@@ -476,7 +476,7 @@ test("the consent rows keep their labels whole beside a 64-character email and a
     expect(row.split, `${row.label} has no word cut in two`).toEqual([]);
     expect(
       row.gap,
-      `${row.label} has the value to its right, not over it`,
+      `${row.label} has the value under it, not over it`,
     ).toBeGreaterThanOrEqual(0);
     expect(
       row.valueSpill,

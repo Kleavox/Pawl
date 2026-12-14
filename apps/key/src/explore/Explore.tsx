@@ -67,7 +67,7 @@ export function ExplorePanel(props: {
   return (
     <div
       data-explore=""
-      className="fixed top-[12px] right-0 box-border flex w-[104px] flex-col gap-[8px] p-[4px] max-[700px]:hidden"
+      className="fixed top-[12px] right-0 box-border flex w-[104px] flex-col gap-[8px] p-[4px] phone:hidden"
     >
       <button
         type="button"
@@ -133,7 +133,7 @@ export function Regions(props: {
                 focusZoom();
               }
             }}
-            className="pointer-events-auto absolute m-0 box-border border-0 p-0"
+            className={`pointer-events-auto absolute m-0 box-border border-0 p-0 ${stop === "MAIN" ? "touch-pinch-zoom" : ""}`}
             style={{ left: x, top: y, width: w, height: h }}
           >
             <span

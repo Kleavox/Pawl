@@ -59,7 +59,7 @@ function sessionWords(
   now: number = Date.now(),
 ): string {
   if (state.view === "slipped") return "ENDED";
-  if (state.view === "released") return "RELEASED";
+  if (state.view === "released") return "CLOSED";
   if (state.locked) {
     return `LOCKED ${Math.ceil((state.rest ?? REST_SECONDS) / 60)} MIN`;
   }
@@ -68,10 +68,10 @@ function sessionWords(
       expiresAt === undefined
         ? Number.NaN
         : Math.ceil((Date.parse(expiresAt) - now) / DAY);
-    return `ENGAGED · ${Number.isFinite(left) && left >= 0 ? left : "--"} DAYS`;
+    return `OPEN · ${Number.isFinite(left) && left >= 0 ? left : "--"} DAYS`;
   }
   const rack = rackOf(state.view);
-  return rack === null ? "NOT ENGAGED" : `TOOTH ${rack.at} OF ${rack.of}`;
+  return rack === null ? "CLOSED" : `TOOTH ${rack.at} OF ${rack.of}`;
 }
 
 export function useTitleBlock(input: {

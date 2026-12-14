@@ -1,12 +1,15 @@
+import { engaged } from "@pawl/ui";
 import { BAR, EASE } from "@pawl/ui/motion";
 
 import {
   bar,
   begin,
   flip,
+  freely,
   grow,
   mark,
   panels,
+  restAngle,
   rotor,
   sound,
   CLEAR,
@@ -22,12 +25,21 @@ export function tooth(
   const bars = BAR.tooth;
   const delta = (to - from) * TOOTH;
   const wheel = rotor(parts.wheel);
-  const pawl = rotor(parts.pawl);
-  const back = delta < 0;
+  const held = engaged(restAngle(parts.pawl));
+  const pawl = held ? rotor(parts.pawl) : null;
+  const back = delta < 0 ? pawl : null;
+  const turn = (lead: number): Animation =>
+    wheel.by(
+      delta,
+      [lead + bars.wheel[0], bars.wheel[1]],
+      "click",
+      "wheel",
+      back ? undefined : "tick",
+    );
   const animations = [
-    ...(back ? [pawl.by(CLEAR, bars.lift, "out", "pawl-lift")] : []),
-    wheel.by(delta, bars.wheel, "click", "wheel", back ? undefined : "tick"),
-    ...(back ? [pawl.by(-CLEAR, bars.drop, "linear", "pawl-drop")] : []),
+    ...(back ? [back.by(CLEAR, bars.lift, "out", "pawl-lift")] : []),
+    held ? turn(0) : freely(parts.wheel, turn),
+    ...(back ? [back.by(-CLEAR, bars.drop, "linear", "pawl-drop")] : []),
     ...flip(parts.hub, bars.hub),
     ...panels(parts, delta < 0 ? -1 : 1, bars.out, bars.in),
     ...(delta > 0 ? grow(parts, to - 1, bars.rack) : []),

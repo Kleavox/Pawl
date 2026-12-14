@@ -91,8 +91,11 @@ describe("the motion tokens", () => {
     expect(BAR.tooth.wheel).toEqual([40, DUR.tooth]);
     expect(BAR.tooth.drop).toEqual([220, DUR.tick]);
     expect(BAR.tooth.hub).toEqual([140, DUR.in]);
-    expect(BAR.release.wheel).toEqual([60, DUR.coast]);
-    expect(BAR.leave.pawl).toEqual([0, DUR.pawl]);
+    expect(BAR.latch.lift).toEqual([0, DUR.pawl]);
+    expect(BAR.latch.seat).toEqual([0, DUR.tooth]);
+    expect(BAR.latch.fall).toEqual([DUR.tooth, DUR.tick]);
+    expect(BAR.engage.lift[0]).toBe(BAR.engage.wheel[1] + DUR.tick);
+    expect(BAR.passkey.lift[0]).toBe(BAR.passkey.sweep[1] + DUR.tick);
     expect(BAR.consent.cut).toEqual([0, DUR.cut]);
     expect(BAR.push.dial[1]).toBe(60_000);
     expect(BAR.passkey.clicks).toEqual([140, 280, 420]);
@@ -108,7 +111,6 @@ describe("the motion tokens", () => {
     expect(BAR.check.free).toEqual([0, DUR.out]);
     expect(BAR.listen.every).toBe(1200);
     expect(BAR.listen.poll).toBe(5000);
-    expect(BAR.land.pawl).toEqual([80, DUR.tick]);
   });
 
   it("holds the length of each sound, in milliseconds", () => {

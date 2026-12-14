@@ -1,5 +1,7 @@
+import { engaged } from "@pawl/ui";
 import { BAR } from "@pawl/ui/motion";
 
+import { lower, raise } from "../motion/latch";
 import { restAngle, rotor, sound, type MotionParts } from "../motion/parts";
 import { armedBy, onTarget, type Env } from "./gate";
 
@@ -32,19 +34,27 @@ export function installFatigue(
     tired = false;
     notice(false);
     const parts = env.parts();
-    if (parts === null) return;
+    if (parts === null || env.open()) return;
     const pawl = rotor(parts.pawl);
     pawl.by(home - pawl.rest, BAR.fatigue.loose, "out", "egg-pawl");
     sound(parts.pawl, "boing");
   }
 
-  const press = armedBy(env, '[data-part="pawl"]');
+  const press = armedBy(env, '[data-part="pawl"]', () =>
+    env.open() ? env.turnable() : env.allowed(),
+  );
 
   function onClick(event: MouseEvent): void {
     if (!onTarget(event, '[data-part="pawl"]')) return;
     if (!press.ok() || tired) return;
     const parts = env.parts();
     if (parts === null) return;
+    if (env.open()) {
+      if (engaged(restAngle(parts.pawl))) raise(parts);
+      else lower(parts);
+      sound(parts.pawl, "click");
+      return;
+    }
     rotor(parts.pawl).nod(-FLICK, BAR.fatigue.flick, "egg-pawl");
     sound(parts.pawl, "click");
     const now = Date.now();

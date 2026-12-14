@@ -74,7 +74,7 @@ const runs = (record: Recorded, spec: Spec): boolean =>
   record.duration === spec.span[1] &&
   sameEase(record.easing, spec.ease);
 
-const WHEELS = ["wheel", "egg-wheel", "egg-spin"];
+const WHEELS = ["wheel", "egg-wheel", "egg-spin", "egg-coast"];
 const PAWLS = ["pawl", "pawl-lift", "pawl-drop", "tap", "sign", "egg-pawl"];
 
 function driven(table: Table): Table {

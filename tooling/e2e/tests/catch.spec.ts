@@ -215,7 +215,7 @@ const PARTS: Record<string, string> = {
 
 const SIZES = [
   { name: "desktop", width: 1440, height: 900, window: 900, who: "framedDesk" },
-  { name: "phone", width: 390, height: 844, window: 290, who: "framedPhone" },
+  { name: "phone", width: 390, height: 844, window: 262, who: "framedPhone" },
 ] as const;
 
 for (const size of SIZES) {
@@ -364,7 +364,7 @@ test("the browser's Back out of the catch takes the pin and the rod out, and the
         let nodded = false;
         const until = performance.now() + 800;
         const look = (): void => {
-          if (document.getAnimations().some((each) => each.id === "egg-pawl")) {
+          if (document.getAnimations().some((each) => each.id === "pawl")) {
             nodded = true;
           }
           for (const name of ["pin", "edge-pin"]) {
@@ -381,7 +381,7 @@ test("the browser's Back out of the catch takes the pin and the rod out, and the
   );
   await page.locator('[data-part="pawl"]').first().dispatchEvent("click");
   const seen = await watching;
-  expect(seen.nodded, "the tap nods the pawl").toBe(true);
+  expect(seen.nodded, "the tap moves the pawl").toBe(true);
   expect(
     seen.pin.filter((opacity) => opacity !== "0"),
     "the pin and the rod stay out while the pawl moves",

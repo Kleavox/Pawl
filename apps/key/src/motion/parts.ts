@@ -71,7 +71,7 @@ const live = new WeakMap<Element, Held[]>();
 const timers = new WeakMap<Element, ReturnType<typeof setTimeout>[]>();
 const lastEpoch = new WeakMap<Element, number>();
 let epoch = 0;
-let settles = 0;
+const settling = new Map<Animation, number>();
 let taskStamp: number | null = null;
 
 export function taskNow(): number {
@@ -86,11 +86,18 @@ export function taskNow(): number {
 }
 
 export function stepping(): boolean {
-  return performance.now() < settles;
+  return settledIn() > 0;
 }
 
 export function settledIn(): number {
-  return Math.max(0, settles - performance.now());
+  const now = performance.now();
+  let left = 0;
+  for (const [animation, end] of settling) {
+    if (end <= now || /^(?:idle|finished)$/u.test(animation.playState)) {
+      settling.delete(animation);
+    } else left = Math.max(left, end - now);
+  }
+  return left;
 }
 
 const styleOf = (el: Element): CSSStyleDeclaration =>
@@ -295,9 +302,7 @@ export function bar(
   options: BarOptions = {},
 ): Animation {
   const id = options.id ?? "";
-  if (!QUIET.test(id)) {
-    settles = Math.max(settles, performance.now() + span[0] + span[1]);
-  }
+  const ends = performance.now() + span[0] + span[1];
   const part = el.getAttribute("data-part");
   const deliberate =
     part === "pawl" &&
@@ -311,6 +316,7 @@ export function bar(
   const under =
     slides && options.composite === "add" ? poseAlong(el, span) : undefined;
   const animation = launch(el, keys, span, ease, id, options);
+  if (!QUIET.test(id)) settling.set(animation, ends);
   const track = slides ? trackOf(keys, span, ease, under) : [];
   for (const follower of followers) {
     const [mirror, eased] = mirrored(keys, follower, ease, track);
@@ -917,6 +923,47 @@ export function setAngle(el: Element, degrees: number): void {
 
 const spin = (degrees: number): string => `rotate(${degrees}deg)`;
 
+export function swing(
+  el: Element,
+  to: number,
+  span: Span,
+  ease: Ease,
+  id: string,
+): Animation {
+  const animation = bar(
+    el,
+    [{ transform: spin(restAngle(el)) }, { transform: spin(to) }],
+    span,
+    ease,
+    { id },
+  );
+  el.setAttribute("data-angle", String(to));
+  return animation;
+}
+
+function freed(wheel: Element): boolean {
+  if (wheel.getAttribute("data-part") !== "wheel") return false;
+  const pawl = partOf(wheel, "pawl");
+  return pawl !== null && !engaged(restAngle(pawl));
+}
+
+function rising(wheel: Element): boolean {
+  const pawl = partOf(wheel, "pawl");
+  return (
+    pawl !== null &&
+    freed(wheel) &&
+    Boolean(live.get(pawl)?.length) &&
+    !clear(poseAlong(pawl, [0, 0])(0))
+  );
+}
+
+export function freely<T>(wheel: Element, turn: (lead: number) => T): T {
+  const pawl = rising(wheel) ? partOf(wheel, "pawl") : null;
+  const turned = turn(pawl === null ? 0 : DUR.tick);
+  if (pawl !== null) rotor(pawl).by(0, [0, DUR.pawl], "out", "pawl");
+  return turned;
+}
+
 export function room(parts: Pick<MotionParts, "wheel" | "pawl">): number {
   const wheel = restAngle(parts.wheel);
   const lift = restAngle(parts.pawl);
@@ -932,6 +979,10 @@ export function rotor(el: Element) {
   const pose = cut ? degreesOf(styleOf(el).transform) : undefined;
   let at =
     pose === undefined ? rest : pose + 360 * Math.round((rest - pose) / 360);
+  if (cut && freed(el) && !rising(el)) {
+    at += cutAdded.get(el) ?? 0;
+    cutAdded.set(el, 0);
+  }
   if (cut) follow(el, at);
   return {
     get at(): number {
@@ -1136,7 +1187,6 @@ export function viewportOf(el: Element): Viewport {
   return {
     width: win?.innerWidth ?? 1440,
     height: win?.innerHeight ?? 900,
-    keyboard: el.ownerDocument.documentElement.hasAttribute("data-keyboard"),
   };
 }
 

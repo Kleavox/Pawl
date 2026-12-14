@@ -5,10 +5,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   FRAMINGS,
-  PHONE_FRAMINGS,
-  cardTop,
+  PHONE_BOXES,
   fitOf,
   moveTo,
+  onPhone,
   setFraming,
   setKeyboard,
   transformFor,
@@ -206,14 +206,14 @@ describe("the framings of the camera map", () => {
     expect(card.right).toBeLessThanOrEqual(DESKTOP.width);
     expect(card.top).toBeGreaterThanOrEqual(0);
     expect(card.bottom).toBeLessThanOrEqual(DESKTOP.height);
-    const phone = { width: 390, height: 290 } as const;
+    const phone = fitOf(PHONE);
     for (const [name, rect] of Object.entries(rects)) {
       if (name.startsWith("balloon")) continue;
       const seen = onScreen("LOCK", PHONE, rect);
       expect(seen.left, `phone ${name}`).toBeGreaterThanOrEqual(0);
       expect(seen.top, `phone ${name}`).toBeGreaterThanOrEqual(0);
-      expect(seen.right, `phone ${name}`).toBeLessThanOrEqual(phone.width);
-      expect(seen.bottom, `phone ${name}`).toBeLessThanOrEqual(phone.height);
+      expect(seen.right, `phone ${name}`).toBeLessThanOrEqual(phone.w);
+      expect(seen.bottom, `phone ${name}`).toBeLessThanOrEqual(phone.h);
     }
   });
 
@@ -274,7 +274,7 @@ describe("sheets 2 and 3 on the table", () => {
     for (const sheet of [top, under]) {
       expect(overlaps(sheet, DETAIL_OFF)).toBe(false);
       expect(overlaps(sheet, seen(FRAMINGS.TABLE, 1440, 900))).toBe(false);
-      expect(overlaps(sheet, seen(PHONE_FRAMINGS.TABLE, 390, 290))).toBe(false);
+      expect(overlaps(sheet, PHONE_BOXES.TABLE)).toBe(false);
       expect(overlaps(sheet, seen(FRAMINGS.OFF, 1440, 900))).toBe(false);
     }
   });
@@ -314,27 +314,23 @@ describe("fitOf", () => {
     }
   });
 
-  it("makes a phone's window as wide as the phone and 290 high", () => {
-    expect(fitOf(PHONE)).toEqual({
-      phone: true,
-      fit: 1,
-      x: 0,
-      y: 0,
-      w: 390,
-      h: 290,
-    });
-    const narrow = fitOf({ width: 360, height: 640 });
-    expect(narrow.fit).toBeCloseTo(360 / 390, 9);
-    expect(narrow.x).toBeCloseTo(0, 9);
-    const wide = fitOf({ width: 430, height: 932 });
-    expect(wide.fit).toBe(1.0206);
-    expect(wide.x).toBeCloseTo((430 - 390 * 1.0206) / 2, 9);
-    expect([wide.w, wide.h]).toEqual([430, 290]);
+  it("gives a phone's drawing a third of the screen, less on a narrow one, and the left side of a phone held flat", () => {
+    const at = (width: number, height: number) => fitOf({ width, height });
+    const top = { phone: true, fit: 1, x: 0, y: 0 };
+    expect(at(390, 844)).toEqual({ ...top, w: 390, h: 262 });
+    expect(at(390, 664)).toEqual({ ...top, w: 390, h: 206 });
+    expect(at(360, 640)).toEqual({ ...top, w: 360, h: 198 });
+    expect(at(430, 932)).toEqual({ ...top, w: 430, h: 289 });
+    expect(at(320, 900)).toEqual({ ...top, w: 320, h: 218 });
+    expect(at(844, 390)).toEqual({ ...top, w: 338, h: 390 });
+    expect(at(667, 375)).toEqual({ ...top, w: 267, h: 375 });
   });
 
-  it("turns phone at 699 and desktop at 700", () => {
-    expect(fitOf({ width: 699, height: 900 }).phone).toBe(true);
-    expect(fitOf({ width: 700, height: 900 }).phone).toBe(false);
+  it("is a phone below 700 wide or 500 high", () => {
+    expect(onPhone({ width: 699, height: 900 })).toBe(true);
+    expect(onPhone({ width: 700, height: 900 })).toBe(false);
+    expect(onPhone({ width: 844, height: 499 })).toBe(true);
+    expect(onPhone({ width: 844, height: 500 })).toBe(false);
   });
 });
 
@@ -377,79 +373,77 @@ describe("a viewport that is not 1440 × 900", () => {
 });
 
 describe("the phone's cameras", () => {
-  it("are P's CAM table at s0 = 0.42", () => {
-    const s0 = 0.42;
-    expect(PHONE_FRAMINGS.A.s).toBe(s0);
-    expect(PHONE_FRAMINGS.A.x).toBeCloseTo(760 - 215 / s0, 9);
-    expect(PHONE_FRAMINGS.A.y).toBeCloseTo(582 - 150 / s0, 9);
-    expect(PHONE_FRAMINGS.A.x).toBeCloseTo(248.1, 1);
-    expect(PHONE_FRAMINGS.A.y).toBeCloseTo(224.86, 2);
-    expect(PHONE_FRAMINGS.C.s).toBe(s0);
-    expect(PHONE_FRAMINGS.C.x).toBeCloseTo(760 - 195 / s0, 9);
-    expect(PHONE_FRAMINGS.C.y).toBeCloseTo(1110 - 170 / s0, 9);
-    expect(PHONE_FRAMINGS.C.x).toBeCloseTo(295.71, 2);
-    expect(PHONE_FRAMINGS.C.y).toBeCloseTo(705.24, 2);
-    expect(PHONE_FRAMINGS.B.s).toBe(s0);
-    expect(PHONE_FRAMINGS.B.x).toBeCloseTo(760 - 120 / s0, 9);
-    expect(PHONE_FRAMINGS.B.y).toBeCloseTo(900 - 150 / s0, 9);
-    expect(PHONE_FRAMINGS.B.x).toBeCloseTo(474.29, 2);
-    expect(PHONE_FRAMINGS.B.y).toBeCloseTo(542.86, 2);
-    expect(PHONE_FRAMINGS.WHOLE.s).toBeCloseTo(390 / 2800, 9);
-    expect(PHONE_FRAMINGS.WHOLE.s).toBeCloseTo(0.1393, 4);
-    expect([PHONE_FRAMINGS.WHOLE.x, PHONE_FRAMINGS.WHOLE.y]).toEqual([0, -40]);
+  const PHONES: Viewport[] = [
+    { width: 320, height: 568 },
+    { width: 360, height: 640 },
+    { width: 390, height: 664 },
+    { width: 390, height: 844 },
+    { width: 430, height: 932 },
+    { width: 699, height: 1000 },
+    { width: 667, height: 375 },
+    { width: 844, height: 390 },
+    { width: 932, height: 430 },
+  ];
+
+  function whole(
+    framing: Framing,
+    rects: Record<string, { x: number; y: number; w: number; h: number }>,
+  ): void {
+    for (const viewport of PHONES) {
+      const { w, h } = fitOf(viewport);
+      for (const [name, rect] of Object.entries(rects)) {
+        const at = onScreen(framing, viewport, rect);
+        const label = `${name} at ${framing}, ${viewport.width} × ${viewport.height}`;
+        expect(at.left, label).toBeGreaterThanOrEqual(-0.01);
+        expect(at.top, label).toBeGreaterThanOrEqual(-0.01);
+        expect(at.right, label).toBeLessThanOrEqual(w + 0.01);
+        expect(at.bottom, label).toBeLessThanOrEqual(h + 0.01);
+      }
+    }
+  }
+
+  it("show each framing's box whole in the window of every phone, upright and flat", () => {
+    for (const framing of ALL) whole(framing, { box: PHONE_BOXES[framing] });
   });
 
-  it("put the pawl, the hub and the cut line where P's script puts them in the 390 × 290 window", () => {
-    const at = (framing: Framing, x: number, y: number) => {
-      const { x: tx, y: ty, s } = pose(transformFor(framing, PHONE));
-      return [x * s + tx, y * s + ty];
-    };
-    expect(at("A", 760, 582)).toEqual([
-      expect.closeTo(215, 3),
-      expect.closeTo(150, 3),
-    ]);
-    expect(at("B", 760, 900)).toEqual([
-      expect.closeTo(120, 3),
-      expect.closeTo(150, 3),
-    ]);
-    expect(at("C", 760, 1110)).toEqual([
-      expect.closeTo(195, 3),
-      expect.closeTo(170, 3),
-    ]);
-    expect(at("A2", 760, 582)).toEqual([
-      expect.closeTo(215, 3),
-      expect.closeTo(150, 3),
-    ]);
-    expect(PHONE_FRAMINGS.A2.s).toBe(0.5);
-  });
-
-  it("fits the whole sheet in the window at 390 and at a wider phone", () => {
-    for (const width of [360, 390, 430, 699]) {
-      const viewport = { width, height: 900 };
-      const { h } = fitOf(viewport);
-      const sheet = onScreen("WHOLE", viewport, {
-        x: 0,
-        y: 0,
-        w: 2800,
-        h: 2000,
-      });
-      expect(sheet.left, String(width)).toBeGreaterThanOrEqual(-0.001);
-      expect(sheet.right, String(width)).toBeLessThanOrEqual(width + 0.001);
-      expect(sheet.top, String(width)).toBeGreaterThanOrEqual(0);
-      expect(sheet.bottom, String(width)).toBeLessThanOrEqual(h);
+  it("put the box in the middle across, at the top of an upright phone and in the middle of a flat one", () => {
+    for (const viewport of PHONES) {
+      const { w, h } = fitOf(viewport);
+      const at = onScreen("A", viewport, PHONE_BOXES.A);
+      expect((at.left + at.right) / 2).toBeCloseTo(w / 2, 3);
+      if (viewport.width > viewport.height) {
+        expect((at.top + at.bottom) / 2).toBeCloseTo(h / 2, 3);
+      } else {
+        expect(at.top).toBeCloseTo(0, 3);
+      }
     }
   });
 
-  it("keeps the pawl in the window on a phone of any width", () => {
-    for (const width of [320, 360, 390, 430, 699]) {
-      const viewport = { width, height: 900 };
-      const { h } = fitOf(viewport);
-      const tip = onScreen("A", viewport, { x: 760, y: 582, w: 0, h: 0 });
-      expect(tip.left, String(width)).toBeGreaterThan(0);
-      expect(tip.left, String(width)).toBeLessThan(width);
-      expect(tip.top, String(width)).toBeGreaterThan(0);
-      expect(tip.top, String(width)).toBeLessThan(h);
+  it("never cut the pawl, down or lifted, nor a balloon over it, at any step of the flow", () => {
+    const r = CALLOUT.balloonR;
+    const pawl = { x: 720, y: 360, w: 320, h: 235 };
+    const balloons = Object.fromEntries(
+      ITEM_BALLOONS.filter((each) => each.at.x > 700 && each.at.y < 500).map(
+        ({ item, at }) => [
+          `balloon ${item}`,
+          { x: at.x - r, y: at.y - r, w: 2 * r, h: 2 * r },
+        ],
+      ),
+    );
+    expect(Object.keys(balloons)).toContain("balloon 8");
+    for (const framing of ["A", "A2", "B", "LOCK"] as const) {
+      whole(framing, { pawl, ...balloons });
     }
+  });
+
+  it("show the whole sheet when the window pulls out", () => {
+    whole("WHOLE", { sheet: { x: 0, y: 0, w: 2800, h: 2000 } });
+  });
+
+  it("show the revision table whole, and the notes large enough to read", () => {
+    whole("TABLE", { table: REVISIONS });
+    expect(pose(transformFor("TABLE", PHONE)).s).toBeGreaterThan(0.75);
+    expect(pose(transformFor("N", PHONE)).s).toBeGreaterThan(0.75);
   });
 
   it("answers for every framing", () => {
@@ -530,9 +524,9 @@ describe("moveTo", () => {
     expect(moves).toHaveLength(1);
     const [only] = moves;
     expect(only!.keyframes).toEqual([
-      { transform: transformFor("A", DESKTOP) },
-      { transform: transformFor("B", DESKTOP) },
+      { transform: transformFor("A", DESKTOP), offset: 0 },
     ]);
+    expect(document.documentElement.dataset.framing).toBe("B");
     expect(only!.options).toEqual({
       delay: 0,
       duration: 560,
@@ -552,6 +546,7 @@ describe("moveTo", () => {
     });
     expect(moves[0]!.keyframes[0]).toEqual({
       transform: transformFor("A", DESKTOP),
+      offset: 0,
     });
   });
 
@@ -633,8 +628,7 @@ describe("moveTo", () => {
     const { layer, moves } = stage();
     moveTo(layer, "A", "C", PHONE);
     expect(moves[0]!.keyframes).toEqual([
-      { transform: "translate(-104.2px, -94.44px) scale(0.42)" },
-      { transform: "translate(-124.2px, -296.2px) scale(0.42)" },
+      { transform: transformFor("A", PHONE), offset: 0 },
     ]);
   });
 
@@ -676,9 +670,10 @@ describe("moveTo", () => {
     moveTo(layer, "A", "B", DESKTOP);
     setComputed("matrix(0.86, 0, 0, 0.86, -600, -300)");
     expect(moveTo(layer, "B", "B", DESKTOP)).not.toBeNull();
-    expect(calls).toEqual(["animate", "read", "commit", "cancel", "animate"]);
+    expect(calls).toEqual(["animate", "read", "cancel", "animate"]);
     expect(moves[1]!.keyframes[0]).toEqual({
       transform: "matrix(0.86, 0, 0, 0.86, -600, -300)",
+      offset: 0,
     });
   });
 
@@ -688,21 +683,22 @@ describe("moveTo", () => {
     moveTo(layer, "A2", "B", DESKTOP);
     expect(moves[1]!.keyframes[0]).toEqual({
       transform: transformFor("A2", DESKTOP),
+      offset: 0,
     });
   });
 });
 
 describe("an interrupted move", () => {
-  it("reads the computed transform, then commits it, then cancels, then starts from it", () => {
+  it("reads the computed transform, then cancels, then starts from it, and writes no inline pose", () => {
     const { layer, moves, calls, setComputed } = stage();
     moveTo(layer, "A", "A2", DESKTOP);
     setComputed("matrix(0.93, 0, 0, 0.93, -700.5, -30.25)");
     moveTo(layer, "A2", "WHOLE", DESKTOP);
-    expect(calls).toEqual(["animate", "read", "commit", "cancel", "animate"]);
+    expect(calls).toEqual(["animate", "read", "cancel", "animate"]);
     expect(moves[1]!.keyframes).toEqual([
-      { transform: "matrix(0.93, 0, 0, 0.93, -700.5, -30.25)" },
-      { transform: transformFor("WHOLE", DESKTOP) },
+      { transform: "matrix(0.93, 0, 0, 0.93, -700.5, -30.25)", offset: 0 },
     ]);
+    expect(document.documentElement.dataset.framing).toBe("WHOLE");
     expect(moves[1]!.options.duration).toBe(700);
   });
 
@@ -715,8 +711,8 @@ describe("an interrupted move", () => {
     moveTo(layer, "B", "A", DESKTOP);
     expect(moves[2]!.keyframes[0]).toEqual({
       transform: "matrix(0.88, 0, 0, 0.88, -640, -300)",
+      offset: 0,
     });
-    expect(calls.filter((call) => call === "commit")).toHaveLength(2);
     expect(calls.filter((call) => call === "cancel")).toHaveLength(2);
   });
 
@@ -738,6 +734,7 @@ describe("an interrupted move", () => {
     moveTo(layer, "A2", "B", DESKTOP);
     expect(moves[1]!.keyframes[0]).toEqual({
       transform: transformFor("A2", DESKTOP),
+      offset: 0,
     });
   });
 
@@ -745,18 +742,6 @@ describe("an interrupted move", () => {
     const { layer, calls } = stage();
     moveTo(layer, "A", "B", DESKTOP);
     expect(calls).toEqual(["animate"]);
-  });
-
-  it("still cancels and starts from the pose it read when the browser says the layer is not rendered", () => {
-    const { layer, moves, calls, setComputed, unrender } = stage();
-    moveTo(layer, "A", "A2", DESKTOP);
-    setComputed("matrix(0.93, 0, 0, 0.93, -700.5, -30.25)");
-    unrender();
-    expect(() => moveTo(layer, "A2", "WHOLE", DESKTOP)).not.toThrow();
-    expect(calls).toEqual(["animate", "read", "commit", "cancel", "animate"]);
-    expect(moves[1]!.keyframes[0]).toEqual({
-      transform: "matrix(0.93, 0, 0, 0.93, -700.5, -30.25)",
-    });
   });
 });
 
@@ -801,10 +786,11 @@ describe("the first paint", () => {
       expect(declared(block, "world-s"), name).toBeCloseTo(desk.s, 6);
       expect(declared(block, "world-x"), name).toBeCloseTo(desk.x, 6);
       expect(declared(block, "world-y"), name).toBeCloseTo(desk.y, 6);
-      const phone = pose(transformFor(name, PHONE));
-      expect(declared(block, "phone-s"), name).toBeCloseTo(phone.s, 6);
-      expect(declared(block, "phone-x"), name).toBeCloseTo(phone.x, 6);
-      expect(declared(block, "phone-y"), name).toBeCloseTo(phone.y, 6);
+      for (const key of ["x", "y", "w", "h"] as const) {
+        expect(declared(block, `phone-${key}`), name).toBe(
+          PHONE_BOXES[name][key],
+        );
+      }
     }
   });
 
@@ -823,16 +809,19 @@ describe("the first paint", () => {
       flat.indexOf("[data-world] { transform-origin: 0 0;"),
     ).toBeGreaterThan(-1);
     expect(flat.indexOf("[data-world] { transform-origin: 0 0;")).toBeLessThan(
-      flat.indexOf("@media (width < 700px)"),
+      flat.indexOf(
+        "@media (width < 700px), (height < 500px)",
+        flat.indexOf("[data-world] { transform-origin: 0 0;"),
+      ),
     );
   });
 
-  it("frames the phone's window below 700 px with the phone's poses, on the sheet and not the world", () => {
+  it("frames the phone's window with the phone's poses, on the sheet and not the world", () => {
     expect(flat).toMatch(
-      /@media \(width < 700px\) \{[^@]*\[data-world\] \{ transform: none; \}/,
+      /@media \(width < 700px\), \(height < 500px\) \{[^@]*\[data-world\] \{ transform: none; \}/,
     );
     expect(flat).toMatch(
-      /@media \(width < 700px\) \{[^@]*\[data-sheet\] \{[^}]*touch-action: none;[^}]*var\(--phone-s\)/,
+      /@media \(width < 700px\), \(height < 500px\) \{[^@]*\[data-sheet\] \{[^}]*touch-action: none;[^}]*var\(--phone-s\)/,
     );
     expect(flat).toMatch(
       /\[data-world\] \{[^}]*transform-origin: 0 0;[^}]*var\(--world-s\)/,
@@ -865,6 +854,7 @@ describe("FIT_SCRIPT", () => {
     );
     return {
       fit: () => properties.get("--fit"),
+      win: () => [properties.get("--win-w"), properties.get("--win-h")],
       phone: () => attributes.has("data-phone"),
       resize: (w: number, h: number) => {
         view.innerWidth = w;
@@ -905,11 +895,16 @@ describe("FIT_SCRIPT", () => {
       [430, 932],
       [390, 844],
       [360, 640],
+      [844, 390],
+      [559, 420],
+      [560, 420],
+      [1440, 499],
     ] as const) {
       const ran = run(width, height);
-      const { fit, phone } = fitOf({ width, height });
+      const { fit, phone, w, h } = fitOf({ width, height });
       expect(ran.fit(), `${width} × ${height}`).toBe(String(fit));
       expect(ran.phone(), `${width} × ${height}`).toBe(phone);
+      if (phone) expect(ran.win()).toEqual([String(w), String(h)]);
     }
   });
 
@@ -917,7 +912,7 @@ describe("FIT_SCRIPT", () => {
     const ran = run(1440, 900);
     expect([ran.fit(), ran.phone()]).toEqual(["1", false]);
     ran.resize(360, 640);
-    expect([ran.fit(), ran.phone()]).toEqual([String(360 / 390), true]);
+    expect([ran.fit(), ran.phone()]).toEqual(["1", true]);
     ran.resize(1280, 720);
     expect([ran.fit(), ran.phone()]).toEqual(["0.8", false]);
   });
@@ -966,8 +961,6 @@ function phoneStage() {
   layer.setAttribute("data-world", "");
   const sheet = make("sheet", layer);
   sheet.setAttribute("data-sheet", "");
-  const curtain = make("curtain", layer);
-  curtain.setAttribute("data-curtain", "");
   const a = make("card A", layer);
   a.setAttribute("data-detail", "A");
   const b = make("card B", layer);
@@ -980,7 +973,6 @@ function phoneStage() {
     calls,
     layer,
     sheet,
-    curtain,
     a,
     b,
     still: (el: Element, value: string) => computed.set(el, value),
@@ -989,36 +981,17 @@ function phoneStage() {
 }
 
 describe("where a phone's card sits", () => {
-  it("is 290 under the window, 200 for the code views and 340 for the hand-off and the release", () => {
-    expect(
-      Object.fromEntries(ALL.map((name) => [name, cardTop(name)])),
-    ).toEqual({
-      WHOLE: 340,
-      A: 290,
-      A2: 200,
-      B: 290,
-      LOCK: 290,
-      C: 290,
-      N: 290,
-      OFF: 290,
-      TABLE: 290,
-      SHEET: 290,
-      MAIN: 290,
-      D: 290,
-      X: 290,
-      PARTS: 290,
-      OVERVIEW: 290,
-    });
-  });
-
-  it("is the stylesheet's --card-y for each framing, so a page with no script puts it there", () => {
+  it("starts where the drawing's window ends, at every framing, from the stylesheet alone", () => {
+    expect(flat).toContain("--card-y: calc(var(--win-h) * 1px);");
+    expect(flat).toContain(
+      "--card-x: calc(var(--win-w) * 1px); --card-y: 0px;",
+    );
     for (const name of ALL) {
       const block = new RegExp(
         `html\\[data-framing="${name}"\\] \\{([^}]*)\\}`,
       ).exec(flat)![1]!;
-      expect(block, name).toContain(`--card-y: ${cardTop(name)}px;`);
+      expect(block, name).not.toContain("--card");
     }
-    expect(flat).toMatch(/:root \{ --fit: 1; --card-y: 290px; \}/);
   });
 
   it("shows the active detail alone, by the framing the document names", () => {
@@ -1037,7 +1010,7 @@ describe("where a phone's card sits", () => {
     shown("TABLE", ["TABLE"]);
     shown("SHEET", ["SHEET"]);
     expect(flat).toMatch(
-      /@media \(width < 700px\) \{ \[data-detail\] \{ display: none; \}/,
+      /@media \(width < 700px\), \(height < 500px\) \{ \[data-detail\] \{ display: none; \}/,
     );
   });
 });
@@ -1049,71 +1022,19 @@ describe("a phone's camera", () => {
     expect(stage.of("world")).toEqual([]);
     expect(stage.of("sheet")).toHaveLength(1);
     expect(stage.of("sheet")[0]!.keyframes).toEqual([
-      { transform: transformFor("A", PHONE) },
-      { transform: transformFor("C", PHONE) },
+      { transform: transformFor("A", PHONE), offset: 0 },
     ]);
+    expect(document.documentElement.dataset.framing).toBe("C");
   });
 
-  it("raises the card 290 to 200 with the push-in, on the camera's own duration and ease", () => {
+  it("leaves every card where it is, whatever the framing", () => {
     const stage = phoneStage();
-    moveTo(stage.layer, "A", "A2", PHONE);
-    const [card] = stage.of("card A");
-    expect(card!.keyframes).toEqual([
-      { transform: "translateY(90px)" },
-      { transform: "translateY(0px)" },
-    ]);
-    expect(card!.options.duration).toBe(640);
-    expect(card!.options.easing).toBe(EASE.draft);
-    expect(stage.of("sheet")[0]!.options.duration).toBe(640);
-  });
-
-  it("drops it back with the pull-back", () => {
-    const stage = phoneStage();
-    moveTo(stage.layer, "A2", "A", PHONE);
-    expect(stage.of("card A")[0]!.keyframes[0]).toEqual({
-      transform: "translateY(-90px)",
-    });
-    expect(stage.of("card A")[0]!.options.duration).toBe(560);
-  });
-
-  it("drops it to 340 as the window pulls out to the whole sheet, after the same delay", () => {
-    const stage = phoneStage();
-    moveTo(stage.layer, "A", "WHOLE", PHONE, 120);
-    const [card] = stage.of("card A");
-    expect(card!.keyframes[0]).toEqual({ transform: "translateY(-50px)" });
-    expect(card!.options).toMatchObject({
-      delay: 120,
-      duration: 700,
-      fill: "backwards",
-    });
-    expect(stage.of("sheet")[0]!.options.delay).toBe(120);
-  });
-
-  it("raises it again from 340 when the sheet is mended", () => {
-    const stage = phoneStage();
-    moveTo(stage.layer, "WHOLE", "A", PHONE);
-    expect(stage.of("card A")[0]!.keyframes[0]).toEqual({
-      transform: "translateY(50px)",
-    });
-  });
-
-  it("leaves a card where it is when the camera moves and the card does not", () => {
-    const stage = phoneStage();
-    moveTo(stage.layer, "A", "B", PHONE);
-    moveTo(stage.layer, "B", "C", PHONE);
+    for (const to of ["A2", "WHOLE", "A", "B", "LOCK", "C"] as const) {
+      const from = document.documentElement.dataset.framing as Framing;
+      moveTo(stage.layer, from ?? "A", to, PHONE);
+    }
     expect(stage.of("card A")).toEqual([]);
     expect(stage.of("card B")).toEqual([]);
-  });
-
-  it("starts an interrupted card from where it is on the glass", () => {
-    const stage = phoneStage();
-    moveTo(stage.layer, "A", "A2", PHONE);
-    stage.still(stage.a, "matrix(1, 0, 0, 1, 0, 40)");
-    stage.still(stage.sheet, "matrix(1, 0, 0, 1, 0, 0)");
-    moveTo(stage.layer, "A2", "A", PHONE);
-    const [first, second] = stage.of("card A");
-    expect(first!.cancelled).toBe(true);
-    expect(second!.keyframes[0]).toEqual({ transform: "translateY(-50px)" });
   });
 
   it("asks the desktop's layer for the move and leaves the cards alone", () => {
@@ -1124,129 +1045,78 @@ describe("a phone's camera", () => {
     expect(stage.of("card A")).toEqual([]);
   });
 
-  it("gives the sheet back to the stylesheet when the move lands, and stops a card's glide on setFraming", () => {
+  it("gives the sheet back to the stylesheet when the move lands", () => {
     const stage = phoneStage();
     moveTo(stage.layer, "A", "A2", PHONE);
     stage.sheet.style.transform = "matrix(1, 0, 0, 1, 0, 0)";
     setFraming(stage.layer, "A2");
     expect(stage.sheet.style.transform).toBe("");
-    expect(stage.of("card A")[0]!.cancelled).toBe(true);
     expect(stage.of("sheet")[0]!.cancelled).toBe(true);
   });
 });
 
 describe("the keyboard", () => {
-  const KEYBOARD: Viewport = { width: 390, height: 844, keyboard: true };
+  const UP = { covered: 336, pan: 0 };
+  const root = document.documentElement;
 
-  it("lifts the pose 90 px, so the pawl stays in a window 120 high, on a phone only", () => {
-    const shut = pose(transformFor("A", PHONE));
-    const open = pose(transformFor("A", KEYBOARD));
-    expect(open.x).toBe(shut.x);
-    expect(open.s).toBe(shut.s);
-    expect(open.y).toBeCloseTo(shut.y - 90, 6);
-    const tip = (at: { y: number; s: number }) => at.y + PAWL_TIP.y * at.s;
-    expect(tip(shut)).toBeCloseTo(150, 6);
-    expect(tip(open)).toBeGreaterThan(0);
-    expect(tip(open)).toBeLessThan(120);
-    const narrow = pose(transformFor("A", { ...KEYBOARD, width: 360 }));
-    const narrowShut = pose(transformFor("A", { width: 360, height: 640 }));
-    expect(narrow.y).toBeCloseTo(narrowShut.y - 90 * (360 / 390), 6);
-    expect(transformFor("A", { ...DESKTOP, keyboard: true })).toBe(
-      transformFor("A", DESKTOP),
-    );
-  });
-
-  it("shrinks the window to 120 in 200 ms on ease/out, by the sheet and a curtain, and moves no card", () => {
+  it("leaves the drawing where it is and slides the cards over it, in 200 ms on ease/out", () => {
     const stage = phoneStage();
     setFraming(stage.layer, "A");
-    stage.runs.length = 0;
-    setKeyboard(stage.layer, true, PHONE);
-    expect(document.documentElement).toHaveAttribute("data-keyboard");
-    const [sheet] = stage.of("sheet");
-    expect(sheet!.keyframes).toEqual([
-      { transform: transformFor("A", PHONE) },
-      { transform: transformFor("A", { ...PHONE, keyboard: true }) },
-    ]);
-    expect(sheet!.options).toMatchObject({
-      delay: 0,
-      duration: 200,
-      easing: EASE.out,
-    });
-    const [curtain] = stage.of("curtain");
-    expect(curtain!.keyframes).toEqual([
-      { transform: "translateY(170px)" },
-      { transform: "translateY(0px)" },
-    ]);
-    expect(curtain!.options).toMatchObject({ duration: 200, easing: EASE.out });
-    expect(stage.of("card A")).toEqual([]);
-    expect(stage.of("card B")).toEqual([]);
-    expect(stage.of("world")).toEqual([]);
+    setKeyboard(stage.layer, UP, PHONE);
+    expect(root).toHaveAttribute("data-keyboard");
+    expect(root.style.getPropertyValue("--kb")).toBe("336px");
+    expect(stage.of("sheet")).toEqual([]);
+    for (const name of ["card A", "card B"]) {
+      const [card] = stage.of(name);
+      expect(card!.keyframes).toEqual([
+        { transform: "translateY(174px)", offset: 0 },
+      ]);
+      expect(card!.options).toMatchObject({
+        delay: 0,
+        duration: 200,
+        easing: EASE.out,
+      });
+    }
   });
 
   it("gives the window back when the keyboard goes", () => {
     const stage = phoneStage();
-    setFraming(stage.layer, "B");
-    setKeyboard(stage.layer, true, PHONE);
+    setKeyboard(stage.layer, UP, PHONE);
     stage.runs.length = 0;
-    setKeyboard(stage.layer, false, PHONE);
-    expect(document.documentElement).not.toHaveAttribute("data-keyboard");
-    expect(stage.of("sheet")[0]!.keyframes).toEqual([
-      { transform: transformFor("B", { ...PHONE, keyboard: true }) },
-      { transform: transformFor("B", PHONE) },
-    ]);
-    expect(stage.of("curtain")[0]!.keyframes).toEqual([
-      { transform: "translateY(0px)" },
-      { transform: "translateY(170px)" },
+    setKeyboard(stage.layer, null, PHONE);
+    expect(root).not.toHaveAttribute("data-keyboard");
+    expect(root.style.getPropertyValue("--kb")).toBe("0px");
+    expect(stage.of("card A")[0]!.keyframes).toEqual([
+      { transform: "translateY(-174px)", offset: 0 },
     ]);
   });
 
-  it("does nothing twice, and nothing at all on a desktop", () => {
+  it("follows a keyboard that changes its height and a view the browser pans, with no second slide", () => {
     const stage = phoneStage();
-    setKeyboard(stage.layer, true, PHONE);
+    setKeyboard(stage.layer, UP, PHONE);
     stage.runs.length = 0;
-    setKeyboard(stage.layer, true, PHONE);
+    setKeyboard(stage.layer, { covered: 200, pan: 120 }, PHONE);
+    expect(root.style.getPropertyValue("--kb")).toBe("200px");
+    expect(root.style.getPropertyValue("--pan")).toBe("120px");
     expect(stage.runs).toEqual([]);
-    document.documentElement.removeAttribute("data-keyboard");
-    setKeyboard(stage.layer, true, DESKTOP);
-    expect(document.documentElement).not.toHaveAttribute("data-keyboard");
-    expect(stage.runs).toEqual([]);
+    setKeyboard(stage.layer, null, PHONE);
   });
 
-  it("takes a move that is running from where it is, and lands it on the lifted pose", () => {
+  it("moves no card on a phone held flat, and does nothing at all on a desktop", () => {
     const stage = phoneStage();
-    moveTo(stage.layer, "A", "A2", PHONE);
-    stage.still(stage.sheet, "matrix(0.45, 0, 0, 0.45, -10, -20)");
-    stage.runs.length = 0;
-    setKeyboard(stage.layer, true, PHONE);
-    expect(stage.calls).toContain("commit sheet");
-    expect(stage.of("sheet")[0]!.keyframes).toEqual([
-      { transform: "matrix(0.45, 0, 0, 0.45, -10, -20)" },
-      { transform: transformFor("A2", { ...PHONE, keyboard: true }) },
-    ]);
+    setKeyboard(stage.layer, UP, { width: 844, height: 390 });
+    expect(root).toHaveAttribute("data-keyboard");
+    expect(stage.runs).toEqual([]);
+    setKeyboard(stage.layer, null, { width: 844, height: 390 });
+    setKeyboard(stage.layer, UP, DESKTOP);
+    expect(root).not.toHaveAttribute("data-keyboard");
+    expect(root.style.getPropertyValue("--kb")).toBe("0px");
+    expect(stage.runs).toEqual([]);
   });
 
-  it("keeps the lifted pose in the stylesheet for the page that has no script", () => {
+  it("leaves 88 px of drawing over the card, and never puts the card's top off a panned view", () => {
     expect(flat).toMatch(
-      /html\[data-keyboard\] \{ --kb-y: calc\(-90px \* var\(--fit\)\); \}/,
+      /html\[data-keyboard\] \{ --card-y: max\( ?calc\(min\(var\(--win-h\), 88\) \* 1px\), var\(--pan\) ?\); \}/,
     );
-    expect(flat).toMatch(
-      /var\(--phone-y\) \* var\(--fit\) \+ var\(--kb-y, 0px\)/,
-    );
-    expect(flat).toMatch(/\[data-curtain\] \{[^}]*translateY\(170px\)/);
-    expect(flat).toMatch(
-      /html\[data-keyboard\] \[data-curtain\] \{[^}]*translateY\(0px\)/,
-    );
-  });
-});
-
-describe("the phone's table", () => {
-  it("shows the revision table whole in the 290-high window, large enough to read", () => {
-    const table = onScreen("TABLE", PHONE, REVISIONS);
-    expect(table.left).toBeGreaterThanOrEqual(0);
-    expect(table.top).toBeGreaterThanOrEqual(0);
-    expect(table.right).toBeLessThanOrEqual(390);
-    expect(table.bottom).toBeLessThanOrEqual(290);
-    expect(PHONE_FRAMINGS.TABLE.s).toBe(0.9);
-    expect((table.left + table.right) / 2).toBeCloseTo(195, 6);
   });
 });

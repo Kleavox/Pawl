@@ -76,7 +76,7 @@ import { World, type WorldProps } from "./World";
 const TITLE = {
   client: "WIKI",
   holder: "ada",
-  session: "ENGAGED · 7 DAYS",
+  session: "OPEN · 7 DAYS",
   rev: "D · 3ff810f",
 };
 
@@ -1767,41 +1767,29 @@ function eased(css: string): (x: number) => number {
 describe("the Worker's pages, where the pawl moves in CSS", () => {
   const theme = readFileSync(resolve(process.cwd(), "src/theme.css"), "utf8");
   const turn = (name: string): number =>
-    Number(new RegExp(`--turn-${name}:\\s*([\\d.]+)deg`, "u").exec(theme)![1]);
+    Number(
+      new RegExp(`--turn-${name}:\\s*(-?[\\d.]+)deg`, "u").exec(theme)![1],
+    );
   const span = (x: number): number => Math.min(1, Math.max(0, x));
 
-  it("states the wheel's give and the overtravel the geometry needs, rounded up", () => {
-    let most = 0;
-    for (let lift = 0.01; lift <= turn("hold"); lift += 0.01) {
-      most = Math.max(most, yieldAt(lift) / lift);
-    }
-    expect(turn("yield")).toBeGreaterThanOrEqual(turn("hold") * most);
-    expect(turn("yield")).toBeCloseTo(turn("hold") * most, 2);
+  it("states the lift and the overtravel the geometry needs, rounded up", () => {
+    expect(turn("open")).toBe(RELEASE_LIFT);
     expect(turn("drop")).toBeGreaterThanOrEqual(dropAt());
     expect(turn("drop")).toBeCloseTo(dropAt(), 2);
   });
 
-  it("asks: the pawl is tried and the wheel gives under it, never cutting a tooth", () => {
-    const out = eased(EASE.out);
-    for (let t = 0; t <= DUR.pawl; t += 1) {
-      const half = t / DUR.pawl < 0.5;
-      const local = half ? (2 * t) / DUR.pawl : 2 - (2 * t) / DUR.pawl;
-      const share = half ? out(span(local)) : 1 - out(span(1 - local));
-      const lift = turn("hold") * share;
-      const wheel = 45 + turn("yield") * share;
-      expect(overlap(wheel, lift), `at ${t}`).toBeLessThanOrEqual(0.25);
-    }
+  it("asks: the open pawl dips and stays clear of every tooth", () => {
+    expect(turn("dip")).toBeLessThan(0);
+    expect(RELEASE_LIFT + turn("dip")).toBeGreaterThan(NOSE_CLEAR);
   });
 
-  it("lets go: the pawl clears before the wheel runs back, never cutting a tooth", () => {
-    const out = eased(EASE.out);
-    const free = eased(EASE.free);
-    const end = DUR.tick + DUR.coast;
-    for (let t = 0; t <= end; t += 2) {
-      const lift = 24 * out(span(t / DUR.pawl));
-      const coasted = free(span((t - DUR.tick) / DUR.coast));
-      const from = 45 + turn("drop");
-      const wheel = from + (-45 - from) * coasted;
+  it("closes: the pawl falls past a wheel that has run a little on, which then rolls back onto the nose, never cutting a tooth", () => {
+    const into = eased(EASE.in);
+    const end = DUR.pawl + DUR.tick;
+    for (let t = 0; t <= end; t += 1) {
+      const lift = turn("open") * (1 - into(span(t / DUR.pawl)));
+      const back = into(span((t - DUR.pawl) / DUR.tick));
+      const wheel = 45 + turn("drop") * (1 - back);
       expect(overlap(wheel, lift), `at ${t}`).toBeLessThanOrEqual(0.25);
     }
   });
@@ -2729,7 +2717,7 @@ describe("TitleBlock", () => {
     expect(cell("sheet")).toHaveTextContent("SHEET");
     expect(value("client")).toBe("WIKI");
     expect(value("holder")).toBe("ada");
-    expect(value("session")).toBe("ENGAGED · 7 DAYS");
+    expect(value("session")).toBe("OPEN · 7 DAYS");
     expect(value("scale")).toBe("1 : 1");
     expect(value("proj")).toBe("⊕◁");
     expect(value("privacy")).toBe("SHEET 2");
@@ -3112,12 +3100,11 @@ describe("the phone's window and card", () => {
     return render(<World {...props(over)}>{children}</World>).container;
   }
 
-  it("keeps the sheet, the curtain and the details side by side in the world, in that paint order", () => {
+  it("keeps the sheet and the details side by side in the world, in that paint order", () => {
     const root = whole({ details: <Detail at="A">a</Detail> }, <p>over</p>);
     const world = root.querySelector("[data-world]")!;
     expect([...world.children].map((el) => el.getAttributeNames()[0])).toEqual([
       "data-sheet",
-      "data-curtain",
       "data-details",
     ]);
   });
@@ -3137,22 +3124,15 @@ describe("the phone's window and card", () => {
     const root = whole();
     const sheet = root.querySelector("[data-sheet]")!;
     expect(sheet.className).toContain("contents");
-    expect(sheet.className).toContain("max-[700px]:absolute");
-    expect(sheet.className).toContain("max-[700px]:h-[2000px]");
-    expect(sheet.className).toContain("max-[700px]:w-[2800px]");
+    expect(sheet.className).toContain("phone:absolute");
+    expect(sheet.className).toContain("phone:h-[2000px]");
+    expect(sheet.className).toContain("phone:w-[2800px]");
     const world = root.querySelector("[data-world]")!;
-    expect(world.className).toContain("max-[700px]:h-dvh");
-    expect(world.className).toContain("max-[700px]:w-full");
+    expect(world.className).toContain("phone:h-dvh");
+    expect(world.className).toContain("phone:w-full");
     const details = root.querySelector("[data-details]")!;
-    expect(details.className).toContain("max-[700px]:contents");
+    expect(details.className).toContain("phone:contents");
     expect(details.className).toContain("pointer-events-none");
-  });
-
-  it("hides the curtain from the desktop and from assistive technology", () => {
-    const curtain = whole().querySelector("[data-curtain]")!;
-    expect(curtain).toHaveAttribute("aria-hidden", "true");
-    expect(curtain.className).toContain("hidden");
-    expect(curtain.className).toContain("max-[700px]:block");
   });
 
   it("makes each detail a card at the stylesheet's --card-y, with its label first", () => {
@@ -3171,9 +3151,11 @@ describe("the phone's window and card", () => {
     const label = (at: string) => {
       const card = root.querySelector(`[data-detail="${at}"]`)!;
       expect(card.firstElementChild).toHaveAttribute("data-part", "card-label");
-      expect(card.className).toContain("max-[700px]:fixed");
-      expect(card.className).toContain("max-[700px]:top-(--card-y)");
-      expect(card.className).toContain("max-[700px]:inset-x-[12px]");
+      expect(card.className).toContain("phone:fixed");
+      expect(card.className).toContain("phone:top-(--card-y)");
+      expect(card.className).toContain(
+        "phone:right-0 phone:bottom-0 phone:left-(--card-x)",
+      );
       return card.firstElementChild!.textContent;
     };
     expect(label("A")).toBe("DETAIL A · SIGN-IN");
@@ -3196,7 +3178,7 @@ describe("the phone's window and card", () => {
     expect(label.textContent).toBe("DETAIL A · SCALE 4 : 1");
     expect(label).toHaveAttribute("aria-hidden", "true");
     expect(label.className).toContain("hidden");
-    expect(label.className).toContain("max-[700px]:flex");
+    expect(label.className).toContain("phone:flex");
   });
 
   it("turns its four variables into top, left, width and height with classes the compiled stylesheet defines", () => {
@@ -3240,7 +3222,6 @@ describe("the phone's window and card", () => {
       <World {...props()} details={<Detail at="A">hello</Detail>} />,
     );
     expect(html).toContain("data-sheet");
-    expect(html).toContain('data-curtain=""');
     expect(html.indexOf("data-sheet")).toBeLessThan(
       html.indexOf("data-detail"),
     );
@@ -3256,12 +3237,12 @@ describe("the world's box", () => {
     expect(world.style.height).toBe("");
     expect(world.className).toContain("h-[2000px]");
     expect(world.className).toContain("w-[2800px]");
-    expect(world.className).toContain("max-[700px]:h-dvh");
-    expect(world.className).toContain("max-[700px]:w-full");
+    expect(world.className).toContain("phone:h-dvh");
+    expect(world.className).toContain("phone:w-full");
   });
 
   it("keeps a finger from panning the page over the sheet on a phone", () => {
     const svg = render(<World {...props()} />).container.querySelector("svg")!;
-    expect(svg.getAttribute("class")).toContain("max-[700px]:touch-none");
+    expect(svg.getAttribute("class")).toContain("phone:touch-none");
   });
 });

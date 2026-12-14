@@ -1169,7 +1169,7 @@ describe("consent", () => {
 
   it("puts the person and the days left of the session in the title block", async () => {
     const body = await (await signedInAuthorize("docs-access")).text();
-    expect(body).toContain("ENGAGED · 7 DAYS");
+    expect(body).toContain("OPEN · 7 DAYS");
   });
 
   it("signs the browser out and sends the person to sign in again for the app when they press Switch", async () => {
@@ -4400,7 +4400,7 @@ describe("signing out through Pawl", () => {
       expect(body).toMatch(
         /data-cell="holder"[\s\S]*?data-value=""[^>]*>owner</u,
       );
-      expect(body).toContain("ENGAGED · 7 DAYS");
+      expect(body).toContain("OPEN · 7 DAYS");
       const stay =
         /<a[^>]*href="([^"]*)"[^>]*>(?:(?!<\/a>).)*Stay signed in/u.exec(
           body,

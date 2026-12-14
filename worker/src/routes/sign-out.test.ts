@@ -847,14 +847,12 @@ describe("the question before a sign-out, asked of whoever holds the session", (
     const session = (body: string): string | undefined =>
       /data-cell="session"[\s\S]*?data-value=""[^>]*>([^<]*)</u.exec(body)?.[1];
     const { cookie, sessionId } = await signedIn();
-    expect(session(await (await asked(cookie)).text())).toBe(
-      "ENGAGED · 7 DAYS",
-    );
+    expect(session(await (await asked(cookie)).text())).toBe("OPEN · 7 DAYS");
     const hourAgo = new Date(Date.now() - 60 * 60 * 1000).toISOString();
     db.sqlite
       .prepare("UPDATE sessions SET expires_at = ? WHERE id = ?")
       .run(hourAgo, sessionId);
-    expect(session(await (await asked(cookie)).text())).toBe("ENGAGED");
+    expect(session(await (await asked(cookie)).text())).toBe("OPEN");
   });
 
   it("cannot be framed, shared with another window or read by another origin", async () => {

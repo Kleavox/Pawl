@@ -23,13 +23,13 @@ const SET = {
 const OTHER = { privacy: "terms", terms: "privacy" } as const;
 
 const STACK =
-  "grid grid-cols-[minmax(0,1fr)] pb-[120px] max-[700px]:flex max-[700px]:pb-[20px]";
+  "grid grid-cols-[minmax(0,1fr)] pb-[120px] phone:flex phone:pb-[20px]";
 
 const LAID =
   "relative box-border min-w-0 border border-rule-faint bg-paper-base [grid-area:1/1]";
 
 const PAGE =
-  "flex min-h-[2000px] flex-col gap-[56px] pt-[96px] pr-[96px] pb-[42.5px] pl-[96px] max-[700px]:min-h-0 max-[700px]:gap-[28px] max-[700px]:border-0 max-[700px]:bg-transparent max-[700px]:p-0";
+  "flex min-h-[2000px] flex-col gap-[56px] pt-[96px] pr-[96px] pb-[42.5px] pl-[96px] phone:min-h-0 phone:gap-[28px] phone:border-0 phone:bg-transparent phone:p-0";
 
 export function renderSheetPage(options: SheetPageOptions): string {
   const which = options.which;
@@ -87,7 +87,7 @@ export function renderSheetPage(options: SheetPageOptions): string {
           href={`/${other}`}
           tabIndex={-1}
           aria-hidden="true"
-          className={`${LAID} block max-[700px]:hidden`}
+          className={`${LAID} block phone:hidden`}
           style={{ top: SHEETS.under, left: SHEETS.under }}
         >
           <SheetFrame />
@@ -102,21 +102,21 @@ export function renderSheetPage(options: SheetPageOptions): string {
           className={`${LAID} ${PAGE}`}
         >
           <SheetFrame />
-          <div className="relative flex min-w-0 items-start justify-between gap-[32px] max-[700px]:flex-col max-[700px]:gap-[14px]">
+          <div className="relative flex min-w-0 items-start justify-between gap-[32px] phone:flex-col phone:gap-[14px]">
             <div className="flex min-w-0 flex-col gap-[14px]">
-              <p className="m-0 font-mono text-[15px] font-medium tracking-[0.08em] text-ink-muted max-[700px]:hidden">
+              <p className="m-0 font-mono text-[15px] font-medium tracking-[0.08em] text-ink-muted phone:hidden">
                 {`DWG PWL-001 · SHEET ${set.no} OF 3 · ${set.name}`}
               </p>
               <h1
                 id="sheet-title"
-                className="type-display-xl m-0 min-w-0 text-ink-strong max-[700px]:text-[44px]"
+                className="type-display-xl m-0 min-w-0 text-ink-strong phone:text-[44px]"
               >
                 {set.title}
               </h1>
             </div>
             <nav
               aria-label="The drawing set"
-              className="flex shrink-0 flex-col items-end gap-[10px] pt-[2px] font-mono text-[16px] font-medium tracking-[0.06em] text-ink-strong uppercase max-[700px]:flex-row max-[700px]:flex-wrap max-[700px]:gap-x-[18px] max-[700px]:gap-y-[6px] max-[700px]:pt-0 max-[700px]:text-[13px]"
+              className="flex shrink-0 flex-col items-end gap-[10px] pt-[2px] font-mono text-[16px] font-medium tracking-[0.06em] text-ink-strong uppercase phone:flex-row phone:flex-wrap phone:gap-x-[18px] phone:gap-y-[6px] phone:pt-0 phone:text-[13px]"
             >
               <a href="/" className="underline">
                 ‹ Sheet 1 · the drawing
@@ -127,7 +127,7 @@ export function renderSheetPage(options: SheetPageOptions): string {
             </nav>
           </div>
           {which === "privacy" ? <Privacy {...facts} /> : <Terms {...facts} />}
-          <div className="relative mt-auto -mr-[53.5px] flex justify-end pt-[24px] max-[700px]:mr-0 max-[700px]:pt-0">
+          <div className="relative mt-auto -mr-[53.5px] flex justify-end pt-[24px] phone:mr-0 phone:pt-0">
             {block(which, true)}
           </div>
         </article>

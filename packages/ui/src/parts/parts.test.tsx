@@ -537,14 +537,14 @@ describe("OtpCells", () => {
     expect(tokens(cells()[1]!)).toContain("focus:border-[2px]");
   });
 
-  it("is 56 by 72 on a desktop and 48 by 62 on a phone", () => {
+  it("is 56 by 72 on a desktop and a sixth of the row by 62 on a phone", () => {
     render(<Harness />);
     for (const cell of cells()) {
       for (const name of [
         "w-[56px]",
         "h-[72px]",
-        "max-[700px]:w-[48px]",
-        "max-[700px]:h-[62px]",
+        "phone:w-full",
+        "phone:h-[62px]",
         "type-numeral",
       ]) {
         expect(tokens(cell)).toContain(name);
@@ -719,7 +719,7 @@ describe("Banner", () => {
     );
     expect(tokens(alert)).not.toContain("border-[1.5px]");
     rerender(
-      <Banner kind="success" word="ENGAGED">
+      <Banner kind="success" word="OPEN">
         Signed in.
       </Banner>,
     );
@@ -1087,7 +1087,7 @@ describe("HubPlate", () => {
         titleBlock={{
           client: "—",
           holder: "GUEST",
-          session: "NOT ENGAGED",
+          session: "CLOSED",
           rev: "D · 3ff810f",
         }}
       >
@@ -1102,10 +1102,10 @@ describe("HubPlate", () => {
 });
 
 describe("Released", () => {
-  it("says RELEASED over Signed out., and where the person goes back to when there is an app", () => {
+  it("says CLOSED over Signed out., and where the person goes back to when there is an app", () => {
     const { container } = render(<Released back="Wiki" titleId="out" />);
     const part = container.querySelector('[data-part="released"]')!;
-    expect(part.firstElementChild).toHaveTextContent("RELEASED");
+    expect(part.firstElementChild).toHaveTextContent("CLOSED");
     expect(
       within(part as HTMLElement).getByRole("heading", { name: "Signed out." }),
     ).toHaveAttribute("id", "out");
@@ -1392,7 +1392,7 @@ describe("the long values of a real person, in a detail of 735 units", () => {
         titleBlock={{
           client: CLIENT,
           holder: EMAIL,
-          session: "ENGAGED · 7 DAYS",
+          session: "OPEN · 7 DAYS",
           rev: "D · 3ff810f",
         }}
       />,

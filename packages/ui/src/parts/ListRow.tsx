@@ -1,14 +1,20 @@
 import type { ReactNode } from "react";
 
+import { join } from "./classes";
+
 export function ListRow(props: {
   title: ReactNode;
   meta?: ReactNode;
   action?: ReactNode;
+  stack?: boolean;
 }): ReactNode {
   return (
     <li
       data-part="row"
-      className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-[16px] border-b border-rule-faint py-[14px]"
+      className={join(
+        "grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-[16px] border-b border-rule-faint py-[14px]",
+        props.stack === true && "phone:grid-cols-1 phone:gap-[10px]",
+      )}
     >
       <div className="relative flex min-w-0 flex-col gap-[2px]">
         <span
@@ -26,7 +32,14 @@ export function ListRow(props: {
         )}
       </div>
       {props.action === undefined ? null : (
-        <div className="flex min-w-0 shrink-0 justify-end">{props.action}</div>
+        <div
+          className={join(
+            "flex min-w-0 shrink-0 justify-end",
+            props.stack === true && "phone:justify-start",
+          )}
+        >
+          {props.action}
+        </div>
       )}
     </li>
   );

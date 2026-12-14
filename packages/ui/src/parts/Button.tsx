@@ -115,7 +115,7 @@ export function Button({
     <span
       className={join(
         "relative min-w-0 flex-col",
-        full ? "flex w-full" : "inline-flex",
+        full ? "flex w-full" : "inline-flex phone:flex phone:w-full",
       )}
     >
       {button}

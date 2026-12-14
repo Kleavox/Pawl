@@ -26,7 +26,7 @@ describe("the theme, Tailwind's one configuration file", () => {
       [...theme.matchAll(/^\s*(--[a-z0-9-]+):/gm)].map((found) => found[1]!),
     );
     const allowed =
-      /^--(?:color|font|ease|dur|turn|enter|world|phone)-[a-z0-9-]+$|^--(?:fit|card-y|kb-y)$/;
+      /^--(?:color|font|ease|dur|turn|enter|world|phone)-[a-z0-9-]+$|^--(?:fit|card-[xy]|win-[wh]|mid-[xy]|kb|pan)$/;
     expect([...names].filter((name) => !allowed.test(name))).toEqual([]);
     expect(theme).not.toMatch(/@property|@utility (?:keycap|camera-|room-)/);
   });
@@ -85,25 +85,22 @@ describe("the theme, Tailwind's one configuration file", () => {
     const pawl = ':is([data-part="pawl"], [data-follows="pawl"])';
     const wheel = ':is([data-part="wheel"], [data-follows="wheel"])';
     expect(flat).toContain(
-      `html[data-page="ask"] ${pawl} { animation: test-hold`,
+      `html[data-page="ask"] ${pawl} { animation: test-dip var(--dur-pawl) var(--ease-out); animation-composition: add; }`,
     );
     expect(flat).toContain(
-      `html[data-page="released"] ${pawl} { animation: raise`,
+      `html[data-page="released"] ${pawl} { animation: fall`,
     );
     expect(flat).toContain(
-      `html[data-page="released"] ${wheel} { animation: coast`,
+      `html[data-page="released"] ${wheel} { animation: seat`,
     );
     expect(flat).toContain(
-      `html[data-page="ask"] ${wheel} { animation: test-yield var(--dur-pawl) var(--ease-out); animation-composition: add; }`,
+      "@keyframes fall { from { transform: rotate(calc(var(--ratio, 1) * var(--turn-open))); } }",
     );
     expect(flat).toContain(
-      "@keyframes coast { from { transform: rotate(calc(var(--ratio, 1) * (45deg + var(--turn-drop)))); } }",
+      "@keyframes seat { from { transform: rotate(calc(var(--ratio, 1) * (45deg + var(--turn-drop)))); } }",
     );
     expect(flat).toContain(
-      "50% { transform: rotate(calc(var(--ratio, 1) * var(--turn-hold))); }",
-    );
-    expect(flat).toContain(
-      "50% { transform: rotate(calc(var(--ratio, 1) * var(--turn-yield))); }",
+      "50% { transform: rotate(calc(var(--ratio, 1) * var(--turn-dip))); }",
     );
   });
 
@@ -114,7 +111,6 @@ describe("the theme, Tailwind's one configuration file", () => {
     const at = flat.indexOf(still);
     for (const rule of [
       'html[data-page="ask"] :is([data-part="pawl"], [data-follows="pawl"])',
-      'html[data-page="ask"] :is([data-part="wheel"], [data-follows="wheel"])',
       'html[data-page="released"] :is([data-part="pawl"], [data-follows="pawl"])',
       'html[data-page="released"] :is([data-part="wheel"], [data-follows="wheel"])',
     ]) {

@@ -9,7 +9,7 @@ export function SheetLinks(): ReactNode {
   return (
     <div
       data-part="sheet-links"
-      className="type-label m-0 hidden shrink-0 flex-wrap items-center gap-x-[24px] max-[700px]:flex"
+      className="type-label m-0 hidden shrink-0 flex-wrap items-center gap-x-[24px] phone:flex"
     >
       <a href="/privacy" className={LINE}>
         SHEET 2 · PRIVACY

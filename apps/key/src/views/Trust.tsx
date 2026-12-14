@@ -67,7 +67,7 @@ export function ChoiceRows<T extends string>(props: {
                       kind="approved"
                       lines={["✓", "CHOSEN"]}
                       decorative
-                      className="absolute top-1/2 right-[132px] -translate-y-1/2 -rotate-6"
+                      className="absolute top-1/2 right-[132px] phone:hidden -translate-y-1/2 -rotate-6"
                     />
                   ) : null}
                   {isChosen ? (

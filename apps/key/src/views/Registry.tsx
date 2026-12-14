@@ -96,6 +96,7 @@ function ListStep(props: {
               key={app.id}
               title={app.name}
               meta={metaOf(app)}
+              stack
               action={
                 <div className="flex min-w-0 items-center gap-[8px]">
                   <PlainButton

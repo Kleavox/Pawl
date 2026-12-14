@@ -312,46 +312,46 @@ const PAGES: {
     as: "guest",
     wanted: [
       {
-        name: "raise",
+        name: "fall",
         target: "pawl",
-        delay: BAR.release.pawl[0],
-        duration: BAR.release.pawl[1],
-        ease: "out",
+        delay: 0,
+        duration: DUR.pawl,
+        ease: "in",
       },
       {
-        name: "raise",
+        name: "fall",
         target: "spring",
-        delay: BAR.release.pawl[0],
-        duration: BAR.release.pawl[1],
-        ease: "out",
+        delay: 0,
+        duration: DUR.pawl,
+        ease: "in",
       },
       {
-        name: "raise",
+        name: "fall",
         target: "detail-pawl",
-        delay: BAR.release.pawl[0],
-        duration: BAR.release.pawl[1],
-        ease: "out",
+        delay: 0,
+        duration: DUR.pawl,
+        ease: "in",
       },
       {
-        name: "coast",
+        name: "seat",
         target: "wheel",
-        delay: BAR.release.wheel[0],
-        duration: BAR.release.wheel[1],
-        ease: "free",
+        delay: DUR.pawl,
+        duration: DUR.tick,
+        ease: "in",
       },
       {
-        name: "coast",
+        name: "seat",
         target: "train",
-        delay: BAR.release.wheel[0],
-        duration: BAR.release.wheel[1],
-        ease: "free",
+        delay: DUR.pawl,
+        duration: DUR.tick,
+        ease: "in",
       },
       {
-        name: "coast",
+        name: "seat",
         target: "detail-wheel",
-        delay: BAR.release.wheel[0],
-        duration: BAR.release.wheel[1],
-        ease: "free",
+        delay: DUR.pawl,
+        duration: DUR.tick,
+        ease: "in",
       },
     ],
   },
@@ -361,43 +361,22 @@ const PAGES: {
     as: "member",
     wanted: [
       {
-        name: "test-hold",
+        name: "test-dip",
         target: "pawl",
         delay: BAR.fault.test[0],
         duration: BAR.fault.test[1],
         ease: "out",
       },
       {
-        name: "test-hold",
+        name: "test-dip",
         target: "spring",
         delay: BAR.fault.test[0],
         duration: BAR.fault.test[1],
         ease: "out",
       },
       {
-        name: "test-hold",
+        name: "test-dip",
         target: "detail-pawl",
-        delay: BAR.fault.test[0],
-        duration: BAR.fault.test[1],
-        ease: "out",
-      },
-      {
-        name: "test-yield",
-        target: "wheel",
-        delay: BAR.fault.test[0],
-        duration: BAR.fault.test[1],
-        ease: "out",
-      },
-      {
-        name: "test-yield",
-        target: "train",
-        delay: BAR.fault.test[0],
-        duration: BAR.fault.test[1],
-        ease: "out",
-      },
-      {
-        name: "test-yield",
-        target: "detail-wheel",
         delay: BAR.fault.test[0],
         duration: BAR.fault.test[1],
         ease: "out",
@@ -497,19 +476,19 @@ for (const each of PAGES) {
   });
 }
 
-test("the released page turns Detail D with the pawl and the wheel, and says the pawl is clear, with no script", async ({
+test("the released page turns Detail D with the pawl and the wheel, and says the pawl is engaged, with no script", async ({
   browser,
 }) => {
   const context = await browser.newContext({ javaScriptEnabled: false });
   const page = await context.newPage();
   await page.goto(`${PROVIDER}/oauth/logout`);
-  await expect(page.locator('[data-shows="clear"]')).toHaveCSS("opacity", "1");
   await expect(page.locator('[data-shows="engaged"]')).toHaveCSS(
     "opacity",
-    "0",
+    "1",
   );
-  await expect(page.locator('[data-shows="clear"]')).toHaveText(
-    "PAWL CLEAR · SCALE 2.6 : 1",
+  await expect(page.locator('[data-shows="clear"]')).toHaveCSS("opacity", "0");
+  await expect(page.locator('[data-shows="engaged"]')).toHaveText(
+    "PAWL ENGAGED · SCALE 2.6 : 1",
   );
   const apart = (): Promise<number> =>
     page.evaluate(() => {

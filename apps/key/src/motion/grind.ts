@@ -1,18 +1,18 @@
 import { moveTo } from "@pawl/ui";
 import { BAR } from "@pawl/ui/motion";
 
+import { fall } from "./latch";
 import {
   bar,
   begin,
   calm,
   framingOf,
-  rotor,
   some,
   viewportOf,
   type MotionParts,
 } from "./parts";
 
-const FALL = 8;
+const GAP = 8;
 const DROP = 20;
 
 export function grind(parts: MotionParts): Animation[] {
@@ -43,7 +43,7 @@ export function grind(parts: MotionParts): Animation[] {
           }),
         ]
       : []),
-    rotor(parts.pawl).by(-FALL, bars.pawl, "in", "pawl"),
+    ...fall(parts, -GAP, bars.pawl),
     ...some(
       moveTo(world, framingOf(world), "WHOLE", viewportOf(world), bars.camera),
     ),

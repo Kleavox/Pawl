@@ -4,6 +4,7 @@ import { type Framing } from "@pawl/ui/camera";
 import { openSection, PROVIDER, signIn, view } from "./pass-account";
 import { person, seed } from "./support/accounts";
 import { apart, expectedPose, poseOf } from "./support/drawing";
+import { dialOf, dragWheel, STILL_HAND, wheelTurn } from "./support/eggs";
 import { still } from "./support/motion";
 
 const DESK = { width: 1440, height: 900 } as const;
@@ -142,6 +143,10 @@ test("offers ZOOM OUT in the settled views, and not in a step, on a phone or on 
   await page.setViewportSize({ width: 699, height: 844 });
   await expect(control(page)).toBeHidden();
   await page.setViewportSize({ width: 700, height: 844 });
+  await expect(control(page)).toBeVisible();
+  await page.setViewportSize({ width: 932, height: 499 });
+  await expect(control(page)).toBeHidden();
+  await page.setViewportSize({ width: 932, height: 500 });
   await expect(control(page)).toBeVisible();
 });
 
@@ -746,7 +751,6 @@ test("frames each new stop on the first paint when the document names it", async
 });
 
 const WIDTHS = [
-  { width: 700, height: 400 },
   { width: 700, height: 500 },
   { width: 1024, height: 768 },
   { width: 1280, height: 800 },
@@ -903,7 +907,7 @@ test("at the whole sheet the controls cover no view and fit the window, at every
 
 test("the focus ring of both controls shows whole", async ({ page }) => {
   test.setTimeout(60_000);
-  for (const size of [DESK, { width: 700, height: 400 }]) {
+  for (const size of [DESK, { width: 700, height: 500 }]) {
     await page.setViewportSize(size);
     await atSignIn(page);
     await enter(page);
@@ -936,4 +940,95 @@ test("the focus ring of both controls shows whole", async ({ page }) => {
       expect(ring.top, `${name}: top of the ring`).toBeGreaterThanOrEqual(-0.5);
     }
   }
+});
+
+function apartBy(from: number, to: number): number {
+  return ((((to - from + 180) % 360) + 360) % 360) - 180;
+}
+
+for (const how of ["mouse", "touch"] as const) {
+  test(`zoomed out, a ${how} drag on the wheel turns it tooth by tooth, the pawl still stops it backwards, and the camera stays`, async ({
+    browser,
+  }) => {
+    const context = await browser.newContext({
+      viewport: DESK,
+      hasTouch: how === "touch",
+    });
+    const page = await context.newPage();
+    await atSignIn(page);
+    await enter(page);
+    const rest = await wheelTurn(page);
+    await dragWheel(page, 45, how);
+    await still(page);
+    expect(apartBy(rest, await wheelTurn(page))).toBeCloseTo(45, 0);
+    await landedAt(page, "OVERVIEW");
+    await expect(page.locator("[data-region]")).toHaveCount(9);
+    await cardsHeld(page, true);
+    const turned = await wheelTurn(page);
+    await dragWheel(page, -45, how);
+    await still(page);
+    expect(apartBy(turned, await wheelTurn(page))).toBeCloseTo(0, 1);
+    await landedAt(page, "OVERVIEW");
+    await context.close();
+  });
+}
+
+test("zoomed out, a plain click on the wheel still goes to the main view and turns nothing; there the wheel turns too, and a drag never goes anywhere", async ({
+  page,
+}) => {
+  await atSignIn(page);
+  await enter(page);
+  const rest = await wheelTurn(page);
+  const dial = await dialOf(page);
+  const x = dial.cx + dial.r * Math.cos(dial.from);
+  const y = dial.cy + dial.r * Math.sin(dial.from);
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + 1, y + 1);
+  await page.mouse.up();
+  await landedAt(page, "MAIN");
+  expect(await wheelTurn(page)).toBe(rest);
+  await dragWheel(page, 30);
+  await still(page);
+  expect(apartBy(rest, await wheelTurn(page))).toBeCloseTo(30, 0);
+  await landedAt(page, "MAIN");
+  await control(page).click();
+  await landedAt(page, "OVERVIEW");
+  await dragWheel(page, 30);
+  await still(page);
+  await landedAt(page, "OVERVIEW");
+  await region(page, "Main view").press("Enter");
+  await landedAt(page, "MAIN");
+});
+
+test("signed in and zoomed out, the wheel turns freely both ways and stays where it is left", async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  await signIn(page, owner);
+  await still(page);
+  await enter(page);
+  const rest = await wheelTurn(page);
+  await dragWheel(page, -42, "mouse", 3, STILL_HAND);
+  await still(page);
+  expect(apartBy(rest, await wheelTurn(page))).toBeCloseTo(-42, 0);
+  await landedAt(page, "OVERVIEW");
+
+  const dial = await dialOf(page);
+  const at = (turned: number) =>
+    [
+      dial.cx + dial.r * Math.cos(dial.from + turned),
+      dial.cy + dial.r * Math.sin(dial.from + turned),
+    ] as const;
+  await page.mouse.move(...at(0));
+  await page.mouse.down();
+  await page.mouse.move(...at(0.3));
+  const held = await wheelTurn(page);
+  await page.keyboard.press("Escape");
+  await page.mouse.move(...at(0.6));
+  await page.mouse.move(...at(0.9));
+  await still(page);
+  await page.mouse.move(...at(1.2));
+  expect(await wheelTurn(page), "leaving lets go of the wheel").toBe(held);
+  await page.mouse.up();
 });

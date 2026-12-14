@@ -21,8 +21,9 @@ export async function dialOf(page: Page): Promise<Dial> {
       const x = cx + r * Math.cos(turn);
       const y = cy + r * Math.sin(turn);
       if (!inside(x, y)) continue;
-      const found = document.elementFromPoint(x, y);
-      if (found !== null && wheel.contains(found)) {
+      const [top, ...under] = document.elementsFromPoint(x, y);
+      const found = top?.matches('[data-region="MAIN"]') ? under[0] : top;
+      if (found !== undefined && wheel.contains(found)) {
         return { cx, cy, r, from: turn };
       }
     }
@@ -44,6 +45,7 @@ export async function dragWheel(
   degrees: number,
   how: "mouse" | "touch" = "mouse",
   step = 3,
+  rest = 0,
 ): Promise<void> {
   const dial = await dialOf(page);
   const at = (turned: number) => {
@@ -63,6 +65,7 @@ export async function dragWheel(
       const next = at(sign * index * step);
       await page.mouse.move(next.x, next.y);
     }
+    if (rest > 0) await page.waitForTimeout(rest);
     await page.mouse.up();
     return;
   }
@@ -140,6 +143,20 @@ export async function stopTurning(page: Page): Promise<Turned[]> {
     const box = window as unknown as { turned: Turned[]; turning: boolean };
     box.turning = false;
     return box.turned.slice();
+  });
+}
+
+export const STILL_HAND = 250;
+
+export async function pawlLift(page: Page): Promise<number> {
+  return page.evaluate(() => {
+    const css = getComputedStyle(
+      document.querySelector('[data-part="pawl"]')!,
+    ).transform;
+    const matrix = /^matrix\(([^)]+)\)$/u.exec(css);
+    if (matrix === null) return 0;
+    const [a = 0, b = 0] = matrix[1]!.split(",").map(Number);
+    return (Math.atan2(b, a) * 180) / Math.PI;
   });
 }
 

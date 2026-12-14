@@ -1,9 +1,12 @@
+import { engaged } from "@pawl/ui";
 import { BAR, DUR } from "@pawl/ui/motion";
 
 import {
   begin,
   flip,
+  freely,
   panels,
+  restAngle,
   rotor,
   sound,
   CLEAR,
@@ -23,27 +26,31 @@ export function tab(
   const bars = BAR.tab;
   const turn = ((to - from) * TOOTH) / teeth;
   const wheel = rotor(parts.wheel);
-  const pawl = rotor(parts.pawl);
-  const back = turn < 0;
-  const lead = back ? BAR.tooth.wheel[0] : 0;
+  const held = engaged(restAngle(parts.pawl));
+  const pawl = held ? rotor(parts.pawl) : null;
+  const back = turn < 0 ? pawl : null;
+  const start = back ? BAR.tooth.wheel[0] : 0;
   const animations: Animation[] = back
-    ? [pawl.by(CLEAR, BAR.tooth.lift, "out", "pawl-lift")]
+    ? [back.by(CLEAR, BAR.tooth.lift, "out", "pawl-lift")]
     : [];
-  for (let step = 0; step < teeth; step += 1) {
-    const at = lead + DUR.tooth * step;
-    animations.push(
-      wheel.by(
-        turn,
-        [at, DUR.tooth],
-        "click",
-        "wheel",
-        back ? undefined : "click",
-      ),
-    );
-  }
+  const spin = (lead: number): void => {
+    for (let step = 0; step < teeth; step += 1) {
+      animations.push(
+        wheel.by(
+          turn,
+          [lead + start + DUR.tooth * step, DUR.tooth],
+          "click",
+          "wheel",
+          back ? undefined : "click",
+        ),
+      );
+    }
+  };
+  if (held) spin(0);
+  else freely(parts.wheel, spin);
   if (back) {
-    const end = lead + DUR.tooth * teeth;
-    animations.push(pawl.by(-CLEAR, [end, DUR.tick], "linear", "pawl-drop"));
+    const end = start + DUR.tooth * teeth;
+    animations.push(back.by(-CLEAR, [end, DUR.tick], "linear", "pawl-drop"));
     sound(parts.pawl, "tick", end + DUR.tick);
   }
   return [

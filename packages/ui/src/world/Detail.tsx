@@ -30,7 +30,7 @@ const BOX =
   "pointer-events-auto absolute box-border top-(--dy) left-(--dx) w-(--dw)";
 
 const CARD_BOX =
-  "max-[700px]:fixed max-[700px]:inset-x-[12px] max-[700px]:top-(--card-y) max-[700px]:bottom-[12px] max-[700px]:h-auto max-[700px]:w-auto max-[700px]:flex-col max-[700px]:gap-[16px] max-[700px]:overflow-x-clip max-[700px]:overflow-y-auto max-[700px]:overscroll-contain max-[700px]:border-[1.25px] max-[700px]:border-rule-strong max-[700px]:bg-paper-raised max-[700px]:pt-[20px] max-[700px]:pr-[16px] max-[700px]:pb-[20px] max-[700px]:pl-[20px]";
+  "phone:fixed phone:top-(--card-y) phone:right-0 phone:bottom-0 phone:left-(--card-x) phone:h-auto phone:w-auto phone:flex-col phone:gap-[16px] phone:overflow-x-clip phone:overflow-y-auto phone:overscroll-contain phone:border-t-[1.25px] phone:border-rule-strong phone:bg-paper-raised phone:px-[20px] phone:pt-[20px] phone:pb-[calc(20px+var(--kb))] phone:scroll-pt-[48px] phone:scroll-pb-[calc(20px+var(--kb))]";
 
 export function Detail(props: {
   at: keyof typeof AT;
@@ -66,7 +66,7 @@ export function Detail(props: {
       <p
         data-part="card-label"
         aria-hidden="true"
-        className="m-0 hidden shrink-0 items-baseline gap-[8px] max-[700px]:flex"
+        className="m-0 hidden shrink-0 items-baseline gap-[8px] phone:flex"
       >
         <span className="font-display text-[16px] leading-none font-bold text-ink-strong">
           {head}

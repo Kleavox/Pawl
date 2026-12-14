@@ -1,4 +1,4 @@
-import { moveTo } from "@pawl/ui";
+import { moveTo, RELEASE_LIFT } from "@pawl/ui";
 import { BAR } from "@pawl/ui/motion";
 
 import {
@@ -9,6 +9,7 @@ import {
   rotor,
   some,
   strikesOf,
+  swing,
   viewportOf,
   TOOTH,
   type MotionParts,
@@ -54,6 +55,7 @@ export function engage(
     const bars = BAR.engage;
     const animations = [
       wheel.by(TOOTH, bars.wheel, "click", "wheel", "click"),
+      swing(parts.pawl, RELEASE_LIFT, bars.lift, "out", "pawl"),
       ...flip(parts.hub, bars.hub),
       ...handOff(parts, 0),
     ];
@@ -72,6 +74,7 @@ export function engage(
   const landings = strikesOf(parts.pawl);
   const animations = [
     turn,
+    swing(parts.pawl, RELEASE_LIFT, bars.lift, "out", "pawl"),
     ...rack.map((tooth, at) =>
       bar(
         tooth,

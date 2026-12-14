@@ -1,4 +1,11 @@
-import { durationOf, moveTo, setFraming, type Framing } from "@pawl/ui";
+import {
+  durationOf,
+  engaged,
+  moveTo,
+  RELEASE_LIFT,
+  setFraming,
+  type Framing,
+} from "@pawl/ui";
 import { BAR } from "@pawl/ui/motion";
 import { useEffect, useLayoutEffect, useRef, type RefObject } from "react";
 
@@ -7,6 +14,7 @@ import {
   catchOut,
   engage,
   grind,
+  LATCH_MS,
   leave,
   lock,
   loose,
@@ -17,13 +25,21 @@ import {
   pullBack,
   pushIn,
   rackIn,
+  raise,
   release,
   setAngle,
   tab,
   tooth,
   type MotionParts,
 } from "./motion";
-import { framingOf, restAngle, TOOTH, viewportOf } from "./motion/parts";
+import {
+  freely,
+  framingOf,
+  restAngle,
+  rotor,
+  TOOTH,
+  viewportOf,
+} from "./motion/parts";
 import { sceneOf } from "./motion/scene";
 
 export interface Pose {
@@ -31,6 +47,7 @@ export interface Pose {
   framing: Framing;
   angle: number;
   section: number | null;
+  open: boolean;
   passkey?: boolean;
 }
 
@@ -39,11 +56,34 @@ export interface Camera {
   hold: () => void;
 }
 
-type Later = (run: () => void, ms: number) => void;
-
-type Step = (parts: MotionParts, later: Later) => void;
+type Step = (parts: MotionParts) => void;
 
 const LAST_TOOTH = 30;
+
+const PIN_OUT = BAR.pin.out[0] + BAR.pin.out[1];
+
+function unwind(wheel: Element, to: number): void {
+  const at = restAngle(wheel);
+  const turns = Math.round((at - to) / 360);
+  if (turns !== 0) setAngle(wheel, at - 360 * turns);
+}
+
+function turnTo(parts: MotionParts, to: number): void {
+  if (engaged(restAngle(parts.pawl))) {
+    setAngle(parts.wheel, to);
+    return;
+  }
+  const wheel = rotor(parts.wheel);
+  const off = to - wheel.rest;
+  freely(parts.wheel, (lead) =>
+    wheel.by(
+      off - 360 * Math.round((to - wheel.at) / 360),
+      [lead, BAR.latch.seat[1]],
+      "out",
+      "wheel",
+    ),
+  );
+}
 
 function glide(parts: MotionParts, from: Pose, to: Pose): void {
   if (from.framing !== to.framing) {
@@ -61,25 +101,19 @@ export function stepFor(from: Pose, to: Pose): Step | null {
   const a = from.view;
   const b = to.view;
   if (b === "engaged") {
-    return (parts, later) => {
-      const passkey = to.passkey === true;
+    return (parts) => {
       if (a === "code") setAngle(parts.wheel, from.angle);
       if (a === "loading") setAngle(parts.wheel, LAST_TOOTH);
-      if (a === "loading" && restAngle(parts.pawl) > 0) {
-        lower(parts);
-        later(
-          () => engage(parts, { passkey }),
-          BAR.land.pawl[0] + BAR.land.pawl[1],
-        );
-        return;
-      }
-      engage(parts, { passkey });
+      engage(parts, { passkey: to.passkey === true });
     };
   }
   if (b === "catch") {
     return (parts) => {
       const here = framingOf(parts.world, from.framing);
-      catchIn(parts, here === to.framing ? 0 : durationOf(here, to.framing));
+      const pan = here === to.framing ? 0 : durationOf(here, to.framing);
+      const fall = engaged(restAngle(parts.pawl)) ? 0 : LATCH_MS;
+      catchIn(parts, Math.max(pan, fall));
+      lower(parts);
       glide(parts, from, to);
     };
   }
@@ -87,7 +121,7 @@ export function stepFor(from: Pose, to: Pose): Step | null {
     return (parts) => {
       if (a === "catch") {
         catchOut(parts);
-        loose(parts, BAR.pin.out[0] + BAR.pin.out[1]);
+        loose(parts, PIN_OUT);
       } else loose(parts);
       glide(parts, from, to);
     };
@@ -95,6 +129,7 @@ export function stepFor(from: Pose, to: Pose): Step | null {
   if (a === "catch") {
     return (parts) => {
       catchOut(parts);
+      if (to.open) raise(parts, PIN_OUT);
       glide(parts, from, to);
     };
   }
@@ -104,6 +139,7 @@ export function stepFor(from: Pose, to: Pose): Step | null {
     return (parts) => {
       mend(parts);
       lower(parts);
+      unwind(parts.wheel, to.angle);
       tooth(parts, {
         from: restAngle(parts.wheel) / TOOTH,
         to: to.angle / TOOTH,
@@ -112,7 +148,6 @@ export function stepFor(from: Pose, to: Pose): Step | null {
     };
   }
   if (b === "away") return (parts) => void leave(parts);
-  if (a === "away") return (parts) => void lower(parts);
   if (b === "offer") {
     return (parts) =>
       void moveTo(
@@ -122,7 +157,7 @@ export function stepFor(from: Pose, to: Pose): Step | null {
         viewportOf(parts.world),
       );
   }
-  if (a === "offer") return (parts) => setAngle(parts.wheel, to.angle);
+  if (a === "offer") return (parts) => turnTo(parts, to.angle);
   if (a === "methods" && b === "register") {
     return (parts) => {
       tooth(parts, { from: 1, to: 2 });
@@ -184,15 +219,6 @@ export function useCamera(
   const last = useRef<Pose | null>(null);
   const turning = useRef<{ from: number; to: number } | null>(null);
   const holding = useRef(false);
-  const timers = useRef<ReturnType<typeof setTimeout>[]>([]);
-
-  useEffect(
-    () => () => {
-      for (const timer of timers.current) clearTimeout(timer);
-      timers.current = [];
-    },
-    [],
-  );
 
   useEffect(() => {
     const box = root.current;
@@ -216,9 +242,14 @@ export function useCamera(
     turning.current = null;
     holding.current = false;
     if (still) {
-      if (before?.view === "catch" && pose.view !== "catch") catchOut(parts);
+      const pinned = before?.view === "catch" && pose.view !== "catch";
+      if (pinned) catchOut(parts);
       setFraming(parts.world, pose.framing);
       setAngle(parts.wheel, pose.angle);
+      if (pinned && pose.open) raise(parts, PIN_OUT);
+      else if (before?.open !== pose.open) {
+        setAngle(parts.pawl, pose.open ? RELEASE_LIFT : 0);
+      }
       return;
     }
     if (turn !== null && turn.from !== turn.to) {
@@ -227,9 +258,8 @@ export function useCamera(
     }
     const step = stepFor(before, pose);
     if (step !== null) {
-      step(parts, (run, ms) => {
-        timers.current.push(setTimeout(run, ms));
-      });
+      step(parts);
+      if (pose.open && !before.open && pose.view !== "engaged") raise(parts);
       return;
     }
     if (before.framing !== pose.framing) {
@@ -240,8 +270,11 @@ export function useCamera(
         viewportOf(parts.world),
       );
     }
-    if (before.angle !== pose.angle) setAngle(parts.wheel, pose.angle);
-  }, [root, pose.view, pose.framing, pose.angle, pose.section]);
+    if (before.angle !== pose.angle) turnTo(parts, pose.angle);
+    if (before.open === pose.open) return;
+    if (pose.open) raise(parts);
+    else lower(parts);
+  }, [root, pose.view, pose.framing, pose.angle, pose.section, pose.open]);
 
   return {
     turnTab: (from, to) => {

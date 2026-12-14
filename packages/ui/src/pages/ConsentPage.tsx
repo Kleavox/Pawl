@@ -6,8 +6,9 @@ import { Rack } from "../parts/Rack";
 import { SheetLinks } from "../parts/SheetLinks";
 import { Stamp } from "../parts/Stamp";
 import { Detail } from "../world/Detail";
+import { RELEASE_LIFT } from "../world/geometry";
 import { CONSENT_SCRIPT } from "./scripts";
-import { engagedWords, renderWorldPage } from "./WorldPage";
+import { openWords, renderWorldPage } from "./WorldPage";
 
 interface ConsentPageOptions {
   issuer: string;
@@ -59,7 +60,7 @@ function Row(props: {
     <li
       data-enter="row"
       style={{ "--i": props.at } as CSSProperties}
-      className="m-0 grid min-w-0 grid-cols-[auto_minmax(0,1fr)_auto] items-baseline gap-x-[24px] border-t border-rule-faint py-[10px] first:border-t-0"
+      className="m-0 grid min-w-0 grid-cols-[auto_minmax(0,1fr)_auto] items-baseline gap-x-[24px] phone:grid-cols-[minmax(0,1fr)_auto] border-t border-rule-faint py-[10px] first:border-t-0"
     >
       <div className="min-w-0">
         <p className="type-body-strong m-0 min-w-0 text-ink-strong [overflow-wrap:anywhere]">
@@ -71,13 +72,13 @@ function Row(props: {
           </p>
         )}
       </div>
-      <p className="type-data m-0 min-w-0 justify-self-end text-ink-strong [overflow-wrap:anywhere]">
+      <p className="type-data m-0 min-w-0 justify-self-end text-ink-strong phone:col-start-1 phone:row-start-2 phone:justify-self-start [overflow-wrap:anywhere]">
         {props.value}
       </p>
       <p
         data-sent=""
         style={{ "--i": props.at } as CSSProperties}
-        className="type-label m-0 text-state-ok"
+        className="type-label m-0 text-state-ok phone:col-start-2 phone:row-start-1"
       >
         ✓ SENT
       </p>
@@ -95,15 +96,16 @@ export function renderConsentPage(options: ConsentPageOptions): string {
     issuer: options.issuer,
     build: options.build,
     wheel: 45,
+    pawl: RELEASE_LIFT,
     titleBlock: {
       client,
       holder: options.holder,
-      session: engagedWords(options.days),
+      session: openWords(options.days),
     },
     scripts: [CONSENT_SCRIPT],
     details: (
       <Detail at="C">
-        <div className="box-border flex h-full min-w-0 flex-col items-start gap-[16px] px-[42px] pt-[56px] pb-[52px] max-[700px]:h-auto max-[700px]:p-0">
+        <div className="box-border flex h-full min-w-0 flex-col items-start gap-[16px] px-[42px] pt-[56px] pb-[52px] phone:h-auto phone:p-0">
           <div className={ASK}>
             <Rack teeth={[]} tag={`OUTSIDE APP · ASKS ONCE · ${host}`} />
           </div>
@@ -139,7 +141,7 @@ export function renderConsentPage(options: ConsentPageOptions): string {
             method="post"
             action="/oauth/consent"
             data-enter="buttons"
-            className="m-0 flex min-w-0 flex-wrap items-center gap-[12px] in-data-[decision]:hidden max-[700px]:w-full max-[700px]:flex-col max-[700px]:items-stretch"
+            className="m-0 flex min-w-0 flex-wrap items-center gap-[12px] in-data-[decision]:hidden phone:w-full phone:flex-col phone:items-stretch"
           >
             <input type="hidden" name="request" value={options.query} />
             <FocusMarks>
@@ -162,7 +164,7 @@ export function renderConsentPage(options: ConsentPageOptions): string {
               name="decision"
               value="switch"
               arrow
-              className="max-[700px]:self-start"
+              className="phone:self-start"
             >
               {`Not ${options.holder}? Switch`}
             </Button>
@@ -170,7 +172,7 @@ export function renderConsentPage(options: ConsentPageOptions): string {
         </div>
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute top-[24px] right-[48px] rotate-[-5deg] max-[700px]:hidden"
+          className="pointer-events-none absolute top-[24px] right-[48px] rotate-[-5deg] phone:hidden"
         >
           <Stamp
             kind="for"
@@ -180,14 +182,14 @@ export function renderConsentPage(options: ConsentPageOptions): string {
         <div
           data-stamp="approved"
           aria-hidden="true"
-          className="pointer-events-none absolute top-[406px] left-[738px] rotate-[-9deg] max-[700px]:static max-[700px]:m-[8px] max-[700px]:hidden max-[700px]:self-start max-[700px]:in-data-[decision=allow]:block"
+          className="pointer-events-none absolute top-[406px] left-[738px] rotate-[-9deg] phone:static phone:m-[8px] phone:hidden phone:self-start phone:in-data-[decision=allow]:block"
         >
           <Stamp kind="approved" lines={["APPROVED", "CHECKED BY YOU"]} />
         </div>
         <div
           data-stamp="denied"
           aria-hidden="true"
-          className="pointer-events-none absolute top-[406px] left-[753px] rotate-[-7deg] max-[700px]:static max-[700px]:m-[8px] max-[700px]:hidden max-[700px]:self-start max-[700px]:in-data-[decision=deny]:block"
+          className="pointer-events-none absolute top-[406px] left-[753px] rotate-[-7deg] phone:static phone:m-[8px] phone:hidden phone:self-start phone:in-data-[decision=deny]:block"
         >
           <Stamp kind="denied" lines={["DENIED", "NOTHING WAS SENT"]} />
         </div>

@@ -6,8 +6,9 @@ import { Rack } from "../parts/Rack";
 import { RevisionCloud } from "../parts/RevisionCloud";
 import { StickyNote } from "../parts/StickyNote";
 import { Detail } from "../world/Detail";
+import { RELEASE_LIFT } from "../world/geometry";
 import { COPY_SCRIPT } from "./scripts";
-import { engagedWords, Panel, renderWorldPage } from "./WorldPage";
+import { openWords, Panel, renderWorldPage } from "./WorldPage";
 
 interface BadRequestOptions {
   issuer: string;
@@ -72,7 +73,7 @@ function Fact(props: {
     <div
       className={
         props.cloud === true
-          ? "flex min-w-0 flex-col gap-[24px] max-[700px]:gap-[2px]"
+          ? "flex min-w-0 flex-col gap-[24px] phone:gap-[2px]"
           : "flex min-w-0 flex-col gap-[2px]"
       }
     >
@@ -89,7 +90,7 @@ function Fact(props: {
             delta={1}
             width={width}
             height={54}
-            className="absolute -top-[18px] -left-[26px] max-[700px]:hidden"
+            className="absolute -top-[18px] -left-[26px] phone:hidden"
           />
         ) : null}
       </dd>
@@ -150,11 +151,12 @@ export function renderRefusedPage(options: RefusedOptions): string {
     issuer: options.issuer,
     build: options.build,
     wheel: 45,
+    pawl: RELEASE_LIFT,
     hub: { top: "ACCESS", bottom: "NO" },
     titleBlock: {
       client,
       holder: username ?? options.email,
-      session: engagedWords(options.days),
+      session: openWords(options.days),
     },
     details: (
       <Panel label={["DETAIL A", "ACCESS"]}>
@@ -174,7 +176,7 @@ export function renderRefusedPage(options: RefusedOptions): string {
           />
           <Fact name="app" value={`${client} · ${options.host}`} />
         </dl>
-        <div className="flex min-w-0 flex-wrap items-center gap-[12px]">
+        <div className="flex min-w-0 flex-wrap items-center gap-[12px] phone:flex-col phone:items-stretch">
           <form
             id="switch"
             method="post"
@@ -182,7 +184,7 @@ export function renderRefusedPage(options: RefusedOptions): string {
             className="m-0"
           >
             <input type="hidden" name="request" value={options.query} />
-            <Button kind="primary" type="submit" autoFocus>
+            <Button kind="primary" type="submit">
               Use another key
             </Button>
           </form>
@@ -205,7 +207,7 @@ export function renderNotFoundPage(options: NotFoundOptions): string {
     build: options.build,
     details: (
       <Detail at="OFF">
-        <div className="absolute top-[268px] left-[729px] flex min-w-0 flex-col items-start gap-[28px] max-[700px]:static max-[700px]:gap-[20px]">
+        <div className="absolute top-[268px] left-[729px] flex min-w-0 flex-col items-start gap-[28px] phone:static phone:gap-[20px]">
           <div data-enter="note" className="rotate-[-4deg]">
             <StickyNote
               title="NOT ON THIS DRAWING."
@@ -238,7 +240,7 @@ export function renderFaultPage(options: FaultOptions): string {
       <svg
         aria-hidden="true"
         viewBox="0 0 420 300"
-        className="pointer-events-none fixed top-0 right-0 h-[calc(300px*var(--fit))] w-[calc(420px*var(--fit))]"
+        className="pointer-events-none fixed top-0 right-0 h-[calc(300px*var(--fit))] w-[calc(420px*var(--fit))] phone:right-[calc(100vw-var(--win-w)*1px)] phone:h-auto phone:w-[calc(var(--win-w)*0.28px)]"
       >
         <polygon points={TORN} className="fill-paper-sunk" />
         <polygon

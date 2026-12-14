@@ -7,6 +7,16 @@ export interface TabItem {
   label: string;
 }
 
+function split(label: string): ReactNode {
+  const at = label.indexOf(" ");
+  if (at < 0) return label;
+  return (
+    <>
+      <span>{label.slice(0, at)}</span> <span>{label.slice(at + 1)}</span>
+    </>
+  );
+}
+
 export function Tabs(props: {
   label: string;
   tabs: readonly TabItem[];
@@ -48,7 +58,7 @@ export function Tabs(props: {
       role="tablist"
       aria-label={props.label}
       data-part="tabs"
-      className="flex min-w-0 flex-wrap gap-x-[20px] gap-y-[6px]"
+      className="flex min-w-0 flex-wrap gap-x-[20px] gap-y-[6px] phone:flex-nowrap phone:justify-between phone:gap-x-[8px]"
     >
       {props.tabs.map((tab, index) => {
         const current = tab.id === props.current;
@@ -74,7 +84,9 @@ export function Tabs(props: {
               current ? "text-ink-strong" : "text-ink-muted",
             )}
           >
-            <span className="min-w-0">{tab.label}</span>
+            <span className="min-w-0 phone:flex phone:flex-col">
+              {split(tab.label)}
+            </span>
             <span
               aria-hidden="true"
               className={join(
