@@ -22,6 +22,7 @@ import {
   renderFaultPage,
   renderLogoutAskPage,
   renderNotFoundPage,
+  renderRefusedPage,
   renderReleasedPage,
   renderSheetPage,
 } from "./index";
@@ -53,6 +54,18 @@ const ASK = {
   },
 };
 
+const REFUSED = {
+  issuer: ISSUER,
+  client: "Docs <beta>",
+  host: "docs.example",
+  username: "ana_01",
+  email: "ana@example.test",
+  rule: "listed" as const,
+  query: 'client_id=docs&state=a"b&redirect_uri=https://docs.example/cb',
+  back: "https://docs.example/cb?error=access_denied&state=a%22b&iss=https%3A%2F%2Fpawl.example.test",
+  days: 6,
+};
+
 const PAGES: Record<string, { html: string; framing: string; page: string }> = {
   consent: {
     html: renderConsentPage(CONSENT),
@@ -60,6 +73,11 @@ const PAGES: Record<string, { html: string; framing: string; page: string }> = {
     page: "consent",
   },
   ask: { html: renderLogoutAskPage(ASK), framing: "A", page: "ask" },
+  refused: {
+    html: renderRefusedPage(REFUSED),
+    framing: "A",
+    page: "refused",
+  },
   released: {
     html: renderReleasedPage({
       issuer: ISSUER,
@@ -210,7 +228,14 @@ describe("the Worker's pages", () => {
     expect(has("released", RELEASE_SCRIPT)).toBe(true);
     expect(has("released, nowhere to go", RELEASE_SCRIPT)).toBe(false);
     expect(has("bad", COPY_SCRIPT)).toBe(true);
-    for (const name of ["ask", "lost", "fault", "privacy", "terms"]) {
+    for (const name of [
+      "ask",
+      "refused",
+      "lost",
+      "fault",
+      "privacy",
+      "terms",
+    ]) {
       expect(scriptsOf(PAGES[name]!.html), name).toEqual([FIT_SCRIPT]);
     }
   });
@@ -601,6 +626,87 @@ describe("the sign-out question (L1)", () => {
     const bare = renderLogoutAskPage({ ...ASK, client: null });
     expect(bare).toContain("SIGN OUT<");
     expect(bare).not.toContain("ASKED");
+  });
+});
+
+describe("the refused page", () => {
+  const html = PAGES.refused!.html;
+  const owner = renderRefusedPage({ ...REFUSED, rule: "owner" });
+
+  it("tags the sheet and says on the drawing that the key does not get in", () => {
+    expect(html).toContain("ACCESS · THIS APP IS NOT OPEN TO YOUR KEY");
+    expect(html).toContain("Docs &lt;beta&gt; doesn&#x27;t let this key in.");
+    expect(hubOf(html)).toBe("ACCESSNO");
+    expect(html).toContain(
+      "<title>Docs &lt;beta&gt; doesn&#x27;t let this key in · Pawl</title>",
+    );
+  });
+
+  it("says what a listed rule means, and what an owner rule means, in the app's name", () => {
+    expect(html).toContain(
+      "Its owner lets in only the people they listed. Nothing new was shared with Docs &lt;beta&gt;.",
+    );
+    expect(html).not.toContain("only the owner");
+    expect(owner).toContain(
+      "Its owner lets in only the owner&#x27;s key. Nothing new was shared with Docs &lt;beta&gt;.",
+    );
+    expect(owner).not.toContain("the people they listed");
+  });
+
+  it("shows which key is signed in and which app it is, as two facts", () => {
+    expect(html).toContain(">signed in as<");
+    expect(html).toContain(">ana_01 · ana@example.test<");
+    expect(html).toContain(">app<");
+    expect(html).toContain(">Docs &lt;beta&gt; · docs.example<");
+  });
+
+  it("holds the person in the title block, with the days left", () => {
+    expect(cellOf(html, "holder")).toBe("ana_01");
+    expect(cellOf(html, "client")).toBe("Docs &lt;beta&gt;");
+    expect(cellOf(html, "session")).toBe("ENGAGED · 6 DAYS");
+  });
+
+  it("posts the request to Pawl to use another key, escaped, from one form", () => {
+    const form = /<form[^>]*id="switch"[^>]*>/u.exec(html)?.[0] ?? "";
+    expect(form).toContain('method="post"');
+    expect(form).toContain('action="/oauth/switch"');
+    expect(html).toContain(
+      '<input type="hidden" name="request" value="client_id=docs&amp;state=a&quot;b&amp;redirect_uri=https://docs.example/cb"/>',
+    );
+    expect(html).toMatch(
+      /<button[^>]*type="submit"[^>]*>(?:(?!<\/button>).)*Use another key/u,
+    );
+    expect(html.match(/<form\b/gu)).toHaveLength(1);
+  });
+
+  it("goes back to the app by a plain link to the refusal, with no script", () => {
+    expect(html).toMatch(
+      /<a[^>]*href="https:\/\/docs\.example\/cb\?error=access_denied&amp;state=a%22b&amp;iss=https%3A%2F%2Fpawl\.example\.test"[^>]*>(?:(?!<\/a>).)*Back to Docs &lt;beta&gt;/u,
+    );
+    expect(scriptsOf(html)).toEqual([FIT_SCRIPT]);
+  });
+
+  it("makes Use another key the primary action and Back to the app the ghost one", () => {
+    expect(html).toMatch(
+      /<button[^>]*data-kind="primary"[^>]*>(?:(?!<\/button>).)*Use another key/u,
+    );
+    expect(html).toMatch(
+      /<a[^>]*data-kind="ghost"[^>]*>(?:(?!<\/a>).)*Back to Docs/u,
+    );
+  });
+
+  it("names no app but the one it was given", () => {
+    for (const text of [html, owner]) {
+      expect(text.match(/Docs &lt;beta&gt;/gu)!.length).toBeGreaterThanOrEqual(
+        4,
+      );
+      expect(text).not.toMatch(/\b(?:Notes|Forgejo|Arcane|Pawl wants)\b/u);
+    }
+  });
+
+  it("leaves out the days it was not told", () => {
+    const bare = renderRefusedPage({ ...REFUSED, days: undefined });
+    expect(cellOf(bare, "session")).toBe("ENGAGED");
   });
 });
 
@@ -1149,6 +1255,7 @@ describe("the Worker's pages on a phone", () => {
   const LABELS: Record<string, string> = {
     consent: "SECTION C–C · WHAT CROSSES OVER",
     ask: "DETAIL A · SIGN-OUT",
+    refused: "DETAIL A · ACCESS",
     released: "RELEASED · SIGNED OUT",
     "released, nowhere to go": "RELEASED · SIGNED OUT",
     bad: "DETAIL A · FAULT",
@@ -1214,7 +1321,7 @@ describe("the Worker's pages on a phone", () => {
 });
 
 describe("the Worker's pages that fill the screen", () => {
-  it.each(["consent", "ask", "released", "bad", "lost", "fault"])(
+  it.each(["consent", "ask", "refused", "released", "bad", "lost", "fault"])(
     "%s: clips its camera, so nothing can scroll the sheet out of its framing",
     (name) => {
       const box = new DOMParser()
@@ -1231,6 +1338,7 @@ describe("the revision in the title block", () => {
   const asked = [
     ["consent", renderConsentPage({ ...CONSENT, build: BUILD })],
     ["ask", renderLogoutAskPage({ ...ASK, build: BUILD })],
+    ["refused", renderRefusedPage({ ...REFUSED, build: BUILD })],
     [
       "released",
       renderReleasedPage({

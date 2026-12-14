@@ -32,11 +32,13 @@ const CARDS = [
   "registry-name",
   "registry-trust",
   "registry-return",
-  "registry-secret",
+  "registry-more",
+  "registry-access",
+  "registry-who",
   "registry-remove",
 ];
 
-const OFF_CARD = ["revisions", "note"];
+const OFF_CARD = ["revisions", "note", "registry-secret"];
 
 const SAID = "By making a key or signing in, you accept the terms";
 
@@ -180,7 +182,7 @@ describe("the signed-in key", () => {
 });
 
 describe("every link to a sheet on the page", () => {
-  it("opens a new tab with no opener, so a sign in in progress survives", async () => {
+  it("stays in the same tab", async () => {
     renderPass({ view: "profile" }, { user: ADMIN });
     await waitFor(() =>
       expect(panel("registry").querySelector("a")).not.toBeNull(),
@@ -188,11 +190,8 @@ describe("every link to a sheet on the page", () => {
     const links = sheetLinks();
     expect(links.length).toBeGreaterThanOrEqual(18);
     for (const link of links) {
-      expect(link, link.outerHTML).toHaveAttribute("target", "_blank");
-      expect(link, link.outerHTML).toHaveAttribute(
-        "rel",
-        "noopener noreferrer",
-      );
+      expect(link, link.outerHTML).not.toHaveAttribute("target");
+      expect(link, link.outerHTML).not.toHaveAttribute("rel");
     }
   });
 
@@ -205,7 +204,7 @@ describe("every link to a sheet on the page", () => {
     expect(where('[data-view-panel="methods"]')).toHaveLength(2);
     expect(where('[data-view-panel="register"]')).toHaveLength(2);
     for (const link of sheetLinks()) {
-      expect(link).toHaveAttribute("target", "_blank");
+      expect(link).not.toHaveAttribute("target");
     }
   });
 });

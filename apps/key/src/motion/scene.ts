@@ -18,6 +18,7 @@ export function sceneOf(
     rack: root.querySelector('[data-detail="A"] [data-part="rack"]'),
     focus: panelIn?.querySelector("input") ?? null,
     pin: root.querySelector('[data-part="pin"]'),
+    rod: root.querySelector('[data-part="edge-pin"]'),
   };
 }
 

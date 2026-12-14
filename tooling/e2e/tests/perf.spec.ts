@@ -217,7 +217,7 @@ test("at 4x CPU on a phone: the release stays inside the frame budget", async ({
 test.describe("on a desktop", () => {
   test.use({ viewport: { width: 1440, height: 900 } });
 
-  test("at 4x CPU on 1440 x 900: every glide of explore, between any two stops, stays inside the frame budget", async ({
+  test("at 4x CPU on 1440 x 900: every glide of explore, to every view and back, stays inside the frame budget", async ({
     page,
   }) => {
     test.setTimeout(240_000);
@@ -226,33 +226,37 @@ test.describe("on a desktop", () => {
     await page.goto(`${PROVIDER}/`);
     await expect(view(page, "methods")).toBeVisible({ timeout: 60_000 });
     await still(page);
-    const stops = page.getByRole("navigation", { name: "Views on the sheet" });
+    const whole = page.getByRole("button", { name: "Zoom out", exact: true });
+    const regions = page.locator("[data-region]");
 
     await worstSince(page, long, "entering explore", async () => {
-      await page.getByRole("button", { name: "View sheet" }).click();
-      await expect(stops).toBeVisible();
+      await whole.click();
+      await expect(regions).toHaveCount(9);
       await still(page);
     });
     for (const name of [
-      "MAIN VIEW",
-      "DETAIL D",
-      "VIEW X",
-      "PARTS LIST",
-      "SECTION C–C",
-      "NOTES",
-      "DETAIL A",
-      "REVISIONS",
-      "DETAIL B",
-      "WHOLE SHEET",
+      "Main view",
+      "Detail D",
+      "View X",
+      "Parts list",
+      "Section C–C",
+      "Notes",
+      "Revisions",
+      "Detail B",
     ]) {
       await worstSince(page, long, `the glide to ${name}`, async () => {
-        await stops.getByRole("button", { name, exact: true }).click();
+        await page.getByRole("button", { name, exact: true }).click();
+        await still(page);
+      });
+      await worstSince(page, long, `the glide back from ${name}`, async () => {
+        await whole.click();
         await still(page);
       });
     }
     await worstSince(page, long, "leaving explore", async () => {
-      await page.getByRole("button", { name: "Back to sign-in" }).click();
+      await page.getByRole("button", { name: "Detail A", exact: true }).click();
       await expect(view(page, "methods")).toBeVisible();
+      await expect(regions).toHaveCount(0);
       await still(page);
     });
   });

@@ -1,5 +1,6 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
+import { URL } from "node:url";
 
 export interface TestDb {
   DB: D1Database;

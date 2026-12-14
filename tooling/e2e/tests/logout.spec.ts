@@ -228,7 +228,7 @@ test.describe("back-channel logout", () => {
     expect(told.reason).toBeNull();
     expect(told.valid).toBe(true);
     expect(told.header?.typ).toBe("logout+jwt");
-    expect(told.header?.alg).toBe("ES256");
+    expect(told.header?.alg).toBe("RS256");
     expect(told.claims.iss).toBe(PROVIDER);
     expect(told.claims.aud).toBe("fixture-app");
     expect(told.claims.sub).toBe(first.sub);

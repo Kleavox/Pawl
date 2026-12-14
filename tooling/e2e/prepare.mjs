@@ -78,6 +78,22 @@ const CLIENTS = [
     redirect: [`${RELYING_PARTY}/spa/callback`],
     public: true,
   },
+  {
+    id: "fixture-owner-only",
+    name: "Owner only app",
+    trust: "outside",
+    redirect: [`${RELYING_PARTY}/owner-only/callback`],
+    public: true,
+    allow: "owner",
+  },
+  {
+    id: "fixture-listed",
+    name: "Listed app",
+    trust: "outside",
+    redirect: [`${RELYING_PARTY}/listed/callback`],
+    public: true,
+    emails: ["@listed.test", "doorkeeper@example.com"],
+  },
 ];
 
 endOrphans();
@@ -129,6 +145,8 @@ function register(client) {
     ...client.redirect.flatMap((uri) => [["--redirect-uri", uri]]),
     ...(client.logout ?? []).flatMap((uri) => [["--post-logout", uri]]),
     ...(client.backchannel ? [["--backchannel", client.backchannel]] : []),
+    ...(client.allow ? [["--allow", client.allow]] : []),
+    ...(client.emails ?? []).map((entry) => ["--allow-email", entry]),
   ].flatMap(([flag, value]) => [flag, JSON.stringify(value)]);
   if (client.public) flags.push("--public");
   execSync(`pnpm run pawl client register --local ${flags.join(" ")}`, {

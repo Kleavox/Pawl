@@ -1,16 +1,21 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { readFileSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
+import { URL } from "node:url";
+
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { Env } from "../env";
 import { hashToken } from "../lib/crypto";
 import { createSession } from "../lib/session";
-import { findClient, verifyClientSecret } from "./clients";
+import { findClient, pkceExempt, verifyClientSecret } from "./clients";
 import { migratedDb, seedUser, type TestDb } from "./db.testkit";
-import { recordGrant } from "./grants";
+import { findGrant, recordGrant } from "./grants";
 import {
   disableClient,
   getClient,
   InvalidClient,
   listClients,
+  normaliseEntries,
   registerClient,
   updateClient,
   type NewClient,
@@ -53,6 +58,10 @@ beforeEach(() => {
   seedUser(db, { id: "owner-1", email: "owner@product.test", role: "ADMIN" });
   seedUser(db, { id: "user-1", email: "user@product.test" });
   env = { DB: db.DB } as unknown as Env;
+});
+
+afterEach(() => {
+  vi.useRealTimers();
 });
 
 describe("registerClient", () => {
@@ -215,6 +224,295 @@ describe("registerClient", () => {
     await refused({ allowedScopes: ["email"] });
     await refused({ allowedScopes: [] });
   });
+
+  it("marks a test-suite client exempt for seven days", async () => {
+    vi.useFakeTimers({
+      now: Date.parse("2026-12-11T10:20:30.000Z"),
+      toFake: ["Date"],
+    });
+    const { id } = await registerClient(
+      env,
+      { ...NOTES, testSuite: true },
+      "owner-1",
+    );
+    const record = await getClient(env, id);
+    expect(record?.pkceExemptUntil).toBe("2026-12-18T10:20:30.000Z");
+    expect(Date.parse(record!.pkceExemptUntil!)).toBe(
+      Date.parse(record!.createdAt) + 7 * 24 * 3600 * 1000,
+    );
+    expect((await findClient(env, id))?.pkceExemptUntil).toBe(
+      "2026-12-18T10:20:30.000Z",
+    );
+  });
+
+  it("marks no client exempt unless it asked", async () => {
+    const plain = await registerClient(env, NOTES, "owner-1");
+    const off = await registerClient(
+      env,
+      { ...NOTES, testSuite: false },
+      "owner-1",
+    );
+    for (const { id } of [plain, off]) {
+      expect((await getClient(env, id))?.pkceExemptUntil).toBeNull();
+      expect((await findClient(env, id))?.pkceExemptUntil).toBeNull();
+    }
+  });
+
+  it("refuses a test-suite mark on a first-party client", async () => {
+    expect(await refused({ trust: "first_party", testSuite: true })).toBe(
+      "Only an outside, confidential client can be a test-suite client.",
+    );
+  });
+
+  it("refuses a test-suite mark on a public client", async () => {
+    expect(await refused({ confidential: false, testSuite: true })).toBe(
+      "Only an outside, confidential client can be a test-suite client.",
+    );
+  });
+
+  it("leaves existing clients without an exemption", async () => {
+    db.sqlite
+      .prepare(
+        `INSERT INTO oauth_clients
+         (id, name, redirect_uris, allowed_scopes, trust, sector, approved_at)
+         VALUES ('old', 'Old', '["https://old.example.test/cb"]',
+                 '["openid"]', 'outside', 'old.example.test', '2026-10-08')`,
+      )
+      .run();
+    expect((await getClient(env, "old"))?.pkceExemptUntil).toBeNull();
+    expect((await findClient(env, "old"))?.pkceExemptUntil).toBeNull();
+    expect(pkceExempt((await findClient(env, "old"))!, Date.now())).toBe(false);
+  });
+
+  it("adds the column to a client that existed before the migration", () => {
+    const sqlite = new DatabaseSync(":memory:");
+    const migration = (file: string) =>
+      readFileSync(
+        new URL(`../../migrations/${file}`, import.meta.url),
+        "utf8",
+      );
+    sqlite.exec(migration("0001_schema.sql"));
+    sqlite.exec(
+      `INSERT INTO oauth_clients
+       (id, name, redirect_uris, allowed_scopes, trust, sector, approved_at)
+       VALUES ('old', 'Old', '["https://old.example.test/cb"]',
+               '["openid"]', 'outside', 'old.example.test', '2026-10-08')`,
+    );
+    expect(() =>
+      sqlite.prepare("SELECT pkce_exempt_until FROM oauth_clients").get(),
+    ).toThrow(/no such column/u);
+    sqlite.exec(migration("0002_pkce_exempt.sql"));
+    expect(
+      sqlite
+        .prepare("SELECT id, name, pkce_exempt_until FROM oauth_clients")
+        .all(),
+    ).toEqual([{ id: "old", name: "Old", pkce_exempt_until: null }]);
+  });
+
+  it("gives a client that existed before the migration the rule everyone", () => {
+    const sqlite = new DatabaseSync(":memory:");
+    const migration = (file: string) =>
+      readFileSync(
+        new URL(`../../migrations/${file}`, import.meta.url),
+        "utf8",
+      );
+    sqlite.exec(migration("0001_schema.sql"));
+    sqlite.exec(
+      `INSERT INTO oauth_clients
+       (id, name, redirect_uris, allowed_scopes, trust, sector, approved_at)
+       VALUES ('old', 'Old', '["https://old.example.test/cb"]',
+               '["openid"]', 'outside', 'old.example.test', '2026-10-08')`,
+    );
+    sqlite.exec(migration("0002_pkce_exempt.sql"));
+    expect(
+      sqlite.prepare("SELECT access, allowed_emails FROM oauth_clients").all(),
+    ).toEqual([{ access: "everyone", allowed_emails: "[]" }]);
+  });
+
+  it("holds the access column to the three rules", () => {
+    const insert = (id: string, access: string) =>
+      db.sqlite
+        .prepare(
+          `INSERT INTO oauth_clients
+           (id, name, redirect_uris, allowed_scopes, trust, sector, access)
+           VALUES (?, 'X', '[]', '["openid"]', 'outside', 'x.test', ?)`,
+        )
+        .run(id, access);
+    for (const access of ["everyone", "owner", "listed"]) {
+      expect(() => insert(`ok-${access}`, access)).not.toThrow();
+    }
+    expect(() => insert("bad", "nobody")).toThrow(/CHECK constraint/u);
+    expect(() => insert("empty", "")).toThrow(/CHECK constraint/u);
+  });
+
+  it("stores the rule and the list a client was registered with, normalised", async () => {
+    const { id } = await registerClient(
+      env,
+      {
+        ...NOTES,
+        access: "listed",
+        allowedEmails: [" Ana@Product.Test ", "@Team.Test"],
+      },
+      "owner-1",
+    );
+    expect(
+      db.sqlite
+        .prepare(
+          "SELECT access, allowed_emails FROM oauth_clients WHERE id = ?",
+        )
+        .get(id),
+    ).toEqual({
+      access: "listed",
+      allowed_emails: '["ana@product.test","@team.test"]',
+    });
+    expect(await getClient(env, id)).toMatchObject({
+      access: "listed",
+      allowedEmails: ["ana@product.test", "@team.test"],
+    });
+    expect(await findClient(env, id)).toMatchObject({
+      access: "listed",
+      allowedEmails: ["ana@product.test", "@team.test"],
+    });
+    const owner = await registerClient(
+      env,
+      { ...NOTES, access: "owner" },
+      "owner-1",
+    );
+    expect(await getClient(env, owner.id)).toMatchObject({
+      access: "owner",
+      allowedEmails: [],
+    });
+  });
+
+  it("refuses an access that is not everyone, owner or listed", async () => {
+    for (const access of ["nobody", "", "LISTED"]) {
+      expect(await refused({ access: access as NewClient["access"] })).toBe(
+        "Access is everyone, owner or listed.",
+      );
+    }
+  });
+
+  it("refuses a listed rule with no entries, blank ones included", async () => {
+    const message = "An access list needs at least one address or @domain.";
+    expect(await refused({ access: "listed" })).toBe(message);
+    expect(await refused({ access: "listed", allowedEmails: [] })).toBe(
+      message,
+    );
+    expect(await refused({ access: "listed", allowedEmails: ["", "  "] })).toBe(
+      message,
+    );
+  });
+
+  it("refuses a list beside any other rule", async () => {
+    const message = "Only a listed rule has an access list.";
+    expect(await refused({ allowedEmails: ["a@product.test"] })).toBe(message);
+    for (const access of ["everyone", "owner"] as const) {
+      expect(await refused({ access, allowedEmails: ["a@product.test"] })).toBe(
+        message,
+      );
+      expect(await refused({ access, allowedEmails: ["not an entry"] })).toBe(
+        message,
+      );
+    }
+  });
+
+  it("names the entry it refuses, as the person wrote it but trimmed", async () => {
+    expect(
+      await refused({ access: "listed", allowedEmails: ["  *@Team.Test "] }),
+    ).toBe("*@Team.Test is not an email address or an @domain.");
+  });
+});
+
+describe("normaliseEntries", () => {
+  const BAD = [
+    "@@x.com",
+    "*@x.com",
+    "@.x.com",
+    "a@b",
+    "a@exämple.com",
+    "@x.com.",
+  ];
+
+  it("trims, lower-cases, de-duplicates and drops blank lines, in the order written", () => {
+    expect(
+      normaliseEntries([
+        " Hafidh@Example.COM ",
+        "@Kleavox.xyz",
+        "hafidh@example.com",
+        "",
+      ]),
+    ).toEqual({ entries: ["hafidh@example.com", "@kleavox.xyz"] });
+    expect(normaliseEntries([])).toEqual({ entries: [] });
+    expect(normaliseEntries(["", "   "])).toEqual({ entries: [] });
+  });
+
+  it("trims the whitespace JavaScript trims, the BOM among it, and not the next-line character", () => {
+    expect(normaliseEntries(["\u{feff}a@x.com\u{a0}\u{2003}\n"])).toEqual({
+      entries: ["a@x.com"],
+    });
+    expect(normaliseEntries(["\u{85}a@x.com"])).toEqual({
+      error: "\u{85}a@x.com is not an email address or an @domain.",
+    });
+  });
+
+  it.each(BAD)("refuses %s, naming it", (entry) => {
+    expect(normaliseEntries(["ok@x.com", ` ${entry} `])).toEqual({
+      error: `${entry} is not an email address or an @domain.`,
+    });
+  });
+
+  it("refuses what is not a plain ASCII address or domain", () => {
+    for (const entry of [
+      "a b@x.com",
+      "a@x .com",
+      "a@@x.com",
+      "@",
+      "a@",
+      "@x",
+      "@-x.com",
+      "@x-.com",
+      "@x..com",
+      "a..b@x.com",
+      ".a@x.com",
+      "a.@x.com",
+      "ａ@x.com",
+      `${"a".repeat(65)}@x.com`,
+      `@${"a".repeat(64)}.com`,
+      `@${"a.".repeat(130)}com`,
+    ]) {
+      expect(normaliseEntries([entry]), entry).toEqual({
+        error: `${entry} is not an email address or an @domain.`,
+      });
+    }
+  });
+
+  it("takes an IDN domain in its xn-- form, and a Kelvin sign for no letter", () => {
+    expect(normaliseEntries(["@XN--bcher-kva.example"])).toEqual({
+      entries: ["@xn--bcher-kva.example"],
+    });
+    expect(normaliseEntries(["Kim@x.com"])).toEqual({
+      error: "Kim@x.com is not an email address or an @domain.",
+    });
+  });
+
+  it("takes fifty distinct entries and refuses a fifty-first", () => {
+    const entry = (n: number) => `person${n}@x.com`;
+    const fifty = Array.from({ length: 50 }, (_, n) => entry(n));
+    expect(normaliseEntries(fifty)).toEqual({ entries: fifty });
+    expect(normaliseEntries([...fifty, entry(0).toUpperCase()])).toEqual({
+      entries: fifty,
+    });
+    expect(normaliseEntries([...fifty, entry(50)])).toEqual({
+      error: "An access list holds at most 50 entries.",
+    });
+  });
+
+  it("names a bad entry before it counts a long list", () => {
+    const many = Array.from({ length: 60 }, (_, n) => `p${n}@x.com`);
+    expect(normaliseEntries([...many, "bad"])).toEqual({
+      error: "bad is not an email address or an @domain.",
+    });
+  });
 });
 
 describe("listClients and getClient", () => {
@@ -222,7 +520,14 @@ describe("listClients and getClient", () => {
     const { id, secret } = await registerClient(env, NOTES, "owner-1");
     const listed = await listClients(env);
     expect(listed).toEqual([
-      { ...NOTES, id, createdAt: expect.any(String) as string },
+      {
+        ...NOTES,
+        id,
+        createdAt: expect.any(String) as string,
+        pkceExemptUntil: null,
+        access: "everyone",
+        allowedEmails: [],
+      },
     ]);
     expect(JSON.stringify(listed)).not.toContain(secret);
     expect(await getClient(env, id)).toEqual(listed[0]);
@@ -275,11 +580,279 @@ describe("updateClient", () => {
     );
   });
 
+  it("keeps the test-suite mark out of every change", async () => {
+    const mark = await registerClient(
+      env,
+      { ...NOTES, testSuite: true },
+      "owner-1",
+    );
+    const plain = await registerClient(env, NOTES, "owner-1");
+    const before = (await getClient(env, mark.id))?.pkceExemptUntil;
+    expect(before).toEqual(expect.any(String));
+
+    for (const { id } of [mark, plain]) {
+      for (const testSuite of [true, false]) {
+        const error = await updateClient(env, id, { testSuite })
+          .then(() => null)
+          .catch((cause: unknown) => cause);
+        expect(error).toBeInstanceOf(InvalidClient);
+        expect((error as InvalidClient).message).toBe(
+          "A test-suite mark is set at registration and cannot change.",
+        );
+      }
+    }
+
+    expect(await updateClient(env, mark.id, { name: "Renamed" })).toBe(true);
+    expect(await updateClient(env, plain.id, { name: "Renamed" })).toBe(true);
+    expect((await getClient(env, mark.id))?.pkceExemptUntil).toBe(before);
+    expect((await getClient(env, plain.id))?.pkceExemptUntil).toBeNull();
+  });
+
+  it("changes the rule and the list, and the list goes with the rule", async () => {
+    const { id } = await registerClient(env, NOTES, "owner-1");
+    expect(await updateClient(env, id, { access: "owner" })).toBe(true);
+    expect(await getClient(env, id)).toMatchObject({
+      access: "owner",
+      allowedEmails: [],
+    });
+    expect(
+      await updateClient(env, id, {
+        access: "listed",
+        allowedEmails: ["Ana@Product.Test", "@team.test"],
+      }),
+    ).toBe(true);
+    expect(await findClient(env, id)).toMatchObject({
+      access: "listed",
+      allowedEmails: ["ana@product.test", "@team.test"],
+    });
+    expect(
+      await updateClient(env, id, { allowedEmails: ["bo@product.test"] }),
+    ).toBe(true);
+    expect(await getClient(env, id)).toMatchObject({
+      access: "listed",
+      allowedEmails: ["bo@product.test"],
+    });
+    expect(await updateClient(env, id, { name: "Renamed" })).toBe(true);
+    expect(await getClient(env, id)).toMatchObject({
+      access: "listed",
+      allowedEmails: ["bo@product.test"],
+    });
+    expect(await updateClient(env, id, { access: "everyone" })).toBe(true);
+    expect(await getClient(env, id)).toMatchObject({
+      access: "everyone",
+      allowedEmails: [],
+    });
+  });
+
+  it("refuses a change that leaves a list with no listed rule, or a listed rule with no list", async () => {
+    const { id } = await registerClient(env, NOTES, "owner-1");
+    const refuse = async (patch: Partial<NewClient>) => {
+      const error = await updateClient(env, id, patch)
+        .then(() => null)
+        .catch((cause: unknown) => cause);
+      expect(error).toBeInstanceOf(InvalidClient);
+      return (error as InvalidClient).message;
+    };
+    expect(await refuse({ access: "listed" })).toBe(
+      "An access list needs at least one address or @domain.",
+    );
+    expect(await refuse({ allowedEmails: ["a@product.test"] })).toBe(
+      "Only a listed rule has an access list.",
+    );
+    expect(
+      await refuse({ access: "owner", allowedEmails: ["a@product.test"] }),
+    ).toBe("Only a listed rule has an access list.");
+    expect(await refuse({ access: "nobody" as NewClient["access"] })).toBe(
+      "Access is everyone, owner or listed.",
+    );
+    expect(await getClient(env, id)).toMatchObject({
+      access: "everyone",
+      allowedEmails: [],
+    });
+  });
+
   it("answers false for a client that does not exist or was disabled", async () => {
     expect(await updateClient(env, "nothing", { name: "x" })).toBe(false);
     const { id } = await registerClient(env, NOTES, "owner-1");
     await disableClient(env, id);
     expect(await updateClient(env, id, { name: "x" })).toBe(false);
+  });
+});
+
+describe("a change of who is let in", () => {
+  const PEOPLE = [
+    { id: "ana", email: "ana@product.test", role: "USER" as const },
+    { id: "bo", email: "bo@team.test", role: "USER" as const },
+    { id: "cy", email: "cy@other.test", role: "USER" as const },
+    {
+      id: "di",
+      email: "di@product.test",
+      role: "USER" as const,
+      verified: false,
+    },
+    { id: "ed", email: "ed@other.test", role: "ADMIN" as const },
+  ];
+  let client: string;
+  let other: string;
+
+  async function open(id: string, of = client): Promise<boolean> {
+    return (await findGrant(env, id, of)) !== null;
+  }
+
+  function refreshTokens(id: string): number {
+    return (
+      db.sqlite
+        .prepare(
+          `SELECT COUNT(*) AS n FROM oauth_refresh_tokens r
+           JOIN oauth_grants g ON g.id = r.grant_id
+           WHERE g.user_id = ? AND g.client_id = ?`,
+        )
+        .get(id, client) as { n: number }
+    ).n;
+  }
+
+  beforeEach(async () => {
+    for (const person of PEOPLE) seedUser(db, person);
+    client = (await registerClient(env, NOTES, "owner-1")).id;
+    other = (await registerClient(env, NOTES, "owner-1")).id;
+    for (const person of PEOPLE) {
+      const { session } = await createSession(
+        env,
+        {
+          id: person.id,
+          email: person.email,
+          username: null,
+          role: person.role,
+        },
+        1,
+      );
+      for (const id of [client, other]) {
+        const grant = await recordGrant(
+          env,
+          person.id,
+          id,
+          `sub-${person.id}`,
+          ["openid"],
+        );
+        db.sqlite
+          .prepare(
+            `INSERT INTO oauth_refresh_tokens (token_hash, grant_id, session_id, expires_at)
+             VALUES (?, ?, ?, '2999-01-01T00:00:00.000Z')`,
+          )
+          .run(`h-${person.id}-${id}`, grant.id, session.sessionId);
+      }
+    }
+  });
+
+  it("revokes the grants of exactly the people a listed rule refuses, with their refresh tokens, and touches no other client", async () => {
+    await updateClient(env, client, {
+      access: "listed",
+      allowedEmails: ["ana@product.test", "@team.test", "di@product.test"],
+    });
+    expect(await open("ana")).toBe(true);
+    expect(await open("bo")).toBe(true);
+    expect(await open("cy")).toBe(false);
+    expect(await open("di")).toBe(false);
+    expect(await open("ed")).toBe(false);
+    expect(refreshTokens("ana")).toBe(1);
+    expect(refreshTokens("bo")).toBe(1);
+    for (const id of ["cy", "di", "ed"]) expect(refreshTokens(id)).toBe(0);
+    for (const person of PEOPLE) {
+      expect(await open(person.id, other), person.id).toBe(true);
+    }
+  });
+
+  it("revokes a crowd of refused grants and their refresh tokens in one round trip, and keeps the admitted ones", async () => {
+    const crowd = Array.from({ length: 130 }, (_, n) => `crowd-${n}`);
+    for (const id of crowd) {
+      seedUser(db, { id, email: `${id}@crowd.test` });
+      const { session } = await createSession(
+        env,
+        { id, email: `${id}@crowd.test`, username: null, role: "USER" },
+        1,
+      );
+      const grant = await recordGrant(env, id, client, `sub-${id}`, ["openid"]);
+      db.sqlite
+        .prepare(
+          `INSERT INTO oauth_refresh_tokens (token_hash, grant_id, session_id, expires_at)
+           VALUES (?, ?, ?, '2999-01-01T00:00:00.000Z')`,
+        )
+        .run(`h-${id}`, grant.id, session.sessionId);
+    }
+    const batch = vi.spyOn(env.DB, "batch");
+    await updateClient(env, client, {
+      access: "listed",
+      allowedEmails: ["ana@product.test", "@crowd.test"],
+    });
+    expect(batch).toHaveBeenCalledTimes(1);
+    for (const id of ["cy", "di", "ed", "bo"]) {
+      expect(await open(id), id).toBe(false);
+      expect(refreshTokens(id), id).toBe(0);
+    }
+    expect(await open("ana")).toBe(true);
+    expect(refreshTokens("ana")).toBe(1);
+    for (const id of crowd) expect(await open(id), id).toBe(true);
+
+    batch.mockClear();
+    await updateClient(env, client, {
+      access: "listed",
+      allowedEmails: ["ana@product.test"],
+    });
+    expect(batch).toHaveBeenCalledTimes(1);
+    for (const id of crowd) {
+      expect(await open(id), id).toBe(false);
+      expect(refreshTokens(id), id).toBe(0);
+    }
+    expect(await open("ana")).toBe(true);
+    expect(await open("ana", other)).toBe(true);
+  });
+
+  it("keeps only the owner's grant for the owner rule, read from the role", async () => {
+    await updateClient(env, client, { access: "owner" });
+    expect(await open("ed")).toBe(true);
+    for (const id of ["ana", "bo", "cy", "di"]) {
+      expect(await open(id), id).toBe(false);
+    }
+  });
+
+  it("revokes when a list is cut down, and not when it only widens", async () => {
+    await updateClient(env, client, {
+      access: "listed",
+      allowedEmails: ["@product.test", "@team.test", "ed@other.test"],
+    });
+    expect(await open("cy")).toBe(false);
+    expect(await open("ana")).toBe(true);
+    await updateClient(env, client, {
+      allowedEmails: ["@product.test", "@team.test", "@other.test"],
+    });
+    expect(await open("cy")).toBe(false);
+    expect(await open("ana")).toBe(true);
+    expect(await open("bo")).toBe(true);
+    expect(await open("ed")).toBe(true);
+    await updateClient(env, client, { allowedEmails: ["bo@team.test"] });
+    expect(await open("ana")).toBe(false);
+    expect(await open("ed")).toBe(false);
+    expect(await open("bo")).toBe(true);
+  });
+
+  it("revokes nothing when the rule is everyone, or when something else changes", async () => {
+    await updateClient(env, client, { name: "Renamed" });
+    await updateClient(env, client, { access: "everyone" });
+    for (const person of PEOPLE) expect(await open(person.id)).toBe(true);
+  });
+
+  it("does not bring a revoked grant back when the rule is widened", async () => {
+    await updateClient(env, client, { access: "owner" });
+    expect(await open("ana")).toBe(false);
+    await updateClient(env, client, { access: "everyone" });
+    expect(await open("ana")).toBe(false);
+  });
+
+  it("revokes nothing when the change is refused", async () => {
+    await expect(
+      updateClient(env, client, { access: "listed", allowedEmails: ["bad"] }),
+    ).rejects.toBeInstanceOf(InvalidClient);
+    for (const person of PEOPLE) expect(await open(person.id)).toBe(true);
   });
 });
 

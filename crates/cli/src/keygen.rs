@@ -1,10 +1,8 @@
 use base64::Engine;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
-use p256::SecretKey;
-use p256::elliptic_curve::Generate;
-use p256::elliptic_curve::sec1::ToSec1Point;
-use p256::pkcs8::EncodePrivateKey;
-use rand_core::{OsRng, RngCore};
+use getrandom::SysRng;
+use rsa::pkcs8::EncodePrivateKey;
+use rsa::traits::PublicKeyParts;
 use sha2::{Digest, Sha256};
 
 pub struct Generated {
@@ -17,55 +15,64 @@ pub const HINT: &str = "OIDC_KEY_A belongs in a fresh setup only: store it with 
 
 pub fn secret() -> String {
     let mut bytes = [0u8; 32];
-    OsRng.fill_bytes(&mut bytes);
+    getrandom::fill(&mut bytes).expect("the system random source answers");
     URL_SAFE_NO_PAD.encode(bytes)
 }
 
-fn thumbprint(x: &[u8], y: &[u8]) -> String {
+fn thumbprint(n: &[u8], e: &[u8]) -> String {
     let canonical = format!(
-        r#"{{"crv":"P-256","kty":"EC","x":"{}","y":"{}"}}"#,
-        URL_SAFE_NO_PAD.encode(x),
-        URL_SAFE_NO_PAD.encode(y)
+        r#"{{"e":"{}","kty":"RSA","n":"{}"}}"#,
+        URL_SAFE_NO_PAD.encode(e),
+        URL_SAFE_NO_PAD.encode(n)
     );
     URL_SAFE_NO_PAD.encode(Sha256::digest(canonical))
 }
 
 pub fn generate() -> Generated {
-    let key = SecretKey::generate();
+    let key = rsa::PrivateKey::new(&mut SysRng, 2048).expect("a 2048-bit RSA key is made");
     let der = key
         .to_pkcs8_der()
-        .expect("a fresh P-256 key encodes as PKCS#8");
-    let point = key.public_key().to_sec1_point(false);
+        .expect("a fresh RSA key encodes as PKCS#8");
     Generated {
         signing_key: STANDARD.encode(der.as_bytes()),
         sub_secret: secret(),
-        kid: thumbprint(
-            point.x().expect("an uncompressed point has x"),
-            point.y().expect("an uncompressed point has y"),
-        ),
+        kid: thumbprint(&key.n_bytes(), &key.e_bytes()),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use p256::pkcs8::DecodePrivateKey;
+    use rsa::pkcs8::DecodePrivateKey;
+    use rsa::traits::PublicKeyParts;
 
-    const RFC_7515_X: &str = "f83OJ3D2xF1Bg8vub9tLe1gHMzV76e8Tus9uPHvRVEU";
-    const RFC_7515_Y: &str = "x_FEzRu9m36HLN_tue659LNpXW6pCyStikYjKIWI5a0";
-    const RFC_7515_KID: &str = "oKIywvGUpTVTyxMQ3bwIIeQUudfr_CkLMjCE19ECD-U";
+    const RFC_7638_N: &str = "0vx7agoebGcQSuuPiLJXZptN9nndrQmbXEps2aiAFbWhM78LhWx4cbbfAAtVT86zwu1RK7aPFFxuhDR1L6tSoc_BJECPebWKRXjBZCiFV4n3oknjhMstn64tZ_2W-5JsGY4Hc5n9yBXArwl93lqt7_RN5w6Cf0h4QyQ5v-65YGjQR0_FDW2QvzqY368QQMicAtaSqzs8KJZgnYb9c7d0zgdAZHzu6qMQvRL5hajrn1n91CbOpbISD08qNLyrdkt-bFTWhAI4vMQFh6WeZu0fM4lFd2NcRwr3XPksINHaQ-G_xBniIqbw0Ls1jF44-csFCur-kEgU8awapJzKnqDKgw";
+    const RFC_7638_E: &str = "AQAB";
+    const RFC_7638_KID: &str = "NzbLsXh8uDCcd-6MNwXF4W_7noWXFZAfHkxZsRGC9Xs";
 
     #[test]
-    fn makes_a_key_the_provider_can_read_and_a_fresh_pairwise_secret() {
+    fn makes_an_rsa_2048_key_the_provider_can_read() {
         let first = generate();
         let second = generate();
         let der = STANDARD.decode(&first.signing_key).expect("base64");
-        assert!(SecretKey::from_pkcs8_der(&der).is_ok());
+        let key = rsa::PrivateKey::from_pkcs8_der(&der).expect("PKCS#8 RSA");
+        assert_eq!(key.n_bytes().len(), 256);
+        assert_eq!(key.n().bit_width(), 2048);
+        assert_eq!(&*key.e_bytes(), [1, 0, 1]);
+        assert_eq!(der[4..7], [0x02, 0x01, 0x00]);
         assert_ne!(first.signing_key, second.signing_key);
         assert_ne!(first.kid, second.kid);
         assert_ne!(first.sub_secret, second.sub_secret);
         assert_eq!(first.sub_secret.len(), 43);
         assert_eq!(first.kid.len(), 43);
+    }
+
+    #[test]
+    fn names_the_key_by_the_thumbprint_of_its_own_public_half() {
+        let made = generate();
+        let der = STANDARD.decode(&made.signing_key).expect("base64");
+        let key = rsa::PrivateKey::from_pkcs8_der(&der).expect("PKCS#8 RSA");
+        assert_eq!(made.kid, thumbprint(&key.n_bytes(), &key.e_bytes()));
     }
 
     #[test]
@@ -84,9 +91,9 @@ mod tests {
     }
 
     #[test]
-    fn names_a_key_by_the_rfc_7638_thumbprint_jose_computes() {
-        let x = URL_SAFE_NO_PAD.decode(RFC_7515_X).expect("x");
-        let y = URL_SAFE_NO_PAD.decode(RFC_7515_Y).expect("y");
-        assert_eq!(thumbprint(&x, &y), RFC_7515_KID);
+    fn names_an_rsa_key_by_the_rfc_7638_thumbprint() {
+        let n = URL_SAFE_NO_PAD.decode(RFC_7638_N).expect("n");
+        let e = URL_SAFE_NO_PAD.decode(RFC_7638_E).expect("e");
+        assert_eq!(thumbprint(&n, &e), RFC_7638_KID);
     }
 }

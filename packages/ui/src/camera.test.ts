@@ -18,14 +18,17 @@ import {
 import { DUR, EASE } from "./motion";
 import {
   BORDER,
+  CALLOUT,
   DETAIL,
-  DETAIL_D,
   DETAIL_N,
   DETAIL_OFF,
-  PARTS_LIST,
+  EDGE_VIEW,
+  ITEM_BALLOONS,
   PAWL_TIP,
   REVISIONS,
+  SAFETY_PIN,
   SHEETS,
+  STOP_REGIONS,
   WORLD,
 } from "./world/geometry";
 import { FIT_SCRIPT, FIT_SCRIPT_HASH } from "./world/fit-script";
@@ -34,13 +37,14 @@ const theme = readFileSync(resolve(process.cwd(), "src/theme.css"), "utf8");
 const flat = theme.replace(/\s+/g, " ");
 
 const DESKTOP: Viewport = { width: 1440, height: 900 };
-const INDEX_W = 104;
+const CONTROLS_W = 104;
 const PHONE: Viewport = { width: 390, height: 844 };
 const ALL: Framing[] = [
   "WHOLE",
   "A",
   "A2",
   "B",
+  "LOCK",
   "C",
   "N",
   "OFF",
@@ -89,6 +93,7 @@ describe("the framings of the camera map", () => {
       A: { s: 0.857, x: 700, y: 60 },
       A2: { s: 1, x: 840, y: 20 },
       B: { s: 0.857, x: 700, y: 860 },
+      LOCK: { s: 0.857, x: 700, y: 370 },
       C: { s: 0.857, x: 60, y: 950 },
       N: { s: 1.6, x: 2120, y: 430 },
       OFF: { s: 0.857, x: 2500, y: 1300 },
@@ -112,6 +117,7 @@ describe("the framings of the camera map", () => {
       A: "translate(-599.9px, -51.42px) scale(0.857)",
       A2: "translate(-840px, -20px) scale(1)",
       B: "translate(-599.9px, -737.02px) scale(0.857)",
+      LOCK: "translate(-599.9px, -317.09px) scale(0.857)",
       C: "translate(-51.42px, -814.15px) scale(0.857)",
       N: "translate(-3392px, -688px) scale(1.6)",
       OFF: "translate(-2142.5px, -1114.1px) scale(0.857)",
@@ -149,39 +155,75 @@ describe("the framings of the camera map", () => {
     expect(FRAMINGS.TABLE.s).toBe(1.2);
   });
 
-  it("show each view the explore stops name whole at 1440 × 900, left of the stop index", () => {
-    const views = {
-      MAIN: { x: 80, y: 380, w: 1070, h: 940 },
-      D: {
-        x: DETAIL_D.cx - DETAIL_D.r - 15,
-        y: DETAIL_D.cy - DETAIL_D.r - 15,
-        w: 590,
-        h: 360,
-      },
-      X: { x: 1150, y: 420, w: 120, h: 890 },
-      PARTS: {
-        x: PARTS_LIST.x,
-        y: PARTS_LIST.y - 20,
-        w: PARTS_LIST.w,
-        h: 8 * PARTS_LIST.row + 20,
-      },
-    } as const;
-    for (const [name, rect] of Object.entries(views)) {
-      const seen = onScreen(name as Framing, DESKTOP, rect);
+  it("show each view the explore regions name whole at 1440 × 900, left of the zoom controls", () => {
+    for (const name of ["MAIN", "D", "X", "PARTS"] as const) {
+      const seen = onScreen(name, DESKTOP, STOP_REGIONS[name]);
       expect(seen.left, name).toBeGreaterThanOrEqual(0);
       expect(seen.top, name).toBeGreaterThanOrEqual(0);
-      expect(seen.right, name).toBeLessThanOrEqual(DESKTOP.width - INDEX_W);
+      expect(seen.right, name).toBeLessThanOrEqual(DESKTOP.width - CONTROLS_W);
       expect(seen.bottom, name).toBeLessThanOrEqual(900);
     }
   });
 
-  it("leave the explore index its own margin at OVERVIEW, the whole sheet in the window, at every desktop size", () => {
+  it("show the safety catch at LOCK: the pin, the nose, the rod and every balloon above the wheel (8 among them) in the window, the card as large as at B and still whole to its first 500 units", () => {
+    const pin = { x: SAFETY_PIN.cx, y: SAFETY_PIN.cy };
+    const r = CALLOUT.balloonR;
+    const rects = {
+      pin: {
+        x: pin.x - SAFETY_PIN.r,
+        y: pin.y - SAFETY_PIN.r,
+        w: 2 * SAFETY_PIN.r,
+        h: 2 * SAFETY_PIN.r,
+      },
+      nose: { x: PAWL_TIP.x - 4, y: PAWL_TIP.y - 4, w: 8, h: 8 },
+      rod: {
+        x: EDGE_VIEW.pin.rod.x1,
+        y: pin.y - SAFETY_PIN.r,
+        w: EDGE_VIEW.pin.rod.x2 - EDGE_VIEW.pin.rod.x1,
+        h: 2 * SAFETY_PIN.r,
+      },
+      ...Object.fromEntries(
+        ITEM_BALLOONS.filter(
+          (each) => each.at.x - r >= FRAMINGS.LOCK.x && each.at.y < 700,
+        ).map(({ item, at }) => [
+          `balloon ${item}`,
+          { x: at.x - r, y: at.y - r, w: 2 * r, h: 2 * r },
+        ]),
+      ),
+    };
+    expect(Object.keys(rects)).toContain("balloon 8");
+    expect(FRAMINGS.LOCK.s).toBe(FRAMINGS.B.s);
+    expect(FRAMINGS.LOCK.x).toBe(FRAMINGS.B.x);
+    for (const [name, rect] of Object.entries(rects)) {
+      const seen = onScreen("LOCK", DESKTOP, rect);
+      expect(seen.left, name).toBeGreaterThanOrEqual(0);
+      expect(seen.top, name).toBeGreaterThanOrEqual(0);
+      expect(seen.right, name).toBeLessThanOrEqual(DESKTOP.width);
+      expect(seen.bottom, name).toBeLessThanOrEqual(DESKTOP.height);
+    }
+    const card = onScreen("LOCK", DESKTOP, { ...DETAIL.B, h: 500 });
+    expect(card.left).toBeGreaterThanOrEqual(0);
+    expect(card.right).toBeLessThanOrEqual(DESKTOP.width);
+    expect(card.top).toBeGreaterThanOrEqual(0);
+    expect(card.bottom).toBeLessThanOrEqual(DESKTOP.height);
+    const phone = { width: 390, height: 290 } as const;
+    for (const [name, rect] of Object.entries(rects)) {
+      if (name.startsWith("balloon")) continue;
+      const seen = onScreen("LOCK", PHONE, rect);
+      expect(seen.left, `phone ${name}`).toBeGreaterThanOrEqual(0);
+      expect(seen.top, `phone ${name}`).toBeGreaterThanOrEqual(0);
+      expect(seen.right, `phone ${name}`).toBeLessThanOrEqual(phone.width);
+      expect(seen.bottom, `phone ${name}`).toBeLessThanOrEqual(phone.height);
+    }
+  });
+
+  it("leave the explore controls their own margin at OVERVIEW, the whole sheet in the window, at every desktop size", () => {
     for (const width of [700, 800, 1024, 1180, 1280, 1440, 1920, 2560]) {
       for (const height of [400, 500, 600, 768, 800, 900, 1080, 1440]) {
         const viewport = { width, height };
         const sheet = onScreen("OVERVIEW", viewport, BORDER.outer);
         const where = `${width} x ${height}`;
-        expect(sheet.right, where).toBeLessThan(width - INDEX_W);
+        expect(sheet.right, where).toBeLessThan(width - CONTROLS_W);
         expect(sheet.left, where).toBeGreaterThanOrEqual(0);
         expect(sheet.top, where).toBeGreaterThanOrEqual(0);
         expect(sheet.bottom, where).toBeLessThanOrEqual(height);
@@ -559,6 +601,8 @@ describe("moveTo", () => {
       ["WHOLE", "B"],
       ["TABLE", "C"],
       ["A2", "B"],
+      ["B", "LOCK"],
+      ["LOCK", "B"],
     ];
     for (const [from, to] of others) {
       const { layer, moves } = stage();
@@ -953,6 +997,7 @@ describe("where a phone's card sits", () => {
       A: 290,
       A2: 200,
       B: 290,
+      LOCK: 290,
       C: 290,
       N: 290,
       OFF: 290,
@@ -985,7 +1030,7 @@ describe("where a phone's card sits", () => {
       }
     };
     shown("A", ["A", "A2", "WHOLE"]);
-    shown("B", ["B"]);
+    shown("B", ["B", "LOCK"]);
     shown("C", ["C"]);
     shown("N", ["N"]);
     shown("OFF", ["OFF"]);

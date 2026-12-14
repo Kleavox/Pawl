@@ -1,6 +1,12 @@
 import type { Env } from "../env";
 import { hashToken, randomToken } from "../lib/crypto";
-import { SUPPORTED_SCOPES } from "./clients";
+import {
+  accessAllows,
+  lowerAscii,
+  SUPPORTED_SCOPES,
+  type Access,
+} from "./clients";
+import { revokeGrants } from "./grants";
 
 type Trust = "first_party" | "outside";
 
@@ -13,9 +19,21 @@ export interface NewClient {
   confidential: boolean;
   trust: Trust;
   allowedScopes: string[];
+  testSuite?: boolean;
+  access?: Access;
+  allowedEmails?: string[];
 }
 
-export type ClientRecord = NewClient & { id: string; createdAt: string };
+export type ClientRecord = Omit<
+  NewClient,
+  "testSuite" | "access" | "allowedEmails"
+> & {
+  id: string;
+  createdAt: string;
+  pkceExemptUntil: string | null;
+  access: Access;
+  allowedEmails: string[];
+};
 
 export class InvalidClient extends Error {}
 
@@ -31,13 +49,23 @@ interface Row {
   trust: Trust;
   sector: string;
   created_at: string;
+  pkce_exempt_until: string | null;
+  access: Access;
+  allowed_emails: string;
 }
+
+const ACCESS_RULES: readonly string[] = ["everyone", "owner", "listed"];
+const MAX_ENTRIES = 50;
+const LABEL = "[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?";
+const DOMAIN = new RegExp("^(?:" + LABEL + "\\.)+" + LABEL + "$", "u");
+const LOCAL = /^(?!\.)(?!.*\.\.)[a-z0-9_'+.-]{1,64}(?<!\.)$/u;
 
 const ID_ALPHABET = "abcdefghijklmnopqrstuvwxyz234567";
 const LOOPBACK = new Set(["localhost", "127.0.0.1"]);
+const EXEMPT_MS = 7 * 24 * 3600 * 1000;
 const COLUMNS = `id, name, homepage, redirect_uris, post_logout_redirect_uris,
                  backchannel_logout_uri, allowed_scopes, confidential, trust,
-                 sector, created_at`;
+                 sector, created_at, pkce_exempt_until, access, allowed_emails`;
 const LIVE = "disabled_at IS NULL";
 
 function newId(): string {
@@ -60,7 +88,40 @@ function toRecord(row: Row): ClientRecord {
     trust: row.trust,
     allowedScopes: JSON.parse(row.allowed_scopes) as string[],
     createdAt: row.created_at,
+    pkceExemptUntil: row.pkce_exempt_until,
+    access: row.access,
+    allowedEmails: JSON.parse(row.allowed_emails) as string[],
   };
+}
+
+function entryValid(entry: string): boolean {
+  if (entry.length > 254) return false;
+  const at = entry.indexOf("@");
+  if (at < 0) return false;
+  const domain = entry.slice(at + 1);
+  return (
+    domain.length <= 253 &&
+    DOMAIN.test(domain) &&
+    (at === 0 || LOCAL.test(entry.slice(0, at)))
+  );
+}
+
+export function normaliseEntries(
+  lines: string[],
+): { entries: string[] } | { error: string } {
+  const entries = new Set<string>();
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (trimmed === "") continue;
+    const entry = lowerAscii(trimmed);
+    if (!entryValid(entry)) {
+      return { error: `${trimmed} is not an email address or an @domain.` };
+    }
+    entries.add(entry);
+  }
+  return entries.size > MAX_ENTRIES
+    ? { error: "An access list holds at most 50 entries." }
+    : { entries: [...entries] };
 }
 
 function address(value: string, what: string): URL {
@@ -108,7 +169,32 @@ function backchannel(value: string): void {
   }
 }
 
-function validate(input: NewClient, fixed: string | null): string {
+function readRule(input: NewClient): { access: Access; entries: string[] } {
+  const access = input.access ?? "everyone";
+  if (!ACCESS_RULES.includes(access)) {
+    throw new InvalidClient("Access is everyone, owner or listed.");
+  }
+  const lines = input.allowedEmails ?? [];
+  if (access !== "listed") {
+    if (lines.some((line) => line.trim() !== "")) {
+      throw new InvalidClient("Only a listed rule has an access list.");
+    }
+    return { access, entries: [] };
+  }
+  const found = normaliseEntries(lines);
+  if ("error" in found) throw new InvalidClient(found.error);
+  if (found.entries.length === 0) {
+    throw new InvalidClient(
+      "An access list needs at least one address or @domain.",
+    );
+  }
+  return { access, entries: found.entries };
+}
+
+function validate(
+  input: NewClient,
+  fixed: string | null,
+): { host: string; access: Access; entries: string[] } {
   const name = input.name.trim();
   if ([...name].length < 1 || [...name].length > 64 || /\p{Cc}/u.test(name)) {
     throw new InvalidClient("Give the client a name of 1 to 64 characters.");
@@ -148,7 +234,15 @@ function validate(input: NewClient, fixed: string | null): string {
       `Scopes are openid, email and profile, and openid is required.`,
     );
   }
-  return host;
+  if (
+    input.testSuite === true &&
+    (input.trust !== "outside" || !input.confidential)
+  ) {
+    throw new InvalidClient(
+      "Only an outside, confidential client can be a test-suite client.",
+    );
+  }
+  return { host, ...readRule(input) };
 }
 
 export async function registerClient(
@@ -156,16 +250,18 @@ export async function registerClient(
   input: NewClient,
   createdBy: string,
 ): Promise<{ id: string; secret: string | null }> {
-  const sector = validate(input, null);
+  const { host: sector, access, entries } = validate(input, null);
   const id = newId();
-  const now = new Date().toISOString();
+  const at = Date.now();
+  const now = new Date(at).toISOString();
   const secret = input.confidential ? randomToken(32) : null;
   await env.DB.prepare(
     `INSERT INTO oauth_clients
        (id, name, homepage, redirect_uris, post_logout_redirect_uris,
         backchannel_logout_uri, allowed_scopes, confidential, trust,
-        secret_hash, sector, approved_at, created_by, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        secret_hash, sector, approved_at, created_by, created_at,
+        pkce_exempt_until, access, allowed_emails)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   )
     .bind(
       id,
@@ -182,6 +278,9 @@ export async function registerClient(
       now,
       createdBy,
       now,
+      input.testSuite === true ? new Date(at + EXEMPT_MS).toISOString() : null,
+      access,
+      JSON.stringify(entries),
     )
     .run();
   return { id, secret };
@@ -216,10 +315,18 @@ export async function updateClient(
   id: string,
   patch: Partial<NewClient>,
 ): Promise<boolean> {
+  if ("testSuite" in patch) {
+    throw new InvalidClient(
+      "A test-suite mark is set at registration and cannot change.",
+    );
+  }
   const row = await liveRow(env, id);
   if (row === null) return false;
   const current = toRecord(row);
   const next: NewClient = { ...current, ...patch };
+  if (next.access !== "listed" && patch.allowedEmails === undefined) {
+    next.allowedEmails = [];
+  }
   if (next.confidential !== current.confidential) {
     throw new InvalidClient(
       "A client cannot change between confidential and public. Register a new one.",
@@ -230,12 +337,12 @@ export async function updateClient(
       "A client's trust cannot change, because it decides how its subjects are made. Register a new one.",
     );
   }
-  validate(next, row.sector);
+  const { access, entries } = validate(next, row.sector);
   await env.DB.prepare(
     `UPDATE oauth_clients
      SET name = ?, homepage = ?, redirect_uris = ?,
          post_logout_redirect_uris = ?, backchannel_logout_uri = ?,
-         allowed_scopes = ?
+         allowed_scopes = ?, access = ?, allowed_emails = ?
      WHERE id = ? AND ${LIVE}`,
   )
     .bind(
@@ -245,10 +352,49 @@ export async function updateClient(
       JSON.stringify(next.postLogoutRedirectUris),
       next.backchannelLogoutUri,
       JSON.stringify(next.allowedScopes),
+      access,
+      JSON.stringify(entries),
       id,
     )
     .run();
+  if (patch.access !== undefined || patch.allowedEmails !== undefined) {
+    await revokeRefused(env, id, { access, allowedEmails: entries });
+  }
   return true;
+}
+
+async function revokeRefused(
+  env: Env,
+  clientId: string,
+  rule: { access: Access; allowedEmails: string[] },
+): Promise<void> {
+  if (rule.access === "everyone") return;
+  const { results } = await env.DB.prepare(
+    `SELECT g.id, u.email, u.email_verified_at, u.role
+     FROM oauth_grants g
+     JOIN users u ON u.id = g.user_id
+     WHERE g.client_id = ? AND g.revoked_at IS NULL`,
+  )
+    .bind(clientId)
+    .all<{
+      id: string;
+      email: string;
+      email_verified_at: string | null;
+      role: string;
+    }>();
+  await revokeGrants(
+    env,
+    results
+      .filter(
+        (row) =>
+          !accessAllows(rule, {
+            email: row.email,
+            verified: row.email_verified_at !== null,
+            role: row.role,
+          }),
+      )
+      .map((row) => row.id),
+  );
 }
 
 export async function disableClient(env: Env, id: string): Promise<boolean> {

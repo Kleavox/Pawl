@@ -24,6 +24,7 @@ import { Paged, Unread, useReadAgain } from "./Lists";
 import {
   Actions,
   Form,
+  Lines,
   Loader,
   Note,
   PlainButton,
@@ -31,31 +32,31 @@ import {
   Title,
   ViewButton,
 } from "./panel";
+import { AccessStep } from "./Access";
+import { MoreStep } from "./More";
 import {
+  accessLine,
+  draftOf,
+  EMPTY,
   leadOf,
+  originFrom,
+  pkceLine,
   type Draft,
   type Made,
   type RegisteredClient,
 } from "./registered";
 import { SecretStep } from "./Secret";
 import { TrustStep } from "./Trust";
-
-const EMPTY: Draft = { title: "", address: "", returnTo: "", trust: "outside" };
-
-function originFrom(address: string): string {
-  return address.trim().replace(/\/+$/u, "");
-}
+import { WhoStep } from "./Who";
 
 function metaOf(app: RegisteredClient): string {
   const where = (app.redirectUris[0] ?? "").replace(/^https?:\/\//u, "");
   return [
     where === "" ? "--" : where,
     app.trust === "first_party" ? "first-party" : "outside",
-    app.trust === "outside"
-      ? app.confidential
-        ? "confidential"
-        : "public + PKCE"
-      : null,
+    app.confidential ? "confidential" : "public + PKCE",
+    accessLine(app),
+    pkceLine(app),
   ]
     .filter((part): part is string => part !== null)
     .join(" · ");
@@ -200,79 +201,22 @@ function NameStep(props: {
 
 function ReturnStep(props: {
   draft: Draft;
-  editing: RegisteredClient | null;
+  editing: boolean;
   onDraft: (draft: Draft) => void;
-  onMade: (made: Made) => void;
 }): ReactNode {
   const pass = usePass();
   const shown = pass.state.view === "registry-return";
   const { draft, editing } = props;
 
-  function register(): Promise<Made> {
-    return withConfirmation(
-      pass,
-      () =>
-        apiFetch<{ client: RegisteredClient; secret: string }>(
-          "/api/registry/clients",
-          {
-            method: "POST",
-            body: JSON.stringify({
-              name: draft.title.trim(),
-              homepage: originFrom(draft.address),
-              redirectUris: [draft.returnTo.trim()],
-              trust: draft.trust,
-            }),
-          },
-        ),
-      "register an app",
-    );
-  }
-
-  async function change(app: RegisteredClient): Promise<Made> {
-    const { client } = await withConfirmation(
-      pass,
-      () =>
-        apiFetch<{ client: RegisteredClient }>(
-          `/api/registry/clients/${encodeURIComponent(app.id)}`,
-          {
-            method: "PATCH",
-            body: JSON.stringify({
-              name: draft.title.trim(),
-              homepage:
-                draft.address.trim() === "" ? null : originFrom(draft.address),
-              redirectUris: [
-                draft.returnTo.trim(),
-                ...app.redirectUris.slice(1),
-              ],
-            }),
-          },
-        ),
-      "change an app",
-    );
-    return { client, secret: null };
-  }
-
-  async function save(event: FormEvent): Promise<void> {
-    event.preventDefault();
-    if (pass.state.busy) return;
-    begin(pass);
-    try {
-      props.onMade(await (editing === null ? register() : change(editing)));
-    } catch (cause) {
-      failed(pass, cause);
-    }
-  }
-
   return (
-    <Frame
-      name="registry-return"
-      labelledBy="registry-return-title"
-      go={editing === null ? "Register" : "Save"}
-    >
-      <Title id="registry-return-title">{`${leadOf(editing !== null)} — return.`}</Title>
+    <Frame name="registry-return" labelledBy="registry-return-title" go="Next">
+      <Title id="registry-return-title">{`${leadOf(editing)} — return.`}</Title>
       <Form
         id={shown ? SCREEN_FORM : undefined}
-        onSubmit={(event) => void save(event)}
+        onSubmit={(event) => {
+          event.preventDefault();
+          pass.dispatch({ type: "open", view: "registry-more" });
+        }}
       >
         <Field
           label="Return address"
@@ -285,6 +229,13 @@ function ReturnStep(props: {
             props.onDraft({ ...draft, returnTo: event.target.value })
           }
           data-autofocus=""
+        />
+        <Lines
+          label="Other return addresses"
+          name="more"
+          hint="One a line. Same host as the return address."
+          value={draft.more}
+          onChange={(more) => props.onDraft({ ...draft, more })}
         />
       </Form>
       <Note aside>
@@ -375,6 +326,14 @@ export function RegistrySteps(): ReactNode {
     return () => window.removeEventListener("pagehide", wipe);
   }, []);
 
+  const holdsSecret = secretShown && typeof made?.secret === "string";
+  useEffect(() => {
+    if (!holdsSecret) return;
+    const ask = (event: BeforeUnloadEvent): void => event.preventDefault();
+    window.addEventListener("beforeunload", ask);
+    return () => window.removeEventListener("beforeunload", ask);
+  }, [holdsSecret]);
+
   return (
     <>
       <ListStep
@@ -383,12 +342,7 @@ export function RegistrySteps(): ReactNode {
         onRetry={reload}
         onEdit={(app) => {
           setEditing(app);
-          setDraft({
-            title: app.name,
-            address: app.homepage ?? "",
-            returnTo: app.redirectUris[0] ?? "",
-            trust: app.trust,
-          });
+          setDraft(draftOf(app));
           pass.dispatch({ type: "open", view: "registry-name" });
         }}
         onRemove={(app) => {
@@ -403,7 +357,10 @@ export function RegistrySteps(): ReactNode {
       />
       <NameStep draft={draft} editing={editing !== null} onDraft={setDraft} />
       <TrustStep draft={draft} editing={editing !== null} onDraft={setDraft} />
-      <ReturnStep
+      <ReturnStep draft={draft} editing={editing !== null} onDraft={setDraft} />
+      <MoreStep draft={draft} editing={editing !== null} onDraft={setDraft} />
+      <AccessStep draft={draft} editing={editing} onDraft={setDraft} />
+      <WhoStep
         draft={draft}
         editing={editing}
         onDraft={setDraft}

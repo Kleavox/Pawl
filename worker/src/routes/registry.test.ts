@@ -60,12 +60,15 @@ function call(
 }
 
 async function register(body: unknown = NEW_CLIENT): Promise<{
-  client: { id: string };
+  client: { id: string; pkceExemptUntil: string | null };
   secret: string | null;
 }> {
   const response = await call(await cookieFor("ADMIN"), "POST", "", body);
   expect(response.status).toBe(201);
-  return (await response.json()) as { client: { id: string }; secret: null };
+  return (await response.json()) as {
+    client: { id: string; pkceExemptUntil: string | null };
+    secret: null;
+  };
 }
 
 beforeEach(() => {
@@ -122,6 +125,244 @@ describe("the client registry, for the owner", () => {
       allowedScopes: ["openid", "email", "profile"],
     });
     expect(secret).not.toBeNull();
+  });
+
+  it("accepts testSuite on registration and returns pkceExemptUntil", async () => {
+    const before = Date.now();
+    const { client } = await register({ ...NEW_CLIENT, testSuite: true });
+    const week = 7 * 24 * 3600 * 1000;
+    const until = Date.parse(client.pkceExemptUntil ?? "");
+    expect(until).toBeGreaterThanOrEqual(before + week);
+    expect(until).toBeLessThanOrEqual(Date.now() + week);
+
+    const listed = (await (
+      await call(await cookieFor("ADMIN"), "GET")
+    ).json()) as { clients: { id: string }[] };
+    expect(listed.clients).toEqual([
+      expect.objectContaining({
+        id: client.id,
+        pkceExemptUntil: client.pkceExemptUntil,
+      }),
+    ]);
+
+    const plain = await register();
+    expect(plain.client.pkceExemptUntil).toBeNull();
+    const audited = db.sqlite
+      .prepare("SELECT metadata_json FROM auth_events WHERE event_type = ?")
+      .all("client_registered") as { metadata_json: string }[];
+    expect(
+      audited.map((row) => JSON.parse(row.metadata_json).testSuite as unknown),
+    ).toEqual([true, false]);
+  });
+
+  it("refuses testSuite on a first-party or a public client with the registry's message", async () => {
+    const cookie = await cookieFor("ADMIN");
+    for (const other of [{ trust: "first_party" }, { confidential: false }]) {
+      const response = await call(cookie, "POST", "", {
+        ...NEW_CLIENT,
+        ...other,
+        testSuite: true,
+      });
+      expect(response.status).toBe(400);
+      expect(await response.json()).toMatchObject({
+        code: "invalid_input",
+        message:
+          "Only an outside, confidential client can be a test-suite client.",
+      });
+    }
+    expect(
+      db.sqlite.prepare("SELECT COUNT(*) AS n FROM oauth_clients").get(),
+    ).toEqual({ n: 0 });
+  });
+
+  it("refuses testSuite in a change", async () => {
+    const marked = await register({ ...NEW_CLIENT, testSuite: true });
+    const plain = await register();
+    const cookie = await cookieFor("ADMIN");
+    for (const { id } of [marked.client, plain.client]) {
+      for (const testSuite of [true, false]) {
+        const response = await call(cookie, "PATCH", `/${id}`, { testSuite });
+        expect(response.status).toBe(400);
+        expect(await response.json()).toMatchObject({
+          code: "invalid_input",
+          message:
+            "A test-suite mark is set at registration and cannot change.",
+        });
+      }
+    }
+    expect(
+      db.sqlite
+        .prepare("SELECT pkce_exempt_until FROM oauth_clients WHERE id = ?")
+        .get(marked.client.id),
+    ).toEqual({ pkce_exempt_until: marked.client.pkceExemptUntil });
+    expect(
+      db.sqlite
+        .prepare("SELECT pkce_exempt_until FROM oauth_clients WHERE id = ?")
+        .get(plain.client.id),
+    ).toEqual({ pkce_exempt_until: null });
+  });
+
+  it("registers, lists and changes the rule and the list of who is let in", async () => {
+    const cookie = await cookieFor("ADMIN");
+    const bare = await register();
+    expect(bare.client).toMatchObject({
+      access: "everyone",
+      allowedEmails: [],
+    });
+
+    const listed = await register({
+      ...NEW_CLIENT,
+      access: "listed",
+      allowedEmails: [" Ana@Product.Test ", "@Team.Test", "ana@product.test"],
+    });
+    expect(listed.client).toMatchObject({
+      access: "listed",
+      allowedEmails: ["ana@product.test", "@team.test"],
+    });
+    const owner = await register({ ...NEW_CLIENT, access: "owner" });
+    expect(owner.client).toMatchObject({ access: "owner", allowedEmails: [] });
+
+    const all = (await (await call(cookie, "GET")).json()) as {
+      clients: { id: string; access: string; allowedEmails: string[] }[];
+    };
+    expect(
+      all.clients.map(({ id, access, allowedEmails }) => ({
+        id,
+        access,
+        allowedEmails,
+      })),
+    ).toEqual([
+      { id: bare.client.id, access: "everyone", allowedEmails: [] },
+      {
+        id: listed.client.id,
+        access: "listed",
+        allowedEmails: ["ana@product.test", "@team.test"],
+      },
+      { id: owner.client.id, access: "owner", allowedEmails: [] },
+    ]);
+
+    const changed = await call(cookie, "PATCH", `/${bare.client.id}`, {
+      access: "listed",
+      allowedEmails: ["bo@product.test"],
+    });
+    expect(changed.status).toBe(200);
+    expect(await changed.json()).toMatchObject({
+      client: { access: "listed", allowedEmails: ["bo@product.test"] },
+    });
+    const widened = await call(cookie, "PATCH", `/${bare.client.id}`, {
+      access: "everyone",
+    });
+    expect(widened.status).toBe(200);
+    expect(await widened.json()).toMatchObject({
+      client: { access: "everyone", allowedEmails: [] },
+    });
+    const audited = db.sqlite
+      .prepare("SELECT metadata_json FROM auth_events WHERE event_type = ?")
+      .all("client_updated") as { metadata_json: string }[];
+    expect(
+      audited.map((row) => JSON.parse(row.metadata_json).fields as unknown),
+    ).toEqual([["access", "allowedEmails"], ["access"]]);
+  });
+
+  it("does not infer a listed rule from a list", async () => {
+    const cookie = await cookieFor("ADMIN");
+    const response = await call(cookie, "POST", "", {
+      ...NEW_CLIENT,
+      allowedEmails: ["ana@product.test"],
+    });
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({
+      code: "invalid_input",
+      message: "Only a listed rule has an access list.",
+    });
+  });
+
+  it("refuses a rule or a list it cannot take, with the verbatim messages, and stores nothing", async () => {
+    const cookie = await cookieFor("ADMIN");
+    const refused = async (extra: Record<string, unknown>) => {
+      const response = await call(cookie, "POST", "", {
+        ...NEW_CLIENT,
+        ...extra,
+      });
+      expect(response.status).toBe(400);
+      const body = (await response.json()) as { code: string; message: string };
+      expect(body.code).toBe("invalid_input");
+      return body.message;
+    };
+    expect(await refused({ access: "nobody" })).toBe(
+      "Access is everyone, owner or listed.",
+    );
+    expect(await refused({ access: "listed" })).toBe(
+      "An access list needs at least one address or @domain.",
+    );
+    expect(await refused({ access: "listed", allowedEmails: [""] })).toBe(
+      "An access list needs at least one address or @domain.",
+    );
+    expect(
+      await refused({ access: "owner", allowedEmails: ["a@x.test"] }),
+    ).toBe("Only a listed rule has an access list.");
+    expect(
+      await refused({ access: "listed", allowedEmails: ["*@x.test"] }),
+    ).toBe("*@x.test is not an email address or an @domain.");
+    expect(
+      await refused({
+        access: "listed",
+        allowedEmails: Array.from({ length: 51 }, (_, n) => `p${n}@x.test`),
+      }),
+    ).toBe("An access list holds at most 50 entries.");
+    expect(
+      (await call(cookie, "POST", "", { ...NEW_CLIENT, allowedEmails: "a" }))
+        .status,
+    ).toBe(400);
+    expect(
+      db.sqlite.prepare("SELECT COUNT(*) AS n FROM oauth_clients").get(),
+    ).toEqual({ n: 0 });
+
+    const { client } = await register();
+    for (const patch of [
+      { access: "listed" },
+      { allowedEmails: ["a@x.test"] },
+      { access: "nobody" },
+    ]) {
+      expect((await call(cookie, "PATCH", `/${client.id}`, patch)).status).toBe(
+        400,
+      );
+    }
+    expect(
+      db.sqlite
+        .prepare("SELECT access, allowed_emails FROM oauth_clients")
+        .get(),
+    ).toEqual({ access: "everyone", allowed_emails: "[]" });
+  });
+
+  it("revokes the grants a tightened rule refuses, through the API", async () => {
+    const cookie = await cookieFor("ADMIN");
+    const { client } = await register();
+    seedUser(db, { id: "ana", email: "ana@product.test" });
+    seedUser(db, { id: "bo", email: "bo@product.test" });
+    for (const user of ["ana", "bo"]) {
+      db.sqlite
+        .prepare(
+          `INSERT INTO oauth_grants (id, user_id, client_id, subject, scopes)
+           VALUES (?, ?, ?, ?, '["openid"]')`,
+        )
+        .run(`g-${user}`, user, client.id, `s-${user}`);
+    }
+    const response = await call(cookie, "PATCH", `/${client.id}`, {
+      access: "listed",
+      allowedEmails: ["ana@product.test"],
+    });
+    expect(response.status).toBe(200);
+    expect(
+      db.sqlite
+        .prepare(
+          "SELECT user_id, revoked_at IS NULL AS open FROM oauth_grants ORDER BY user_id",
+        )
+        .all(),
+    ).toEqual([
+      { user_id: "ana", open: 1 },
+      { user_id: "bo", open: 0 },
+    ]);
   });
 
   it("writes the registration to the audit log without the secret", async () => {

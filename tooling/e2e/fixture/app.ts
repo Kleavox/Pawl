@@ -23,6 +23,8 @@ interface Env {
   OUTSIDE_ID: string;
   SPA_ID: string;
   SECRET_ID: string;
+  OWNER_ONLY_ID: string;
+  LISTED_ID: string;
   CLIENT_SECRET: string;
   RECORDS: Records;
 }
@@ -60,7 +62,7 @@ interface Tokens {
 
 const BACKCHANNEL_EVENT = "http://schemas.openid.net/event/backchannel-logout";
 const RECORD_PREFIX = "logout:";
-const ALGORITHMS = ["ES256"];
+const ALGORITHMS = ["RS256", "ES256"];
 
 let provider: Promise<Provider> | undefined;
 
@@ -109,6 +111,8 @@ function kinds(env: Env): Kind[] {
     { prefix: "", id: env.CLIENT_ID, secret: null },
     { prefix: "/outside", id: env.OUTSIDE_ID, secret: null },
     { prefix: "/secret", id: env.SECRET_ID, secret: env.CLIENT_SECRET },
+    { prefix: "/owner-only", id: env.OWNER_ONLY_ID, secret: null },
+    { prefix: "/listed", id: env.LISTED_ID, secret: null },
   ];
 }
 
@@ -514,9 +518,10 @@ export default {
           url.pathname === "/spa/login" ? "login" : "callback",
         );
       }
-      const route = /^(\/outside|\/secret)?\/(login|callback)$/u.exec(
-        url.pathname,
-      );
+      const route =
+        /^(\/outside|\/secret|\/owner-only|\/listed)?\/(login|callback)$/u.exec(
+          url.pathname,
+        );
       if (route) {
         const kind = kinds(env).find(
           (candidate) => candidate.prefix === (route[1] ?? ""),

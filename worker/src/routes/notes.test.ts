@@ -1,4 +1,5 @@
 import { readdirSync, readFileSync } from "node:fs";
+import { URL } from "node:url";
 import { describe, expect, it } from "vitest";
 
 import app from "../app";
@@ -113,5 +114,14 @@ describe("the links to the sheets", () => {
       )
       .map((file) => file.pathname.split("/").slice(-3).join("/"));
     expect(offenders).toEqual(["src/routes/notes.ts"]);
+  });
+
+  it("open in the same tab: no source of the page or the drawing writes _blank or a target=", () => {
+    const roots = ["../../../apps/key/src/", "../../../packages/ui/src/"];
+    const offenders = roots
+      .flatMap((root) => sources(new URL(root, import.meta.url)))
+      .filter((file) => /_blank|\btarget=/u.test(readFileSync(file, "utf8")))
+      .map((file) => file.pathname.split("/").slice(-3).join("/"));
+    expect(offenders).toEqual([]);
   });
 });

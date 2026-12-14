@@ -1,8 +1,9 @@
 import { Button, FocusMarks } from "@pawl/ui";
-import type {
-  ButtonHTMLAttributes,
-  ComponentPropsWithoutRef,
-  ReactNode,
+import {
+  useId,
+  type ButtonHTMLAttributes,
+  type ComponentPropsWithoutRef,
+  type ReactNode,
 } from "react";
 
 export const LINK =
@@ -185,6 +186,51 @@ export function Field(
         </FocusMarks>
         {action}
       </div>
+    </div>
+  );
+}
+
+export function Lines(props: {
+  label: string;
+  name: string;
+  value: string;
+  onChange: (value: string) => void;
+  placeholder?: string;
+  hint?: string;
+}): ReactNode {
+  const id = useId();
+  return (
+    <div data-part="field" className="flex w-full min-w-0 flex-col gap-[8px]">
+      <label
+        htmlFor={id}
+        className="type-label min-w-0 text-ink-body [overflow-wrap:anywhere]"
+      >
+        {props.label}
+      </label>
+      <FocusMarks>
+        <textarea
+          id={id}
+          name={props.name}
+          rows={2}
+          autoComplete="off"
+          autoCapitalize="off"
+          spellCheck={false}
+          placeholder={props.placeholder}
+          aria-describedby={props.hint === undefined ? undefined : `${id}-hint`}
+          value={props.value}
+          onChange={(event) => props.onChange(event.target.value)}
+          className="type-body-m box-border block min-h-[54px] w-full min-w-0 resize-y border-[1.25px] border-rule-strong bg-paper-raised px-[16px] py-[14px] text-ink-strong outline-none placeholder:text-ink-muted focus:border-[2px] focus:border-signal-base focus-visible:shadow-none"
+        />
+      </FocusMarks>
+      {props.hint === undefined ? null : (
+        <p
+          id={`${id}-hint`}
+          data-part="hint"
+          className="type-body-s m-0 min-w-0 text-ink-muted [overflow-wrap:anywhere]"
+        >
+          {props.hint}
+        </p>
+      )}
     </div>
   );
 }

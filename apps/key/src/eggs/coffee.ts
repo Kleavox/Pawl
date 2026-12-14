@@ -11,7 +11,7 @@ export interface Spot {
 const INSET = { x: 660, y: 488 } as const;
 
 export function spotOf(framing: Framing): Spot {
-  const detail = framing === "B" ? DETAIL.B : DETAIL.A;
+  const detail = framing === "B" || framing === "LOCK" ? DETAIL.B : DETAIL.A;
   return { left: detail.x + INSET.x, top: detail.y + INSET.y };
 }
 

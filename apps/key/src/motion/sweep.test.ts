@@ -1,11 +1,4 @@
-import {
-  BACKLASH_DEG,
-  DETAIL_D,
-  engaged,
-  NOSE_CLEAR,
-  PAWL_LIFT_SCALE,
-  rideAt,
-} from "@pawl/ui";
+import { BACKLASH_DEG, DETAIL_D, engaged, NOSE_CLEAR, rideAt } from "@pawl/ui";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
@@ -33,7 +26,14 @@ import {
 } from "./index";
 import { bar, CLEAR, DIGIT, restAngle, rotor, TOOTH } from "./parts";
 import { play } from "../sound";
-import { FAKED, overlap, sweep, timeline, type Timeline } from "./sweep-kit";
+import {
+  FAKED,
+  overlap,
+  sweep,
+  timeline,
+  type Timeline,
+  viewX,
+} from "./sweep-kit";
 
 vi.mock("../sound", () => ({ play: vi.fn() }));
 
@@ -62,9 +62,7 @@ function scene(): MotionParts {
           <text data-shows="engaged" style="opacity: 1"></text>
           <text data-shows="clear" style="opacity: 0"></text>
         </g>
-        <g data-part="edge-view">
-          <rect data-part="edge-pawl" data-follows="pawl" data-slide="" data-ratio="${-PAWL_LIFT_SCALE}" style="transform: translateY(0px)"></rect>
-        </g>
+        ${viewX()}
       </svg>
       <div data-part="hub"></div>
       <div data-name="out"></div>
@@ -337,7 +335,7 @@ describe("every motion of the wheel and the pawl", () => {
   );
 
   it.each(CASES)(
-    "%s slides View X's pawl with the lift, cut or not",
+    "%s slides View X's holes with the wheel and its pawl and spring with the lift, cut or not",
     (_name, wheel, pawl, steps) => {
       const { detail } = swept(wheel, pawl, ...steps);
       expect(detail.slide, JSON.stringify(detail)).toBeLessThanOrEqual(0.05);

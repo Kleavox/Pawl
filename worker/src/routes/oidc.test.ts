@@ -39,12 +39,18 @@ const ISSUER = "https://pawl.product.test";
 const DES_CB = "https://des.product.test/callback";
 const ACCESS_CB = "https://team.cloudflareaccess.com/cdn-cgi/access/callback";
 const SPA_CB = "https://spa.product.test/cb";
+const SUITE_CB = "https://suite.product.test/cb";
 const DES_BYE = "https://des.product.test/";
 const ACCESS_BYE = "https://team.cloudflareaccess.com/goodbye";
 const VERIFIER = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
-const SECRETS = { notes: "notes-secret", "docs-access": "access-secret" };
+const SECRETS = {
+  notes: "notes-secret",
+  "docs-access": "access-secret",
+  suite: "suite-secret",
+};
 
-type ClientId = "notes" | "docs-access" | "spa";
+type ClientId = "notes" | "docs-access" | "spa" | "suite";
+type Params = Record<string, string | undefined>;
 
 let signingKey: string;
 let challenge: string;
@@ -140,13 +146,11 @@ const callbacks: Record<ClientId, string> = {
   notes: DES_CB,
   "docs-access": ACCESS_CB,
   spa: SPA_CB,
+  suite: SUITE_CB,
 };
 
-function authorizeQuery(
-  client: ClientId,
-  params: Record<string, string> = {},
-): string {
-  return new URLSearchParams({
+function authorizeQuery(client: ClientId, params: Params = {}): string {
+  const query = new URLSearchParams({
     client_id: client,
     redirect_uri: callbacks[client],
     response_type: "code",
@@ -155,8 +159,12 @@ function authorizeQuery(
     nonce: "n-1",
     code_challenge: challenge,
     code_challenge_method: "S256",
-    ...params,
-  }).toString();
+  });
+  for (const [name, value] of Object.entries(params)) {
+    if (value === undefined) query.delete(name);
+    else query.set(name, value);
+  }
+  return query.toString();
 }
 
 async function cookieFor(userId = "user-1"): Promise<string> {
@@ -173,7 +181,7 @@ async function cookieFor(userId = "user-1"): Promise<string> {
 
 async function signedInAuthorize(
   client: ClientId,
-  params: Record<string, string> = {},
+  params: Params = {},
   userId = "user-1",
   override?: Partial<Env>,
 ) {
@@ -233,9 +241,9 @@ function location(response: Response): URL {
 async function codeFor(
   client: ClientId,
   userId = "user-1",
-  params: Record<string, string> = {},
+  params: Params = {},
 ): Promise<string> {
-  if (client === "docs-access") {
+  if (client === "docs-access" || client === "suite") {
     await consent(client, "allow", userId, params);
   }
   const response = await signedInAuthorize(client, params, userId);
@@ -246,9 +254,9 @@ async function codeFor(
 
 async function consent(
   client: ClientId,
-  decision: "allow" | "deny",
+  decision: "allow" | "deny" | "switch",
   userId = "user-1",
-  params: Record<string, string> = {},
+  params: Params = {},
   origin = ISSUER,
 ) {
   return call("/oauth/consent", {
@@ -272,7 +280,7 @@ function basic(client: string, secret: string): string {
 async function exchange(options: {
   client?: ClientId;
   code?: string;
-  verifier?: string;
+  verifier?: string | null;
   redirectUri?: string;
   secret?: string | null;
   origin?: string;
@@ -287,8 +295,10 @@ async function exchange(options: {
     grant_type: "authorization_code",
     code,
     redirect_uri: options.redirectUri ?? callbacks[client],
-    code_verifier: options.verifier ?? VERIFIER,
   });
+  if (options.verifier !== null) {
+    form.set("code_verifier", options.verifier ?? VERIFIER);
+  }
   const headers: Record<string, string> = {
     "content-type": "application/x-www-form-urlencoded",
   };
@@ -397,7 +407,7 @@ describe("discovery", () => {
       request_uri_parameter_supported: false,
       grant_types_supported: ["authorization_code", "refresh_token"],
       subject_types_supported: ["public", "pairwise"],
-      id_token_signing_alg_values_supported: ["ES256"],
+      id_token_signing_alg_values_supported: ["RS256", "ES256"],
       code_challenge_methods_supported: ["S256"],
       scopes_supported: ["openid", "email", "profile"],
       claims_supported: [
@@ -419,6 +429,17 @@ describe("discovery", () => {
         "none",
       ],
     });
+  });
+
+  it("lists RS256 and ES256 for ID tokens", async () => {
+    const config = (await (
+      await call("/.well-known/openid-configuration")
+    ).json()) as Record<string, unknown>;
+    expect(config.id_token_signing_alg_values_supported).toEqual([
+      "RS256",
+      "ES256",
+    ]);
+    expect(config.code_challenge_methods_supported).toEqual(["S256"]);
   });
 
   it("names every claim an ID token carries", async () => {
@@ -1648,6 +1669,193 @@ describe("/oauth/token", () => {
     const logged = JSON.stringify(lines);
     expect(logged).not.toContain("s3cret-client-secret");
     expect(logged).not.toContain(code);
+  });
+});
+
+describe("a test-suite client", () => {
+  const NO_PKCE: Params = {
+    code_challenge: undefined,
+    code_challenge_method: undefined,
+    nonce: undefined,
+  };
+  const DAY = 24 * 3600 * 1000;
+
+  function exemptUntil(at: number | null, client = "suite"): void {
+    db.sqlite
+      .prepare("UPDATE oauth_clients SET pkce_exempt_until = ? WHERE id = ?")
+      .run(at === null ? null : new Date(at).toISOString(), client);
+  }
+
+  function storedCode(): { code_challenge: string; nonce: string | null } {
+    return db.sqlite
+      .prepare("SELECT code_challenge, nonce FROM oauth_codes")
+      .get() as { code_challenge: string; nonce: string | null };
+  }
+
+  function refusal(response: Response): string | null {
+    expect(response.status).toBe(302);
+    return location(response).searchParams.get("error");
+  }
+
+  beforeEach(async () => {
+    seedClient(db, {
+      id: "suite",
+      name: "Suite",
+      redirectUris: [SUITE_CB],
+      firstParty: false,
+      secretHash: await hashToken(SECRETS.suite),
+    });
+    exemptUntil(Date.now() + 7 * DAY);
+  });
+
+  it("lets a test-suite client sign in without PKCE or nonce inside its seven days", async () => {
+    const signedOut = await call(
+      `/oauth/authorize?${authorizeQuery("suite", NO_PKCE)}`,
+    );
+    expect(signedOut.status).toBe(302);
+    expect(location(signedOut).origin).toBe(ISSUER);
+    expect(location(signedOut).searchParams.has("error")).toBe(false);
+    const asked = await signedInAuthorize("suite", NO_PKCE);
+    expect(asked.status).toBe(200);
+    expect(await asked.text()).toContain("Suite");
+    expect(codeCount()).toBe(0);
+
+    const code = await codeFor("suite", "user-1", NO_PKCE);
+    expect(storedCode()).toEqual({ code_challenge: "", nonce: null });
+
+    const response = await exchange({ client: "suite", code, verifier: null });
+    expect(response.status).toBe(200);
+    const body = (await response.json()) as Record<string, string>;
+    const claims = payloadOf(body.id_token ?? "");
+    expect(claims).toMatchObject({ aud: "suite", iss: ISSUER });
+    expect(claims).not.toHaveProperty("nonce");
+    expect(typeof body.access_token).toBe("string");
+  });
+
+  it("keeps the nonce it was given", async () => {
+    const code = await codeFor("suite", "user-1", {
+      ...NO_PKCE,
+      nonce: "n-7",
+    });
+    const response = await exchange({ client: "suite", code, verifier: null });
+    expect(
+      payloadOf(((await response.json()) as { id_token: string }).id_token),
+    ).toMatchObject({ nonce: "n-7" });
+  });
+
+  it("refuses an exempt request once the seven days are over", async () => {
+    exemptUntil(Date.now() - 1);
+    const query = `/oauth/authorize?${authorizeQuery("suite", NO_PKCE)}`;
+    expect(refusal(await call(query))).toBe("invalid_request");
+    expect(
+      refusal(await call(query, { headers: { cookie: await cookieFor() } })),
+    ).toBe("invalid_request");
+    expect(codeCount()).toBe(0);
+  });
+
+  it("refuses a code without PKCE redeemed after the seven days", async () => {
+    const early = await codeFor("suite", "user-1", NO_PKCE);
+    const late = await codeFor("suite", "user-1", NO_PKCE);
+    expect(
+      (await exchange({ client: "suite", code: early, verifier: null })).status,
+    ).toBe(200);
+
+    exemptUntil(Date.now() - 1);
+    const response = await exchange({
+      client: "suite",
+      code: late,
+      verifier: null,
+    });
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({ error: "invalid_grant" });
+  });
+
+  it("refuses a code_verifier for a code made without PKCE", async () => {
+    const code = await codeFor("suite", "user-1", NO_PKCE);
+    const response = await exchange({ client: "suite", code });
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({ error: "invalid_grant" });
+  });
+
+  it("refuses an empty code_verifier for a code made without PKCE", async () => {
+    const code = await codeFor("suite", "user-1", NO_PKCE);
+    const response = await exchange({ client: "suite", code, verifier: "" });
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({ error: "invalid_grant" });
+  });
+
+  it("refuses half a PKCE pair from an exempt client", async () => {
+    for (const half of [
+      { code_challenge_method: undefined, nonce: undefined },
+      { code_challenge: undefined, nonce: undefined },
+    ]) {
+      const query = `/oauth/authorize?${authorizeQuery("suite", half)}`;
+      expect(refusal(await call(query))).toBe("invalid_request");
+      expect(
+        refusal(await call(query, { headers: { cookie: await cookieFor() } })),
+      ).toBe("invalid_request");
+    }
+    expect(codeCount()).toBe(0);
+  });
+
+  it("checks the PKCE it is given exactly as for any other client", async () => {
+    expect(
+      refusal(
+        await call(
+          `/oauth/authorize?${authorizeQuery("suite", { code_challenge_method: "plain", code_challenge: VERIFIER })}`,
+        ),
+      ),
+    ).toBe("invalid_request");
+    expect(
+      refusal(
+        await call(
+          `/oauth/authorize?${authorizeQuery("suite", { code_challenge: "short" })}`,
+        ),
+      ),
+    ).toBe("invalid_request");
+
+    const code = await codeFor("suite");
+    expect(storedCode().code_challenge).toBe(challenge);
+    const bare = await exchange({ client: "suite", code, verifier: null });
+    expect(bare.status).toBe(400);
+    expect(await bare.json()).toMatchObject({ error: "invalid_grant" });
+    const proved = await exchange({ client: "suite" });
+    expect(proved.status).toBe(200);
+  });
+
+  it("never lets a first-party or a public client skip PKCE, whatever its row says", async () => {
+    db.sqlite
+      .prepare(
+        "UPDATE oauth_clients SET pkce_exempt_until = ? WHERE id IN ('notes', 'spa')",
+      )
+      .run(new Date(Date.now() + 7 * DAY).toISOString());
+    for (const client of ["notes", "spa"] as const) {
+      const query = `/oauth/authorize?${authorizeQuery(client, NO_PKCE)}`;
+      expect(refusal(await call(query)), client).toBe("invalid_request");
+    }
+    db.sqlite
+      .prepare("UPDATE oauth_clients SET trust = 'outside' WHERE id = 'spa'")
+      .run();
+    const open = `/oauth/authorize?${authorizeQuery("spa", NO_PKCE)}`;
+    expect(refusal(await call(open)), "spa outside").toBe("invalid_request");
+    expect(
+      refusal(await call(open, { headers: { cookie: await cookieFor() } })),
+      "spa outside, signed in",
+    ).toBe("invalid_request");
+    expect(codeCount()).toBe(0);
+  });
+
+  it("still requires PKCE from every other client", async () => {
+    exemptUntil(null);
+    for (const client of ["notes", "spa", "docs-access", "suite"] as const) {
+      const query = `/oauth/authorize?${authorizeQuery(client, NO_PKCE)}`;
+      expect(refusal(await call(query)), client).toBe("invalid_request");
+      expect(
+        refusal(await call(query, { headers: { cookie: await cookieFor() } })),
+        client,
+      ).toBe("invalid_request");
+    }
+    expect(codeCount()).toBe(0);
   });
 });
 
@@ -3816,6 +4024,21 @@ describe("signing out through Pawl", () => {
     );
   }
 
+  async function rsaKey(): Promise<string> {
+    const pair = (await crypto.subtle.generateKey(
+      {
+        name: "RSASSA-PKCS1-v1_5",
+        modulusLength: 2048,
+        publicExponent: new Uint8Array([1, 0, 1]),
+        hash: "SHA-256",
+      },
+      true,
+      ["sign", "verify"],
+    )) as CryptoKeyPair;
+    const pkcs8 = await crypto.subtle.exportKey("pkcs8", pair.privateKey);
+    return btoa(String.fromCharCode(...new Uint8Array(pkcs8 as ArrayBuffer)));
+  }
+
   async function expectAsksFirst(response: Response, cookie: string) {
     expect(response.status).toBe(200);
     expect(response.headers.get("location")).toBeNull();
@@ -4029,6 +4252,29 @@ describe("signing out through Pawl", () => {
       expect(response.status).toBe(302);
       expect(await alive(cookie)).toBe(false);
     });
+
+    it.each([
+      ["B", "A"],
+      ["A", "B"],
+    ] as const)(
+      "reads an id_token_hint signed by the older key of a mixed ring (signer %s, hint from %s)",
+      async (signer, older) => {
+        const secrets = { A: signingKey, B: await rsaKey() };
+        env = { ...env, OIDC_KEY_B: secrets.B } as Env;
+        db.sqlite
+          .prepare("UPDATE settings SET value = ? WHERE key = 'signing_slot'")
+          .run(signer);
+        const hintKey = await importSigningKey(secrets[older]);
+        expect(hintKey.jwk.alg).not.toBe((await loadSigningKey(env)).jwk.alg);
+        const cookie = await cookieFor();
+        const response = await logoutGet(cookie, {
+          id_token_hint: await mintedHint(cookie, {}, undefined, hintKey),
+          post_logout_redirect_uri: DES_BYE,
+        });
+        expect(response.status).toBe(302);
+        expect(await alive(cookie)).toBe(false);
+      },
+    );
 
     it("asks first, and signs nobody out, when the hint was made in another session", async () => {
       const older = await cookieFor();
@@ -4319,6 +4565,617 @@ describe("signing out through Pawl", () => {
       await consent("docs-access", "allow");
       await postLogout(`${SESSION_COOKIE}=stale`, { client_id: "docs-access" });
       expect(await sentClaims()).toEqual([]);
+    });
+  });
+});
+
+describe("who may sign in to an app", () => {
+  const TAG = "ACCESS · THIS APP IS NOT OPEN TO YOUR KEY";
+  const HOOK = "https://team.cloudflareaccess.com/logout/back";
+  const CONSENT_CSP = `default-src 'none'; script-src ${FIT_SCRIPT_HASH} ${CONSENT_SCRIPT_HASH}; style-src 'unsafe-inline'; img-src 'self'; font-src 'self'; base-uri 'none'; form-action 'self' https:; frame-ancestors 'none'; require-trusted-types-for 'script'`;
+
+  function admit(
+    client: ClientId,
+    access: "everyone" | "owner" | "listed",
+    emails: string[] = [],
+  ): void {
+    db.sqlite
+      .prepare(
+        "UPDATE oauth_clients SET access = ?, allowed_emails = ? WHERE id = ?",
+      )
+      .run(access, JSON.stringify(emails), client);
+  }
+
+  function grantsOf(client: string): number {
+    return (
+      db.sqlite
+        .prepare(
+          "SELECT COUNT(*) AS n FROM oauth_grants WHERE client_id = ? AND revoked_at IS NULL",
+        )
+        .get(client) as { n: number }
+    ).n;
+  }
+
+  function refreshTokens(): number {
+    return (
+      db.sqlite
+        .prepare("SELECT COUNT(*) AS n FROM oauth_refresh_tokens")
+        .get() as { n: number }
+    ).n;
+  }
+
+  async function refusedPage(
+    response: Response,
+    rule: "owner" | "listed",
+  ): Promise<string> {
+    expect(response.status).toBe(403);
+    expect(response.headers.get("location")).toBeNull();
+    expect(response.headers.get("content-type")).toContain("text/html");
+    expect(response.headers.get("content-security-policy")).toBe(CONSENT_CSP);
+    const body = await response.text();
+    expect(body).toContain('data-page="refused"');
+    expect(body).toContain(TAG);
+    expect(body).toContain("Docs doesn&#x27;t let this key in.");
+    expect(body).toContain(
+      rule === "listed"
+        ? "Its owner lets in only the people they listed. Nothing new was shared with Docs."
+        : "Its owner lets in only the owner&#x27;s key. Nothing new was shared with Docs.",
+    );
+    expect(body).not.toContain("wants to know you");
+    expect(body).not.toContain('action="/oauth/consent"');
+    expect(codeCount()).toBe(0);
+    await expectScriptsHashed(response, body);
+    return body;
+  }
+
+  function switchPost(
+    request: string,
+    options: { origin?: string | null; cookie?: string } = {},
+  ) {
+    const origin = options.origin === undefined ? ISSUER : options.origin;
+    return call("/oauth/switch", {
+      method: "POST",
+      headers: {
+        "content-type": FORM,
+        ...(origin === null ? {} : { origin }),
+        ...(options.cookie ? { cookie: options.cookie } : {}),
+      },
+      body: new URLSearchParams({ request }).toString(),
+    });
+  }
+
+  beforeEach(() => {
+    seedUser(db, {
+      id: "admin-1",
+      email: "boss@product.test",
+      username: "boss",
+      role: "ADMIN",
+    });
+    seedUser(db, { id: "user-3", email: "ana@team.test", username: "ana" });
+  });
+
+  describe("at /oauth/authorize", () => {
+    it("shows a person the rule refuses Pawl's own page at 403, with no consent and no code, naming who they are and the app and no other", async () => {
+      admit("docs-access", "listed", ["ana@team.test"]);
+      const body = await refusedPage(
+        await signedInAuthorize("docs-access"),
+        "listed",
+      );
+      expect(body).toContain(">signed in as<");
+      expect(body).toContain(">owner · owner@product.test<");
+      expect(body).toContain(">app<");
+      expect(body).toContain(">Docs · cloudflareaccess.com<");
+      expect(body).toContain(">Use another key<");
+      expect(body).toContain(">Back to Docs<");
+      expect(body).not.toContain("Notes");
+      expect(grantsOf("docs-access")).toBe(0);
+    });
+
+    it("says the owner rule in its own words", async () => {
+      admit("docs-access", "owner");
+      await refusedPage(await signedInAuthorize("docs-access"), "owner");
+    });
+
+    it("lets the owner in under the owner rule, to the consent page for a client that asks", async () => {
+      admit("docs-access", "owner");
+      const response = await signedInAuthorize("docs-access", {}, "admin-1");
+      expect(response.status).toBe(200);
+      expect(await response.text()).toContain("Docs wants to know you.");
+    });
+
+    it("holds a first-party client to the rule too, with no code", async () => {
+      admit("notes", "owner");
+      const refused = await signedInAuthorize("notes");
+      expect(refused.status).toBe(403);
+      expect(await refused.text()).toContain('data-page="refused"');
+      expect(codeCount()).toBe(0);
+      const admitted = await signedInAuthorize("notes", {}, "admin-1");
+      expect(admitted.status).toBe(302);
+      expect(location(admitted).searchParams.get("code")).toBeTruthy();
+    });
+
+    it("lets in a verified exact address and a verified address at a listed domain, and refuses a subdomain and a lookalike", async () => {
+      admit("docs-access", "listed", ["owner@product.test", "@team.test"]);
+      for (const user of ["user-1", "user-3"]) {
+        const response = await signedInAuthorize("docs-access", {}, user);
+        expect(response.status, user).toBe(200);
+        expect(await response.text()).toContain("Docs wants to know you.");
+      }
+      for (const email of [
+        "x@sub.team.test",
+        "x@team.test.evil.test",
+        "x@evilteam.test",
+        "owner2@product.test",
+      ]) {
+        db.sqlite
+          .prepare("UPDATE users SET email = ? WHERE id = 'user-3'")
+          .run(email);
+        const response = await signedInAuthorize("docs-access", {}, "user-3");
+        expect(response.status, email).toBe(403);
+      }
+    });
+
+    it("never lets in an unverified address, even one that equals an entry", async () => {
+      admit("docs-access", "listed", ["new@product.test"]);
+      const response = await signedInAuthorize("docs-access", {}, "user-2");
+      expect(response.status).toBe(403);
+      expect(await response.text()).toContain('data-page="refused"');
+      admit("docs-access", "listed", ["@product.test"]);
+      expect(
+        (await signedInAuthorize("docs-access", {}, "user-2")).status,
+      ).toBe(403);
+    });
+
+    it("reads the address from the account each time: a listed person who changes it is out at once, on the cookie they already held", async () => {
+      admit("docs-access", "listed", ["owner@product.test"]);
+      const cookie = await cookieFor();
+      const query = `/oauth/authorize?${authorizeQuery("docs-access")}`;
+      expect((await call(query, { headers: { cookie } })).status).toBe(200);
+      db.sqlite
+        .prepare(
+          "UPDATE users SET email = 'moved@product.test' WHERE id = 'user-1'",
+        )
+        .run();
+      const refused = await call(query, { headers: { cookie } });
+      expect(refused.status).toBe(403);
+      const body = await refused.text();
+      expect(body).toContain("owner · moved@product.test");
+      db.sqlite
+        .prepare(
+          "UPDATE users SET email = 'owner@product.test', email_verified_at = NULL WHERE id = 'user-1'",
+        )
+        .run();
+      expect((await call(query, { headers: { cookie } })).status).toBe(403);
+    });
+
+    it("reads the role from the account each time too", async () => {
+      admit("docs-access", "owner");
+      const cookie = await cookieFor("admin-1");
+      const query = `/oauth/authorize?${authorizeQuery("docs-access")}`;
+      expect((await call(query, { headers: { cookie } })).status).toBe(200);
+      db.sqlite
+        .prepare("UPDATE users SET role = 'USER' WHERE id = 'admin-1'")
+        .run();
+      expect((await call(query, { headers: { cookie } })).status).toBe(403);
+    });
+
+    it("answers a refused person access_denied at once with prompt=none, with the state and iss, and no page", async () => {
+      admit("docs-access", "owner");
+      const response = await signedInAuthorize("docs-access", {
+        prompt: "none",
+      });
+      expect(response.status).toBe(302);
+      const target = location(response);
+      expect(target.origin + target.pathname).toBe(ACCESS_CB);
+      expect(target.searchParams.get("error")).toBe("access_denied");
+      expect(target.searchParams.get("state")).toBe("s-1");
+      expect(target.searchParams.get("iss")).toBe(ISSUER);
+      expect(target.searchParams.has("code")).toBe(false);
+      expect(codeCount()).toBe(0);
+    });
+
+    it("still answers login_required to a signed-out prompt=none, before any rule", async () => {
+      admit("docs-access", "owner");
+      const response = await call(
+        `/oauth/authorize?${authorizeQuery("docs-access", { prompt: "none" })}`,
+      );
+      expect(location(response).searchParams.get("error")).toBe(
+        "login_required",
+      );
+    });
+
+    it("asks for the fresh sign-in first, and refuses only after it", async () => {
+      admit("docs-access", "owner");
+      const response = await signedInAuthorize("docs-access", {
+        prompt: "login",
+      });
+      expect(response.status).toBe(302);
+      expect(location(response).searchParams.get("reauth")).toBe("1");
+    });
+
+    it("leaves a client that lets everyone in exactly as it was", async () => {
+      const page = await signedInAuthorize("docs-access");
+      expect(page.status).toBe(200);
+      expect(await page.text()).toContain("Docs wants to know you.");
+      const code = await signedInAuthorize("notes");
+      expect(location(code).searchParams.get("code")).toBeTruthy();
+      expect(
+        (await signedInAuthorize("docs-access", { prompt: "none" })).status,
+      ).toBe(302);
+    });
+
+    it("makes the same answer by POST", async () => {
+      admit("docs-access", "owner");
+      const response = await postAuthorize(authorizeQuery("docs-access"), {
+        cookie: await cookieFor(),
+      });
+      await refusedPage(response, "owner");
+    });
+  });
+
+  describe("at /oauth/consent", () => {
+    it("grants nothing and issues no code when a refused person presses Allow", async () => {
+      admit("docs-access", "owner");
+      const body = await refusedPage(
+        await consent("docs-access", "allow"),
+        "owner",
+      );
+      expect(body).toContain(">Back to Docs<");
+      expect(grantsOf("docs-access")).toBe(0);
+    });
+
+    it("holds a first-party client to it as well", async () => {
+      admit("notes", "listed", ["ana@team.test"]);
+      const response = await consent("notes", "allow");
+      expect(response.status).toBe(403);
+      expect(codeCount()).toBe(0);
+      expect(grantsOf("notes")).toBe(0);
+    });
+
+    it("lets a listed person through to a code", async () => {
+      admit("docs-access", "listed", ["owner@product.test"]);
+      const response = await consent("docs-access", "allow");
+      expect(response.status).toBe(302);
+      expect(location(response).searchParams.get("code")).toBeTruthy();
+    });
+
+    it("still takes Deny and Switch from a refused person", async () => {
+      admit("docs-access", "owner");
+      const denied = await consent("docs-access", "deny");
+      expect(location(denied).searchParams.get("error")).toBe("access_denied");
+
+      const switched = await consent("docs-access", "switch");
+      expect(switched.status).toBe(303);
+      expect(switched.headers.get("set-cookie")).toContain("Max-Age=0");
+      const target = location(switched);
+      expect(target.origin + target.pathname).toBe(`${ISSUER}/`);
+      const returnTo = new URL(target.searchParams.get("returnTo") ?? "");
+      expect(returnTo.pathname).toBe("/oauth/authorize");
+      expect(returnTo.searchParams.get("client_id")).toBe("docs-access");
+      expect(grantsOf("docs-access")).toBe(0);
+      expect(codeCount()).toBe(0);
+    });
+  });
+
+  describe("at the token endpoint, for a code", () => {
+    it("refuses a code redeemed after the rule tightened, with invalid_grant, and revokes the grant", async () => {
+      const code = await codeFor("docs-access");
+      expect(grantsOf("docs-access")).toBe(1);
+      admit("docs-access", "listed", ["ana@team.test"]);
+      const response = await exchange({ client: "docs-access", code });
+      expect(response.status).toBe(400);
+      expect(await response.json()).toEqual({ error: "invalid_grant" });
+      expect(grantsOf("docs-access")).toBe(0);
+      expect(await grantRevoked()).toBe(true);
+    });
+
+    it("makes no grant for a first-party client's person the rule refuses", async () => {
+      const code = await codeFor("notes");
+      admit("notes", "owner");
+      const response = await exchange({ client: "notes", code });
+      expect(response.status).toBe(400);
+      expect(await response.json()).toEqual({ error: "invalid_grant" });
+      expect(grantsOf("notes")).toBe(0);
+    });
+
+    it("refuses once the address is no longer the one that was listed, or no longer verified", async () => {
+      admit("docs-access", "listed", ["owner@product.test"]);
+      const code = await codeFor("docs-access");
+      db.sqlite
+        .prepare(
+          "UPDATE users SET email = 'moved@product.test' WHERE id = 'user-1'",
+        )
+        .run();
+      expect(
+        (await (
+          await exchange({ client: "docs-access", code })
+        ).json()) as unknown,
+      ).toEqual({ error: "invalid_grant" });
+      expect(grantsOf("docs-access")).toBe(0);
+
+      db.sqlite
+        .prepare(
+          "UPDATE users SET email = 'owner@product.test', email_verified_at = NULL WHERE id = 'user-1'",
+        )
+        .run();
+      const second = await consent("docs-access", "allow");
+      expect(second.status).toBe(403);
+    });
+
+    it("gives the code to the person the rule lets in, and the same tokens as before", async () => {
+      admit("docs-access", "listed", ["@product.test"]);
+      const response = await exchange({ client: "docs-access" });
+      expect(response.status).toBe(200);
+      const body = (await response.json()) as Record<string, string>;
+      expect(payloadOf(body.id_token ?? "")).toMatchObject({
+        aud: "docs-access",
+        email: "owner@product.test",
+      });
+      expect(typeof body.refresh_token).toBe("string");
+    });
+  });
+
+  describe("at the token endpoint, for a refresh", () => {
+    async function tokens(userId = "user-1") {
+      const code = await codeFor("docs-access", userId);
+      return (await (
+        await exchange({ client: "docs-access", code })
+      ).json()) as { refresh_token: string; access_token: string };
+    }
+
+    it("refuses a refresh after the rule tightened, with invalid_grant, revokes the grant and drops its refresh tokens", async () => {
+      const { refresh_token } = await tokens();
+      expect(refreshTokens()).toBe(1);
+      admit("docs-access", "owner");
+      const response = await refreshResponse(refresh_token);
+      expect(response.status).toBe(400);
+      expect(await response.json()).toEqual({ error: "invalid_grant" });
+      expect(await grantRevoked()).toBe(true);
+      expect(refreshTokens()).toBe(0);
+    });
+
+    it("refuses an owner's refresh once they are no longer an ADMIN", async () => {
+      admit("docs-access", "owner");
+      const { refresh_token } = await tokens("admin-1");
+      const ok = await refreshResponse(refresh_token);
+      expect(ok.status).toBe(200);
+      const next = ((await ok.json()) as { refresh_token: string })
+        .refresh_token;
+      db.sqlite
+        .prepare("UPDATE users SET role = 'USER' WHERE id = 'admin-1'")
+        .run();
+      const response = await refreshResponse(next);
+      expect(response.status).toBe(400);
+      expect(await response.json()).toEqual({ error: "invalid_grant" });
+      expect(await findGrant(env, "admin-1", "docs-access")).toBeNull();
+    });
+
+    it("refuses once the listed person's address changed or lost its verification", async () => {
+      admit("docs-access", "listed", ["owner@product.test"]);
+      const { refresh_token } = await tokens();
+      db.sqlite
+        .prepare(
+          "UPDATE users SET email_verified_at = NULL WHERE id = 'user-1'",
+        )
+        .run();
+      const response = await refreshResponse(refresh_token);
+      expect(response.status).toBe(400);
+      expect(await response.json()).toEqual({ error: "invalid_grant" });
+      expect(await grantRevoked()).toBe(true);
+    });
+
+    it("keeps refreshing for a person the rule lets in", async () => {
+      admit("docs-access", "listed", ["owner@product.test"]);
+      const { refresh_token } = await tokens();
+      expect((await refreshResponse(refresh_token)).status).toBe(200);
+    });
+  });
+
+  describe("at /oauth/userinfo", () => {
+    async function accessToken(): Promise<string> {
+      const body = (await (
+        await exchange({ client: "docs-access" })
+      ).json()) as { access_token: string };
+      return body.access_token;
+    }
+
+    function userinfo(token: string) {
+      return call("/oauth/userinfo", {
+        headers: { authorization: `Bearer ${token}` },
+      });
+    }
+
+    it("answers 401 invalid_token to a token whose person the rule no longer lets in, and answers again if it lets them back", async () => {
+      const token = await accessToken();
+      expect((await userinfo(token)).status).toBe(200);
+      admit("docs-access", "owner");
+      const refused = await userinfo(token);
+      expect(refused.status).toBe(401);
+      expect(refused.headers.get("www-authenticate")).toContain(
+        'error="invalid_token"',
+      );
+      expect(await refused.json()).toEqual({ error: "invalid_token" });
+      admit("docs-access", "everyone");
+      expect((await userinfo(token)).status).toBe(200);
+    });
+
+    it("reads the address and verification live", async () => {
+      admit("docs-access", "listed", ["owner@product.test"]);
+      const token = await accessToken();
+      expect((await userinfo(token)).status).toBe(200);
+      db.sqlite
+        .prepare(
+          "UPDATE users SET email_verified_at = NULL WHERE id = 'user-1'",
+        )
+        .run();
+      expect((await userinfo(token)).status).toBe(401);
+      db.sqlite
+        .prepare(
+          "UPDATE users SET email_verified_at = '2026-10-08T00:00:00.000Z', email = 'moved@product.test' WHERE id = 'user-1'",
+        )
+        .run();
+      expect((await userinfo(token)).status).toBe(401);
+    });
+
+    it("follows the role live for the owner rule", async () => {
+      admit("docs-access", "owner");
+      const code = await codeFor("docs-access", "admin-1");
+      const body = (await (
+        await exchange({ client: "docs-access", code })
+      ).json()) as { access_token: string };
+      expect((await userinfo(body.access_token)).status).toBe(200);
+      db.sqlite
+        .prepare("UPDATE users SET role = 'USER' WHERE id = 'admin-1'")
+        .run();
+      expect((await userinfo(body.access_token)).status).toBe(401);
+    });
+
+    it("still answers a cross-origin caller of a public client as before", async () => {
+      const code = await codeFor("spa");
+      const response = await exchange({ client: "spa", code, secret: null });
+      expect(response.status).toBe(200);
+      const { access_token } = (await response.json()) as {
+        access_token: string;
+      };
+      const answer = await call("/oauth/userinfo", {
+        headers: {
+          authorization: `Bearer ${access_token}`,
+          origin: SPA_CB.slice(0, -3),
+        },
+      });
+      expect(answer.status).toBe(200);
+      expect(answer.headers.get("access-control-allow-origin")).toBe(
+        SPA_CB.slice(0, -3),
+      );
+    });
+  });
+
+  describe("at /oauth/switch", () => {
+    afterEach(() => {
+      vi.unstubAllGlobals();
+    });
+
+    it("ends the session as sign-out does and sends the person to sign in again for the same request", async () => {
+      const cookie = await cookieFor();
+      const query = authorizeQuery("docs-access");
+      const response = await switchPost(query, { cookie });
+      expect(response.status).toBe(303);
+      expect(response.headers.get("set-cookie")).toContain("Max-Age=0");
+      const target = location(response);
+      expect(target.origin + target.pathname).toBe(`${ISSUER}/`);
+      const returnTo = new URL(target.searchParams.get("returnTo") ?? "");
+      expect(returnTo.pathname).toBe("/oauth/authorize");
+      expect(returnTo.search.slice(1)).toBe(query);
+      expect(
+        await getSession(env, cookie.slice(`${SESSION_COOKIE}=`.length)),
+      ).toBeNull();
+    });
+
+    it("tells the apps that asked to be told, like sign-out", async () => {
+      const calls: string[] = [];
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async (input: unknown) => {
+          calls.push(String(input));
+          return new Response(null, { status: 200 });
+        }),
+      );
+      db.sqlite
+        .prepare(
+          "UPDATE oauth_clients SET backchannel_logout_uri = ? WHERE id = 'docs-access'",
+        )
+        .run(HOOK);
+      await consent("docs-access", "allow");
+      const cookie = await cookieFor();
+      const signedIn = await call(
+        `/oauth/authorize?${authorizeQuery("docs-access")}`,
+        { headers: { cookie } },
+      );
+      const code = location(signedIn).searchParams.get("code") ?? "";
+      expect((await exchange({ client: "docs-access", code })).status).toBe(
+        200,
+      );
+      admit("docs-access", "owner");
+      const response = await switchPost(authorizeQuery("docs-access"), {
+        cookie,
+      });
+      expect(response.status).toBe(303);
+      await Promise.allSettled(pending);
+      expect(calls).toEqual([HOOK]);
+    });
+
+    it("keeps the fresh sign-in the app asked for", async () => {
+      const response = await switchPost(
+        authorizeQuery("docs-access", { prompt: "login" }),
+        { cookie: await cookieFor() },
+      );
+      const target = location(response);
+      expect(target.searchParams.get("reauth")).toBe("1");
+      const returnTo = new URL(target.searchParams.get("returnTo") ?? "");
+      expect(returnTo.searchParams.get("prompt")).toBe("login");
+      expect(returnTo.searchParams.get("pawl_reauth")).toMatch(/\S{20,}/u);
+    });
+
+    it("takes Pawl's own origin only, like consent, and ends nothing for another", async () => {
+      const cookie = await cookieFor();
+      for (const origin of ["https://evil.test", null, "null"]) {
+        const response = await switchPost(authorizeQuery("docs-access"), {
+          cookie,
+          origin,
+        });
+        expect(response.status, String(origin)).toBe(403);
+      }
+      expect(
+        await getSession(env, cookie.slice(`${SESSION_COOKIE}=`.length)),
+      ).not.toBeNull();
+    });
+
+    it("validates the request it carries from scratch", async () => {
+      const response = await switchPost(
+        authorizeQuery("docs-access", { redirect_uri: "https://evil.test/cb" }),
+        { cookie: await cookieFor() },
+      );
+      await expectBadRequestPage(response, "evil");
+    });
+
+    it("sends a person without a session to sign in, with nothing to end", async () => {
+      const response = await switchPost(authorizeQuery("docs-access"));
+      expect(response.status).toBe(303);
+      expect(location(response).origin).toBe(ISSUER);
+    });
+
+    it("is what the refused page's button posts", async () => {
+      admit("docs-access", "owner");
+      const cookie = await cookieFor();
+      const page = await (
+        await call(`/oauth/authorize?${authorizeQuery("docs-access")}`, {
+          headers: { cookie },
+        })
+      ).text();
+      const form = /<form[^>]*>/u.exec(page)?.[0] ?? "";
+      expect(form).toContain('method="post"');
+      expect(form).toContain('action="/oauth/switch"');
+      const carried =
+        /<input type="hidden" name="request" value="([^"]*)"/u.exec(page)?.[1];
+      expect(plain(carried ?? "")).toBe(authorizeQuery("docs-access"));
+      expect((await switchPost(plain(carried ?? ""), { cookie })).status).toBe(
+        303,
+      );
+    });
+
+    it("is what Back to the app links to: access_denied with the state, no code", async () => {
+      admit("docs-access", "owner");
+      const page = await (await signedInAuthorize("docs-access")).text();
+      const back =
+        /<a[^>]*href="([^"]*)"[^>]*>(?:(?!<\/a>).)*Back to Docs/u.exec(
+          page,
+        )?.[1];
+      const target = new URL(plain(back ?? ""));
+      expect(target.origin + target.pathname).toBe(ACCESS_CB);
+      expect(target.searchParams.get("error")).toBe("access_denied");
+      expect(target.searchParams.get("state")).toBe("s-1");
+      expect(target.searchParams.get("iss")).toBe(ISSUER);
+      expect(target.searchParams.has("code")).toBe(false);
     });
   });
 });

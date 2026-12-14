@@ -11,6 +11,7 @@ const ROWS = [
   ["5", "PINION z10 m20", "C45", "1"],
   ["6", "DRIVE GEAR z14 + CRANK", "C45", "1"],
   ["7", "FRAME LUG", "S235", "1"],
+  ["8", "SAFETY PIN", "C45 HRD", "1"],
 ] as const;
 
 export function PartsList(): ReactNode {

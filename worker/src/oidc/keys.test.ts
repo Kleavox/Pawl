@@ -8,9 +8,16 @@ import { mintAccessToken, verifyAccessToken } from "./tokens";
 
 const ISSUER = "https://pawl.product.test";
 
-async function generated(): Promise<string> {
+async function generated(kind: "EC" | "RSA" = "EC"): Promise<string> {
   const pair = (await crypto.subtle.generateKey(
-    { name: "ECDSA", namedCurve: "P-256" },
+    kind === "RSA"
+      ? {
+          name: "RSASSA-PKCS1-v1_5",
+          modulusLength: 2048,
+          publicExponent: new Uint8Array([1, 0, 1]),
+          hash: "SHA-256",
+        }
+      : { name: "ECDSA", namedCurve: "P-256" },
     true,
     ["sign", "verify"],
   )) as CryptoKeyPair;
@@ -21,13 +28,16 @@ async function generated(): Promise<string> {
 async function ring(
   slot: string,
   held: ("A" | "B" | "C")[] = ["A", "B", "C"],
+  rsa: ("A" | "B" | "C")[] = [],
 ): Promise<{ env: Env; db: TestDb; secrets: Record<string, string> }> {
   const db = migratedDb();
   db.sqlite
     .prepare("UPDATE settings SET value = ? WHERE key = 'signing_slot'")
     .run(slot);
   const secrets: Record<string, string> = {};
-  for (const name of held) secrets[name] = await generated();
+  for (const name of held) {
+    secrets[name] = await generated(rsa.includes(name) ? "RSA" : "EC");
+  }
   const env = {
     DB: db.DB,
     PUBLIC_ORIGIN: ISSUER,
@@ -121,6 +131,42 @@ describe("publicJwks", () => {
     expect(kids).toEqual([await kidOf(secrets.B), await kidOf(secrets.A)]);
   });
 
+  it("publishes an EC and an RSA key side by side in a mixed ring", async () => {
+    const { env, secrets } = await ring("A", ["A", "B", "C"], ["B"]);
+    const { keys } = await publicJwks(env);
+    expect(keys.map(({ kty, alg }) => [kty, alg])).toEqual([
+      ["EC", "ES256"],
+      ["RSA", "RS256"],
+      ["EC", "ES256"],
+    ]);
+    expect(keys.map(({ kid }) => kid)).toEqual([
+      await kidOf(secrets.A),
+      await kidOf(secrets.B),
+      await kidOf(secrets.C),
+    ]);
+    const published = keys[1];
+    expect(published).toMatchObject({ kty: "RSA", use: "sig", e: "AQAB" });
+    expect(published).toHaveProperty("n");
+    for (const key of keys) {
+      for (const secret of ["d", "p", "q", "dp", "dq", "qi"]) {
+        expect(key).not.toHaveProperty(secret);
+      }
+    }
+  });
+
+  it("publishes RSA keys alone and in the reverse mix", async () => {
+    const alone = await ring("A", ["A"], ["A"]);
+    expect((await publicJwks(alone.env)).keys.map(({ alg }) => alg)).toEqual([
+      "RS256",
+    ]);
+    const reverse = await ring("B", ["A", "B", "C"], ["A", "C"]);
+    expect((await publicJwks(reverse.env)).keys.map(({ alg }) => alg)).toEqual([
+      "ES256",
+      "RS256",
+      "RS256",
+    ]);
+  });
+
   it("publishes a key held in two slots once", async () => {
     const { env, secrets } = await ring("A");
     const twin = { ...env, OIDC_KEY_C: secrets.A } as Env;
@@ -161,6 +207,31 @@ describe("loadSigningKey", () => {
     await expect(
       mintAccessToken(env, { audience: ISSUER, sub: "u", scopes: [] }),
     ).rejects.toThrow(/OIDC_KEY_B/);
+  });
+
+  it("signs with the slot's own algorithm", async () => {
+    for (const [slot, alg] of [
+      ["A", "ES256"],
+      ["B", "RS256"],
+    ] as const) {
+      const { env, secrets } = await ring(slot, ["A", "B"], ["B"]);
+      const signer = await loadSigningKey(env);
+      expect(signer.jwk.alg).toBe(alg);
+      const token = await mintAccessToken(env, {
+        audience: ISSUER,
+        sub: "user-1",
+        scopes: ["openid"],
+      });
+      const header = JSON.parse(atob(token.split(".")[0] ?? "")) as {
+        alg: string;
+        kid: string;
+      };
+      expect(header.alg).toBe(alg);
+      expect(header.kid).toBe(await kidOf(secrets[slot]));
+      expect(await verifyAccessToken(env, token, ISSUER)).toMatchObject({
+        sub: "user-1",
+      });
+    }
   });
 
   it("imports a slot once and again when its secret changes", async () => {
@@ -206,6 +277,37 @@ describe("tokens across the ring", () => {
         "at+jwt",
       );
       expect(await verifyAccessToken(env, token, ISSUER), slot).not.toBeNull();
+    }
+  });
+
+  it("verifies a token signed by the other kind of key in a mixed ring", async () => {
+    for (const [current, older] of [
+      ["A", "B"],
+      ["B", "A"],
+    ] as const) {
+      const { env, secrets } = await ring(current, ["A", "B"], ["B"]);
+      const now = Math.floor(Date.now() / 1000);
+      const token = await signJwt(
+        await importSigningKey(secrets[older] ?? ""),
+        {
+          iss: ISSUER,
+          aud: ISSUER,
+          sub: "user-1",
+          scope: "openid",
+          iat: now,
+          exp: now + 600,
+        },
+        "at+jwt",
+      );
+      expect(
+        await verifyAccessToken(env, token, ISSUER),
+        current,
+      ).not.toBeNull();
+      const rotated = { ...env, [`OIDC_KEY_${older}`]: await generated() };
+      expect(
+        await verifyAccessToken(rotated as Env, token, ISSUER),
+        current,
+      ).toBeNull();
     }
   });
 

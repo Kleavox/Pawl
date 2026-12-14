@@ -45,19 +45,35 @@ describe("the theme, Tailwind's one configuration file", () => {
     );
   });
 
-  it("hides every card while exploring on a desktop, by opacity and transform on the motion tokens, and never on a phone", () => {
-    const desk = /@media \(width >= 700px\) \{(.*?\} \})/.exec(flat)![1]!;
-    expect(desk).toContain(
-      "[data-detail] { transition: opacity var(--dur-out) var(--ease-out), transform var(--dur-out) var(--ease-out); }",
+  it("never hides a card while exploring: no rule moves or fades a card, and no rule names the exploring state", () => {
+    expect(flat).not.toContain("data-exploring");
+    for (const rule of flat.matchAll(/([^{}]*data-detail[^{}]*)\{([^}]*)\}/g)) {
+      expect(rule[2], rule[1]).not.toMatch(
+        /opacity|transform|visibility|transition/,
+      );
+    }
+  });
+
+  it("outlines every region of the sheet in a dashed rule at rest and in signal on hover and focus, shows the tag of the card's own region at rest and the others' on hover and focus, in screen pixels at any camera, with no transition", () => {
+    const px = "calc(1 / (var(--world-s) * var(--fit)))";
+    expect(flat).toContain(
+      "[data-region] { cursor: pointer; background: transparent; outline: calc(1px / (var(--world-s) * var(--fit))) dashed var(--color-ink-muted); outline-offset: 0; }",
     );
-    expect(desk).toContain(
-      "[data-camera][data-exploring] [data-detail] { opacity: 0; transform: translateY(24px); }",
+    expect(flat).toContain(
+      "[data-region]:is(:hover, :focus-visible) { outline: calc(2px / (var(--world-s) * var(--fit))) solid var(--color-signal-base); outline-offset: 0; background: color-mix(in srgb, var(--color-signal-base) 10%, transparent); }",
     );
-    const explore = [
-      ...flat.matchAll(/[^{}]*data-exploring[^{}]*\{([^}]*)\}/g),
-    ];
-    expect(explore).toHaveLength(1);
-    expect(explore[0]![1]).not.toMatch(/display|visibility/);
+    expect(flat).toContain(
+      `[data-region] [data-tag] { opacity: 0; transform: scale(${px}); transform-origin: left bottom; }`,
+    );
+    expect(flat).toContain(
+      "[data-region][data-own] [data-tag] { transform-origin: left top; }",
+    );
+    expect(flat).toContain(
+      "[data-region][data-own] [data-tag], [data-region]:is(:hover, :focus-visible) [data-tag] { opacity: 1; }",
+    );
+    for (const rule of flat.matchAll(/([^{}]*data-region[^{}]*)\{([^}]*)\}/g)) {
+      expect(rule[2], rule[1]).not.toMatch(/transition|animation/);
+    }
   });
 
   it("runs no animation forever", () => {
@@ -91,20 +107,21 @@ describe("the theme, Tailwind's one configuration file", () => {
     );
   });
 
-  it("slides a follower that slides, by its ratio times the sine of the pawl's turn, and never turns it", () => {
-    const slide = '[data-follows="pawl"][data-slide]';
-    expect(flat).toContain(
-      `html[data-page="ask"] ${slide} { animation-name: test-rise; }`,
-    );
-    expect(flat).toContain(
-      `html[data-page="released"] ${slide} { animation-name: rise; }`,
-    );
-    expect(flat).toContain(
-      "50% { transform: translateY(calc(var(--ratio, 0) * sin(var(--turn-hold)) * 1px)); }",
-    );
-    expect(flat).toContain(
-      "@keyframes rise { from { transform: translateY(0px); } }",
-    );
+  it("holds every follower that slides still at its pose on the Worker's pages, after every rule that would turn it", () => {
+    const still =
+      "html[data-page] [data-follows][data-slide] { animation: none; }";
+    expect(flat).toContain(still);
+    const at = flat.indexOf(still);
+    for (const rule of [
+      'html[data-page="ask"] :is([data-part="pawl"], [data-follows="pawl"])',
+      'html[data-page="ask"] :is([data-part="wheel"], [data-follows="wheel"])',
+      'html[data-page="released"] :is([data-part="pawl"], [data-follows="pawl"])',
+      'html[data-page="released"] :is([data-part="wheel"], [data-follows="wheel"])',
+    ]) {
+      expect(flat.indexOf(rule), rule).toBeGreaterThan(-1);
+      expect(flat.indexOf(rule), rule).toBeLessThan(at);
+    }
+    expect(flat).not.toMatch(/test-rise|@keyframes rise/);
   });
 });
 

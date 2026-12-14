@@ -18,6 +18,7 @@
   "scripts": {
     "cam": "node scripts/cam.mjs",
     "css:pages": "node scripts/page-css.mjs",
+    "edge": "node scripts/edge.mjs",
     "test": "vitest run",
     "typecheck": "tsc -p tsconfig.json --noEmit --checkers 1 && tsc -p tsconfig.test.json --noEmit --checkers 1"
   },

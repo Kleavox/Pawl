@@ -18,7 +18,9 @@ const USAGE: &str = "usage:
   pawl keys placed
   pawl client register --name <name> --redirect-uri <uri> [--redirect-uri <uri> ...]
                        [--id <slug>] [--trust first_party|outside] [--post-logout <uri> ...]
-                       [--backchannel <uri>] [--scope <scope> ...] [--public] [--local]
+                       [--backchannel <uri>] [--scope <scope> ...] [--homepage <uri>]
+                       [--public] [--test-suite] [--local]
+                       [--allow everyone|owner] [--allow-email <address or @domain> ...]
   pawl admin promote --email <address> [--local]
   pawl admin promote --list [--local]
   pawl admin disable <email> [--local]
@@ -66,24 +68,53 @@ fn render_local(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
-fn register(args: &[String], local: bool) -> Result<(), String> {
-    let confidential = !has(args, "--public");
-    let secret = confidential.then(keygen::secret);
+fn access_rule(args: &[String]) -> Result<(client::Access, Vec<String>), String> {
+    if let Some(arg) = args.iter().find(|arg| {
+        arg.to_ascii_lowercase().starts_with("--al")
+            && !matches!(arg.as_str(), "--allow" | "--allow-email")
+    }) {
+        return Err(format!("Unknown flag {arg}."));
+    }
+    let emails = values(args, "--allow-email");
+    if emails.len() != args.iter().filter(|arg| *arg == "--allow-email").count() {
+        return Err("--allow-email needs an address or @domain.".into());
+    }
+    let access = if has(args, "--allow") {
+        client::Access::parse(value(args, "--allow").unwrap_or_default())?
+    } else if emails.is_empty() {
+        client::Access::Everyone
+    } else {
+        client::Access::Listed
+    };
+    Ok((access, emails))
+}
+
+fn registration(args: &[String]) -> Result<client::Registration, String> {
     let scopes = values(args, "--scope");
-    let registration = client::Registration {
+    let (access, allowed_emails) = access_rule(args)?;
+    Ok(client::Registration {
         id: value(args, "--id").map_or_else(client::new_id, str::to_owned),
         name: value(args, "--name").ok_or(USAGE)?.to_owned(),
         redirect_uris: values(args, "--redirect-uri"),
         post_logout_redirect_uris: values(args, "--post-logout"),
         backchannel_logout_uri: value(args, "--backchannel").map(str::to_owned),
         trust: value(args, "--trust").unwrap_or("outside").to_owned(),
-        confidential,
+        confidential: !has(args, "--public"),
         scopes: if scopes.is_empty() {
             vec!["openid".into(), "email".into(), "profile".into()]
         } else {
             scopes
         },
-    };
+        homepage: value(args, "--homepage").map(str::to_owned),
+        test_suite: has(args, "--test-suite"),
+        access,
+        allowed_emails,
+    })
+}
+
+fn register(args: &[String], local: bool) -> Result<(), String> {
+    let registration = registration(args)?;
+    let secret = registration.confidential.then(keygen::secret);
     d1::run(&client::prepare(&registration, secret.as_deref())?, local)?;
     println!("\nRegistered {}.", registration.id);
     if let Some(secret) = secret {
@@ -138,6 +169,166 @@ fn main() -> ExitCode {
         Err(message) => {
             eprintln!("\n{message}");
             ExitCode::FAILURE
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use client::Access;
+
+    fn args(words: &[&str]) -> Vec<String> {
+        words.iter().map(|word| (*word).to_owned()).collect()
+    }
+
+    fn sql(words: &[&str]) -> Result<String, String> {
+        let mut all = args(&[
+            "--name",
+            "Docs",
+            "--redirect-uri",
+            "https://docs.example.test/cb",
+        ]);
+        all.extend(args(words));
+        client::prepare(&registration(&all)?, Some("s"))
+    }
+
+    #[test]
+    fn a_list_beside_a_rule_that_is_not_listed_is_refused_from_the_flags_to_the_statement() {
+        for rule in ["owner", "everyone"] {
+            assert_eq!(
+                sql(&["--allow", rule, "--allow-email", "x@y.z"]),
+                Err("Only a listed rule has an access list.".to_owned()),
+                "{rule}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_flags_reach_the_statement_as_the_rule_and_its_list() {
+        assert!(sql(&[]).unwrap().ends_with(", 'everyone', '[]')"));
+        assert!(
+            sql(&["--allow", "owner"])
+                .unwrap()
+                .ends_with(", 'owner', '[]')")
+        );
+        for words in [
+            &["--allow-email", "X@Y.z", "--allow-email", "@w.test"][..],
+            &[
+                "--allow",
+                "listed",
+                "--allow-email",
+                "X@Y.z",
+                "--allow-email",
+                "@w.test",
+            ][..],
+        ] {
+            assert!(
+                sql(words)
+                    .unwrap()
+                    .ends_with(r#", 'listed', '["x@y.z","@w.test"]')"#),
+                "{words:?}"
+            );
+        }
+        assert_eq!(
+            sql(&["--allow", "listed"]),
+            Err("An access list needs at least one address or @domain.".to_owned())
+        );
+    }
+
+    #[test]
+    fn no_flag_is_everyone() {
+        assert_eq!(
+            access_rule(&args(&["--name", "x"])),
+            Ok((Access::Everyone, Vec::new()))
+        );
+    }
+
+    #[test]
+    fn allow_names_the_rule() {
+        for (word, rule) in [
+            ("everyone", Access::Everyone),
+            ("owner", Access::Owner),
+            ("listed", Access::Listed),
+        ] {
+            assert_eq!(
+                access_rule(&args(&["--allow", word])),
+                Ok((rule, Vec::new())),
+                "{word}"
+            );
+        }
+    }
+
+    #[test]
+    fn allow_email_alone_means_listed_and_keeps_every_value_in_order() {
+        assert_eq!(
+            access_rule(&args(&[
+                "--allow-email",
+                "b@x.com",
+                "--allow-email",
+                "@y.com"
+            ])),
+            Ok((
+                Access::Listed,
+                vec!["b@x.com".to_owned(), "@y.com".to_owned()]
+            ))
+        );
+    }
+
+    #[test]
+    fn allow_email_beside_allow_keeps_the_stated_rule_for_prepare_to_judge() {
+        assert_eq!(
+            access_rule(&args(&["--allow", "owner", "--allow-email", "a@x.com"])),
+            Ok((Access::Owner, vec!["a@x.com".to_owned()]))
+        );
+        assert_eq!(
+            access_rule(&args(&["--allow", "listed", "--allow-email", "a@x.com"])),
+            Ok((Access::Listed, vec!["a@x.com".to_owned()]))
+        );
+    }
+
+    #[test]
+    fn refuses_a_near_miss_of_an_access_flag_instead_of_ignoring_it() {
+        for (words, flag) in [
+            (&["--allow=owner"][..], "--allow=owner"),
+            (&["--alow", "owner"][..], "--alow"),
+            (&["--allow-emails", "x@y.z"][..], "--allow-emails"),
+            (&["--allow-email=a@x.com"][..], "--allow-email=a@x.com"),
+            (&["--name", "x", "--alow", "owner"][..], "--alow"),
+            (&["--Allow", "owner"][..], "--Allow"),
+            (&["--ALLOW-EMAIL", "a@x.com"][..], "--ALLOW-EMAIL"),
+        ] {
+            assert_eq!(
+                access_rule(&args(words)),
+                Err(format!("Unknown flag {flag}.")),
+                "{words:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn refuses_a_rule_word_that_is_not_one_and_a_flag_with_no_value() {
+        for words in [
+            &["--allow", "nobody"][..],
+            &["--allow", ""][..],
+            &["--name", "x", "--allow"][..],
+            &["--allow", "--allow-email", "a@x.com"][..],
+        ] {
+            assert_eq!(
+                access_rule(&args(words)),
+                Err("Access is everyone, owner or listed.".to_owned()),
+                "{words:?}"
+            );
+        }
+        for words in [
+            &["--allow-email"][..],
+            &["--allow-email", "a@x.com", "--allow-email"][..],
+        ] {
+            assert_eq!(
+                access_rule(&args(words)),
+                Err("--allow-email needs an address or @domain.".to_owned()),
+                "{words:?}"
+            );
         }
     }
 }

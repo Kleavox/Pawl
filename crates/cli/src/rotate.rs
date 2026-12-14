@@ -176,8 +176,7 @@ mod tests {
     use super::*;
     use base64::Engine;
     use base64::engine::general_purpose::STANDARD;
-    use p256::SecretKey;
-    use p256::pkcs8::DecodePrivateKey;
+    use rsa::pkcs8::DecodePrivateKey;
     use serde_json::json;
 
     #[derive(Default)]
@@ -242,7 +241,7 @@ mod tests {
         assert_eq!(fake.calls, ["state", "held", "put OIDC_KEY_C", "run"]);
         assert_eq!(fake.put.len(), 1);
         let der = STANDARD.decode(&fake.put[0].1).expect("base64");
-        assert!(SecretKey::from_pkcs8_der(&der).is_ok());
+        assert!(rsa::PrivateKey::from_pkcs8_der(&der).is_ok());
         assert!(fake.sql[0].contains("SET value = 'B' WHERE key = 'signing_slot'"));
         assert!(fake.sql[0].contains("'rotated_at'"));
         assert!(

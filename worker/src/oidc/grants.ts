@@ -113,16 +113,31 @@ export async function recordGrant(
   return { id: existing.id, userId, clientId, subject, scopes: kept };
 }
 
+const REVOKE_CHUNK = 50;
+
+export async function revokeGrants(
+  env: Env,
+  grantIds: string[],
+): Promise<void> {
+  const statements: D1PreparedStatement[] = [];
+  for (let at = 0; at < grantIds.length; at += REVOKE_CHUNK) {
+    const ids = grantIds.slice(at, at + REVOKE_CHUNK);
+    const marks = ids.map(() => "?").join(",");
+    statements.push(
+      env.DB.prepare(
+        `UPDATE oauth_grants SET revoked_at = datetime('now')
+         WHERE id IN (${marks}) AND revoked_at IS NULL`,
+      ).bind(...ids),
+      env.DB.prepare(
+        `DELETE FROM oauth_refresh_tokens WHERE grant_id IN (${marks})`,
+      ).bind(...ids),
+    );
+  }
+  if (statements.length > 0) await env.DB.batch(statements);
+}
+
 export async function revokeGrant(env: Env, grantId: string): Promise<void> {
-  await env.DB.batch([
-    env.DB.prepare(
-      `UPDATE oauth_grants SET revoked_at = datetime('now')
-       WHERE id = ? AND revoked_at IS NULL`,
-    ).bind(grantId),
-    env.DB.prepare(`DELETE FROM oauth_refresh_tokens WHERE grant_id = ?`).bind(
-      grantId,
-    ),
-  ]);
+  await revokeGrants(env, [grantId]);
 }
 
 export async function revokeGrantFor(

@@ -1,4 +1,13 @@
-import { BACKLASH_DEG, NOSE_CLEAR, rideAt, yieldAt } from "@pawl/ui";
+import {
+  BACKLASH_DEG,
+  EDGE_VIEW,
+  NOSE_CLEAR,
+  rideAt,
+  type Slide,
+  slideTransform,
+  spanAt,
+  yieldAt,
+} from "@pawl/ui";
 import { BAR, DUR, EASE } from "@pawl/ui/motion";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -42,7 +51,17 @@ import {
   wind,
   type MotionParts,
 } from "./index";
-import { bar, calm, CLEAR, degreesOf, rotor, stepping } from "./parts";
+import {
+  bar,
+  begin,
+  calm,
+  CLEAR,
+  degreesOf,
+  rotor,
+  stepping,
+  taskNow,
+} from "./parts";
+import { viewX } from "./sweep-kit";
 
 vi.mock("../sound", () => ({ play: vi.fn() }));
 
@@ -170,6 +189,7 @@ function scene(): Scene {
       </div>
       <div data-name="stamp" data-part="stamp" data-kind="signed"></div>
       <div data-name="pin" data-part="pin"></div>
+      <div data-name="rod" data-part="edge-pin"></div>
       <div data-name="hub" data-part="hub"></div>
       <div data-name="out"></div>
       <div data-name="in">
@@ -212,6 +232,7 @@ function scene(): Scene {
     rack: named("rack"),
     focus: named("focus"),
     pin: named("pin"),
+    rod: named("rod"),
   } as MotionParts & Record<string, HTMLElement>;
 }
 
@@ -994,30 +1015,93 @@ describe("X2, X3 · the passkey wait", () => {
 });
 
 describe("X7 · the safety catch", () => {
-  it("drops the pin in over 180 ms on the click curve and flips the hub", () => {
+  const RETRACTED = `translateX(${-EDGE_VIEW.pin.rod.travel}px)`;
+
+  it("shows the pin end-on and slides the rod in over 180 ms on the click curve, and flips the hub", () => {
     const parts = scene();
     const { list, got } = run(() => catchIn(parts));
     expectRows(
       list,
       [
         ["pin", 0, 180, "click"],
+        ["rod", 0, 180, "click"],
         ["hub", 0, 160, "·"],
       ],
       got,
     );
-    expect(list[0]!.keys).toEqual([
-      { opacity: 1, transform: "translateY(-16px) rotate(20deg)" },
-      { opacity: 1, transform: "translateY(0) rotate(0deg)" },
+    expect(list[0]!.keys).toEqual([{ opacity: 0 }, { opacity: 1 }]);
+    expect(list[1]!.keys).toEqual([
+      { opacity: 0, transform: RETRACTED },
+      { opacity: 1, transform: "translateX(0px)" },
     ]);
   });
 
-  it("lifts the pin out and fades it over 160 ms", () => {
+  it("waits for the camera: the pin and the rod start after the glide it is given, the hub flips at once", () => {
+    const parts = scene();
+    const { list, got } = run(() => catchIn(parts, DUR.panMin));
+    expectRows(
+      list,
+      [
+        ["pin", DUR.panMin, 180, "click"],
+        ["rod", DUR.panMin, 180, "click"],
+        ["hub", 0, 160, "·"],
+      ],
+      got,
+    );
+  });
+
+  it("cuts the waiting bars when the catch is left before the camera has arrived, so the pin and the rod never come back after the draw-out", () => {
+    const parts = scene();
+    const { list: waiting } = run(() => catchIn(parts, DUR.panMin));
+    const held = waiting.filter(
+      (entry) => entry.el === parts.pin || entry.el === parts.rod,
+    );
+    expect(held).toHaveLength(2);
+    const { list: out } = run(() => catchOut(parts));
+    for (const entry of held) {
+      expect(entry.animation.committed, entry.animation.id).toBe(1);
+      expect(entry.animation.cancelled, entry.animation.id).toBe(1);
+    }
+    expect(out.map((entry) => entry.animation.id)).toEqual(["pin", "rod"]);
+    for (const entry of out) {
+      expect(entry.animation.cancelled, entry.animation.id).toBe(0);
+    }
+  });
+
+  it("draws the pin out and the rod back over 160 ms", () => {
     const parts = scene();
     const { list, got } = run(() => catchOut(parts));
-    expectRows(list, [["pin", 0, 160, "in"]], got);
-    expect(list[0]!.keys).toEqual([
-      { transform: "translateY(-16px)", opacity: 0 },
-    ]);
+    expectRows(
+      list,
+      [
+        ["pin", 0, 160, "in"],
+        ["rod", 0, 160, "in"],
+      ],
+      got,
+    );
+    expect(list[0]!.keys).toEqual([{ opacity: 0 }]);
+    expect(list[1]!.keys).toEqual([{ opacity: 0, transform: RETRACTED }]);
+  });
+
+  it("moves only transform and opacity, once, and the rod only along x", () => {
+    const parts = scene();
+    for (const call of [catchIn, catchOut]) {
+      const { list } = run(() => call(parts));
+      for (const { keys, opts } of list) {
+        for (const key of keys) {
+          expect(
+            Object.keys(key).filter(
+              (name) =>
+                !["opacity", "transform", "offset", "easing"].includes(name),
+            ),
+          ).toEqual([]);
+        }
+        expect(opts.iterations).toBe(1);
+      }
+      for (const key of list.find((each) => each.el === parts.rod)!.keys) {
+        expect(String(key.transform)).toMatch(/^translateX\(-?[\d.]+px\)$/u);
+      }
+    }
   });
 });
 
@@ -1274,6 +1358,23 @@ describe("L3 · the key slips", () => {
     expect(play).not.toHaveBeenCalled();
     vi.advanceTimersByTime(300);
     expect(play).not.toHaveBeenCalled();
+  });
+
+  it("starts only the pawl's lift later when it is told to wait, and the pawl's yield with it", () => {
+    const parts = scene();
+    const { list, got } = run(() => loose(parts, 160));
+    expectRows(
+      list,
+      [
+        ["pawl", 160, 300, "·"],
+        ["wheel", 160, 300, "linear"],
+        ["hub", 140, 160, "·"],
+        ["out", 0, 120, "·"],
+        ["in", 80, 160, "·"],
+      ],
+      got,
+    );
+    expect(turnsOf(list[0]!)).toEqual([0, 10, 0]);
   });
 });
 
@@ -1685,6 +1786,8 @@ describe("the safety pin", () => {
     expect(out[0]!.el).toBe(other);
     expect(() => catchIn({ ...parts, pin: null })).toThrow(/pin/u);
     expect(() => catchOut({ ...parts, pin: undefined })).toThrow(/pin/u);
+    expect(() => catchIn({ ...parts, rod: null })).toThrow(/rod/u);
+    expect(() => catchOut({ ...parts, rod: undefined })).toThrow(/rod/u);
   });
 });
 
@@ -1889,6 +1992,52 @@ describe("rows that are cut half way", () => {
     expect(slide.cancelled).toBe(1);
     expect(slide.committed).toBe(0);
     expect(onFolded).not.toHaveBeenCalled();
+  });
+});
+
+describe("the clock of a launch", () => {
+  let ticks = 0;
+
+  beforeEach(() => {
+    ticks = 0;
+    vi.spyOn(performance, "now").mockImplementation(() => (ticks += 5));
+    begin();
+  });
+
+  afterEach(() => {
+    vi.mocked(performance.now).mockRestore();
+  });
+
+  it("is one reading for every bar made in one task, and a new one in the next task", () => {
+    const first = taskNow();
+    expect(taskNow()).toBe(first);
+    expect(taskNow()).toBe(first);
+    vi.advanceTimersByTime(1);
+    expect(taskNow()).toBeGreaterThan(first);
+  });
+
+  it("stamps every bar a task makes, and one timer ends the task", () => {
+    const el = document.createElement("div");
+    document.body.append(el);
+    const keys = [{ opacity: 0 }, { opacity: 1 }];
+    for (const id of ["egg-a", "egg-b", "egg-c"]) {
+      bar(el, keys, [0, 100], "linear", { id });
+    }
+    expect(vi.getTimerCount()).toBe(1);
+    vi.advanceTimersByTime(1);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("starts every step on a new reading", () => {
+    const first = taskNow();
+    begin();
+    expect(taskNow()).toBeGreaterThan(first);
+  });
+
+  it("is not kept when the clock starts over", () => {
+    const first = taskNow();
+    ticks = -50;
+    expect(taskNow()).toBeLessThan(first);
   });
 });
 
@@ -2455,76 +2604,105 @@ describe("the train and the leaf spring follow the wheel and the pawl", () => {
   });
 });
 
-const SCALE = 224;
+interface Plated {
+  parts: Scene;
+  plate: HTMLElement;
+  top: HTMLElement;
+  hole: HTMLElement;
+  spring: HTMLElement;
+}
 
-function plated(): { parts: Scene; plate: HTMLElement; spring: HTMLElement } {
+function plated(): Plated {
   const parts = scene();
   const svg = parts.wheel.closest("svg")!;
   svg.insertAdjacentHTML(
     "beforeend",
-    `<g data-part="spring" data-follows="pawl" data-ratio="${LEAF}" style="transform: rotate(0deg)"></g>
-    <rect data-part="edge-pawl" data-follows="pawl" data-slide="" data-ratio="${-SCALE}" style="transform: translateY(0px)"></rect>`,
+    `<g data-part="spring" data-follows="pawl" data-ratio="${LEAF}" style="transform: rotate(0deg)"></g>${viewX()}`,
   );
+  const find = (selector: string): HTMLElement =>
+    svg.querySelector<HTMLElement>(selector)!;
   return {
     parts,
-    plate: svg.querySelector<HTMLElement>('[data-part="edge-pawl"]')!,
-    spring: svg.querySelector<HTMLElement>('[data-part="spring"]')!,
+    plate: find('[data-part="edge-pawl"]'),
+    top: find('[data-part="edge-pawl-edge"][data-edge="top"]'),
+    hole: find('[data-part="edge-hole"][data-phase="30"]'),
+    spring: find('[data-part="spring"]'),
   };
 }
 
+const STRETCH: Slide = { ratio: 1, phase: 0, plate: "pawl", edge: null };
+
 const slidOf = (css: unknown): number => {
-  const found = /^translateY\((-?[\d.e+-]+)px\)$/u.exec(String(css));
+  const found = /^translateY\((-?[\d.e+-]+)px\)/u.exec(String(css));
   if (found === null) throw new Error(`no slide in ${String(css)}`);
   return Number(found[1]);
 };
 
 const sine = (degrees: number): number => Math.sin((degrees * Math.PI) / 180);
 
-describe("View X's pawl slides with the pawl", () => {
-  it("slides the plate by its ratio times the sine of the lift when the pawl is set, and never turns it", () => {
-    const { parts, plate, spring } = plated();
+function expectStretch(css: string, slide: Slide, degrees: number): void {
+  const scaleOf = (text: string): number =>
+    Number(/scaleY\((-?[\d.e+-]+)\)/u.exec(text)?.[1] ?? NaN);
+  const want = slideTransform(slide, degrees);
+  expect(slidOf(css)).toBeCloseTo(slidOf(want), 3);
+  expect(scaleOf(css)).toBeCloseTo(scaleOf(want), 4);
+}
+
+describe("View X slides with the wheel and the pawl", () => {
+  it("sets every slider at its pose when the pawl or the wheel is set, and never turns it", () => {
+    const { parts, plate, top, hole, spring } = plated();
     setAngle(parts.pawl, 10);
-    expect(slidOf(plate.style.transform)).toBeCloseTo(-SCALE * sine(10), 4);
+    expectStretch(plate.style.transform, STRETCH, 10);
+    expect(slidOf(top.style.transform)).toBeCloseTo(
+      spanAt("pawl", 10).top - spanAt("pawl", 0).top,
+      2,
+    );
     expect(degreesOf(spring.style.transform)).toBeCloseTo(10 * LEAF, 9);
+    setAngle(parts.wheel, 33);
+    expect(slidOf(hole.style.transform)).toBeCloseTo(205 * sine(63), 2);
     setAngle(parts.pawl, 0);
-    expect(slidOf(plate.style.transform)).toBe(0);
+    expect(slidOf(top.style.transform)).toBe(0);
+    for (const el of [plate, top, hole]) {
+      expect(el.style.transform).not.toContain("rotate");
+    }
     expect(made).toHaveLength(0);
   });
 
-  it("mirrors the pawl's turn as a slide on the pawl's own span, sampled along its easing, under the plate's id", () => {
-    const { parts, plate, spring } = plated();
+  it("mirrors the pawl's turn as slides on the pawl's own span, sampled along its easing, under each slider's id", () => {
+    const { parts, plate, top, spring } = plated();
     setAngle(parts.wheel, 45);
     document.documentElement.dataset.framing = "B";
     const { list } = run(() => release(parts));
     const pawl = byId(list, "pawl");
-    const [slide, ...more] = onElement(list, plate);
-    expect(more).toEqual([]);
-    expect(slide!.animation.id).toBe("edge-pawl");
-    expect(slide!.opts).toEqual({ ...pawl.opts, easing: "linear" });
-    expect(slide!.keys.length).toBeGreaterThan(pawl.keys.length);
-    for (const key of slide!.keys) {
-      expect(Object.keys(key).sort()).toEqual(["offset", "transform"]);
-      expect(String(key.transform)).not.toContain("rotate");
-    }
     const [from, to] = turnsOf(pawl);
-    expect(slidOf(slide!.keys[0]!.transform)).toBeCloseTo(
-      -SCALE * sine(from!),
-      9,
-    );
-    expect(slidOf(slide!.keys.at(-1)!.transform)).toBeCloseTo(
-      -SCALE * sine(to!),
-      9,
-    );
-    const offsets = slide!.keys.map((key) => Number(key.offset));
-    expect(offsets[0]).toBe(0);
-    expect(offsets.at(-1)).toBe(1);
-    expect(offsets).toEqual([...offsets].sort((a, b) => a - b));
+    for (const [el, id] of [
+      [plate, "edge-pawl"],
+      [top, "edge-pawl-edge"],
+    ] as const) {
+      const [slide, ...more] = onElement(list, el);
+      expect(more).toEqual([]);
+      expect(slide!.animation.id).toBe(id);
+      expect(slide!.opts).toEqual({ ...pawl.opts, easing: "linear" });
+      expect(slide!.keys.length).toBeGreaterThan(pawl.keys.length);
+      for (const key of slide!.keys) {
+        expect(Object.keys(key).sort()).toEqual(["offset", "transform"]);
+        expect(String(key.transform)).not.toContain("rotate");
+      }
+      const slider =
+        el === plate ? STRETCH : { ...STRETCH, edge: "top" as const };
+      expect(slide!.keys[0]!.transform).toBe(slideTransform(slider, from!));
+      expect(slide!.keys.at(-1)!.transform).toBe(slideTransform(slider, to!));
+      const offsets = slide!.keys.map((key) => Number(key.offset));
+      expect(offsets[0]).toBe(0);
+      expect(offsets.at(-1)).toBe(1);
+      expect(offsets).toEqual([...offsets].sort((a, b) => a - b));
+    }
     const leaf = onElement(list, spring)[0]!;
     expect(turnsOf(leaf)[1]).toBeCloseTo(to! * LEAF, 9);
     expect(leaf.opts).toEqual(pawl.opts);
   });
 
-  it("hands the plate only the turn of a bar that turns and fades, as a slide, and the spring only the turn", () => {
+  it("hands a slider only the turn of a bar that turns and fades, and the spring only the turn", () => {
     const { parts, plate, spring } = plated();
     const { list } = run(() => [
       bar(
@@ -2558,17 +2736,54 @@ describe("View X's pawl slides with the pawl", () => {
     expect(onElement(list, plate)).toEqual([]);
   });
 
-  it("leaves the plate at exactly its ratio times the sine of the pose the pawl is cut at", () => {
-    const { parts, plate } = plated();
+  it("leaves every slider exactly at the pose the pawl or the wheel is cut at", () => {
+    const { parts, plate, hole } = plated();
     setAngle(parts.wheel, 45);
     document.documentElement.dataset.framing = "B";
     const first = run(() => release(parts));
     byId(first.list, "pawl").animation.pose = "rotate(7deg)";
     const slide = onElement(first.list, plate)[0]!;
-    slide.animation.pose = `translateY(${-SCALE * sine(7) + 0.4}px)`;
+    slide.animation.pose = `${slideTransform(STRETCH, 7)} translateY(0.4px)`;
     rotor(parts.pawl);
     expect(slide.animation.cancelled).toBe(1);
-    expect(slidOf(plate.style.transform)).toBeCloseTo(-SCALE * sine(7), 4);
+    expectStretch(plate.style.transform, STRETCH, 7);
+    const turned = run(() => tooth(parts, { from: 3, to: 4 }));
+    byId(turned.list, "wheel").animation.pose = "rotate(52deg)";
+    onElement(turned.list, hole)[0]!.animation.pose = "translateY(1px)";
+    rotor(parts.wheel);
+    expect(slidOf(hole.style.transform)).toBeCloseTo(205 * sine(82), 2);
+  });
+
+  it("slides a follower of an added turn by the difference it makes over the pose under it", () => {
+    const { parts, hole } = plated();
+    const { list } = run(() => [
+      bar(
+        parts.wheel,
+        [{ transform: "rotate(0deg)" }, { transform: "rotate(15deg)" }],
+        [0, 300],
+        "linear",
+        { driven: true },
+      ),
+      bar(
+        parts.wheel,
+        [{ transform: "rotate(0deg)" }, { transform: "rotate(1deg)" }],
+        [0, 300],
+        "linear",
+        { composite: "add", driven: true },
+      ),
+    ]);
+    const added = list.find(
+      (entry) => entry.el === hole && entry.opts.composite === "add",
+    );
+    expect(added!.keys.length).toBeGreaterThan(2);
+    for (const key of added!.keys) {
+      const x = Number(key.offset);
+      const under = 15 * x;
+      expect(slidOf(key.transform)).toBeCloseTo(
+        205 * (sine(under + x + 30) - sine(under + 30)),
+        6,
+      );
+    }
   });
 });
 

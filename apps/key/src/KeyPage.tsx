@@ -5,7 +5,6 @@ import {
   HubPlate,
   moving,
   Rack,
-  SafetyPin,
   Tabs,
   useFollowFocus,
   WHEEL,
@@ -26,7 +25,7 @@ import { forgetAway, peekAway } from "./away";
 import { departTo } from "./depart";
 import { useEggs } from "./eggs";
 import { EggBar, EggMarks, EggRing } from "./eggs/Layer";
-import { ExplorePanel, StopLabels } from "./explore/Explore";
+import { ExplorePanel, Regions } from "./explore/Explore";
 import { offeredIn, useExplore } from "./explore/useExplore";
 import {
   angleOf,
@@ -83,8 +82,6 @@ const HOME: Place = { view: "methods", framing: "A", section: null };
 
 const INSIDE =
   "box-border flex h-full min-w-0 flex-col gap-[20px] p-[48px] max-[700px]:h-auto max-[700px]:gap-[16px] max-[700px]:p-0";
-
-const PIN = { left: 1134, top: 907 } as const;
 
 const ENDED_VIEWS: ReadonlySet<PassView> = new Set<PassView>([
   "loading",
@@ -466,6 +463,7 @@ export function KeyPage(props: {
           camera.current?.querySelector<HTMLElement>("[data-world]");
         return (
           latest.current.busy ||
+          latest.current.view === "catch" ||
           explore.exploring ||
           stepping() ||
           (world !== null && world !== undefined && moving(world))
@@ -556,13 +554,11 @@ export function KeyPage(props: {
       <div
         ref={camera}
         data-camera=""
-        data-exploring={explore.exploring ? "" : undefined}
         className="fixed inset-0 overflow-clip bg-paper-sunk"
       >
         <World
           issuer={PASS.issuer}
           wheelAngle={initialAngle}
-          newTab
           titleBlock={titleBlock}
           revisions={revisionsOf(signIns)}
           details={
@@ -624,6 +620,12 @@ export function KeyPage(props: {
               <Detail at="TABLE" grow>
                 <RevisionsStep />
               </Detail>
+              {explore.stop === "WHOLE" ? (
+                <Regions
+                  explore={explore}
+                  signedIn={sectionOf(state.view) !== null}
+                />
+              ) : null}
             </>
           }
         >
@@ -633,18 +635,10 @@ export function KeyPage(props: {
           >
             <HubPlate top={hub.top} bottom={hub.bottom} />
           </div>
-          <div
-            aria-hidden="true"
-            className="pointer-events-none absolute [&>svg]:w-[55px]"
-            style={PIN}
-          >
-            <SafetyPin className="opacity-0" />
-          </div>
           <Lockout />
           <HoldTag />
           <EggRing {...eggs.ring} />
           <EggMarks {...eggs.marks} />
-          {explore.exploring ? <StopLabels go={explore.go} /> : null}
         </World>
         <EggBar {...eggs.bar} />
         <ExplorePanel

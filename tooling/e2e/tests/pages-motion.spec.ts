@@ -333,13 +333,6 @@ const PAGES: {
         ease: "out",
       },
       {
-        name: "rise",
-        target: "edge-pawl",
-        delay: BAR.release.pawl[0],
-        duration: BAR.release.pawl[1],
-        ease: "out",
-      },
-      {
         name: "coast",
         target: "wheel",
         delay: BAR.release.wheel[0],
@@ -384,13 +377,6 @@ const PAGES: {
       {
         name: "test-hold",
         target: "detail-pawl",
-        delay: BAR.fault.test[0],
-        duration: BAR.fault.test[1],
-        ease: "out",
-      },
-      {
-        name: "test-rise",
-        target: "edge-pawl",
         delay: BAR.fault.test[0],
         duration: BAR.fault.test[1],
         ease: "out",

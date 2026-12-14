@@ -7,6 +7,7 @@ import {
   renderBadRequestPage,
   renderConsentPage,
   renderLogoutAskPage,
+  renderRefusedPage,
   renderReleasedPage,
 } from "@pawl/ui/pages";
 import type { Context } from "hono";
@@ -32,14 +33,17 @@ import {
   type ClaimsUser,
 } from "../oidc/claims";
 import {
+  accessAllows,
   crossOriginAllowed,
   crossOriginRegistered,
   findClient,
+  pkceExempt,
   postLogoutUriAllowed,
   redirectUriAllowed,
   SUPPORTED_SCOPES,
   verifyClientSecret,
   type OidcClient,
+  type Who,
 } from "../oidc/clients";
 import { consumeCode, issueCode } from "../oidc/codes";
 import { pkceS256 } from "../oidc/jose";
@@ -154,9 +158,14 @@ async function readAuthorize(
     return refuse("unsupported_response_type");
   }
   const codeChallenge = query.get("code_challenge") ?? "";
+  const withoutPkce =
+    !query.has("code_challenge") &&
+    !query.has("code_challenge_method") &&
+    pkceExempt(client, Date.now());
   if (
-    query.get("code_challenge_method") !== "S256" ||
-    !CODE_CHALLENGE.test(codeChallenge)
+    !withoutPkce &&
+    (query.get("code_challenge_method") !== "S256" ||
+      !CODE_CHALLENGE.test(codeChallenge))
   ) {
     return refuse("invalid_request");
   }
@@ -293,6 +302,24 @@ async function consented(
     grant !== null &&
     request.scopes.every((scope) => grant.scopes.includes(scope))
   );
+}
+
+function whoOf(user: ClaimsUser): Who {
+  return {
+    email: user.email,
+    verified: user.email_verified_at !== null,
+    role: user.role,
+  };
+}
+
+async function admitted(
+  env: Env,
+  client: OidcClient,
+  userId: string,
+): Promise<boolean> {
+  if (client.access === "everyone") return true;
+  const user = await findClaimsUser(env, userId);
+  return user !== null && accessAllows(client, whoOf(user));
 }
 
 async function redirectWithCode(
@@ -436,6 +463,28 @@ function consentPage(
   });
 }
 
+function notOpen(
+  context: OidcContext,
+  request: AuthorizeRequest,
+  session: SessionIdentity,
+) {
+  return context.html(
+    renderRefusedPage({
+      ...siteOf(context.env),
+      client: request.client.name,
+      host: request.client.sector,
+      username: session.identity.username,
+      email: session.identity.email,
+      rule: request.client.access === "owner" ? "owner" : "listed",
+      query: carried(request),
+      back: refusal(context.env, request, "access_denied"),
+      days: daysLeft(session),
+    }),
+    403,
+    consentPolicy(request.redirectUri),
+  );
+}
+
 function trustedOrigin(context: OidcContext): boolean {
   const origin = context.req.header("origin");
   return (
@@ -538,14 +587,18 @@ async function exchangeCode(
 
   const { code } = consumed;
   const verifier = form.get("code_verifier") ?? "";
+  const proved =
+    code.code_challenge === ""
+      ? !form.has("code_verifier") && pkceExempt(client, Date.now())
+      : CODE_VERIFIER.test(verifier) &&
+        timingSafeEqual(
+          encoder.encode(await pkceS256(verifier)),
+          encoder.encode(code.code_challenge),
+        );
   if (
     code.client_id !== client.id ||
     code.redirect_uri !== form.get("redirect_uri") ||
-    !CODE_VERIFIER.test(verifier) ||
-    !timingSafeEqual(
-      encoder.encode(await pkceS256(verifier)),
-      encoder.encode(code.code_challenge),
-    )
+    !proved
   ) {
     return tokenError(context, 400, "invalid_grant");
   }
@@ -553,6 +606,10 @@ async function exchangeCode(
   const sessionId = code.session_id;
   const user = await findClaimsUser(env, code.user_id);
   if (!user || sessionId === null || !(await sessionOpen(env, sessionId))) {
+    return tokenError(context, 400, "invalid_grant");
+  }
+  if (!accessAllows(client, whoOf(user))) {
+    await revokeGrantFor(env, user.id, client.id);
     return tokenError(context, 400, "invalid_grant");
   }
   const authTime = await sessionStartedAt(env, sessionId);
@@ -599,7 +656,7 @@ async function exchangeRefresh(
     return tokenError(context, 400, "invalid_grant");
 
   const user = await findClaimsUser(env, rotated.grant.userId);
-  if (!user) {
+  if (!user || !accessAllows(client, whoOf(user))) {
     await revokeGrant(env, rotated.grant.id);
     return tokenError(context, 400, "invalid_grant");
   }
@@ -629,16 +686,21 @@ async function userinfo(context: OidcContext) {
   const claims = token
     ? await verifyAccessToken(env, token, env.PUBLIC_ORIGIN)
     : null;
-  const caller =
-    claims?.client_id && context.req.header("origin") !== undefined
-      ? await findClient(env, claims.client_id)
-      : null;
-  allowOrigin(context, caller);
+  const client = claims?.client_id
+    ? await findClient(env, claims.client_id)
+    : null;
+  allowOrigin(context, client);
   const grant = claims?.client_id
     ? await findGrantBySubject(env, claims.client_id, claims.sub)
     : null;
   const user = grant ? await findClaimsUser(env, grant.userId) : null;
-  if (!claims || !grant || !user) {
+  if (
+    !claims ||
+    !grant ||
+    !user ||
+    !client ||
+    !accessAllows(client, whoOf(user))
+  ) {
     context.header("WWW-Authenticate", 'Bearer error="invalid_token"');
     return context.json({ error: "invalid_token" }, 401);
   }
@@ -788,7 +850,7 @@ export function registerOidcRoutes(app: PassApp): void {
       request_uri_parameter_supported: false,
       grant_types_supported: ["authorization_code", "refresh_token"],
       subject_types_supported: ["public", "pairwise"],
-      id_token_signing_alg_values_supported: ["ES256"],
+      id_token_signing_alg_values_supported: ["RS256", "ES256"],
       code_challenge_methods_supported: ["S256"],
       scopes_supported: SUPPORTED_SCOPES,
       claims_supported: CLAIMS_SUPPORTED,
@@ -843,6 +905,11 @@ export function registerOidcRoutes(app: PassApp): void {
     }
 
     const userId = session.identity.id;
+    if (!(await admitted(context.env, request.client, userId))) {
+      return request.prompt.includes("none")
+        ? context.redirect(refusal(context.env, request, "access_denied"), 302)
+        : notOpen(context, request, session);
+    }
     if (!(await consented(context.env, request, userId))) {
       if (request.prompt.includes("none")) {
         return context.redirect(
@@ -879,13 +946,7 @@ export function registerOidcRoutes(app: PassApp): void {
     if (read.kind === "refused") return context.redirect(read.redirect, 302);
     const { request } = read;
 
-    if (form.get("decision") === "switch") {
-      await endSession(context, readSessionToken(context.req.raw));
-      return context.redirect(
-        await signInAddress(context.env, request, wantsFresh(request)),
-        303,
-      );
-    }
+    if (form.get("decision") === "switch") return switchKey(context, request);
     if (form.get("decision") !== "allow") {
       return context.redirect(
         refusal(context.env, request, "access_denied"),
@@ -896,6 +957,9 @@ export function registerOidcRoutes(app: PassApp): void {
       return signInAgain(context, request, 303);
     }
     const userId = session.identity.id;
+    if (!(await admitted(context.env, request.client, userId))) {
+      return notOpen(context, request, session);
+    }
     await recordGrant(
       context.env,
       userId,
@@ -904,6 +968,24 @@ export function registerOidcRoutes(app: PassApp): void {
       request.scopes,
     );
     return redirectWithCode(context, request, userId, session.sessionId, 303);
+  });
+
+  app.post("/oauth/switch", async (context) => {
+    if (!trustedOrigin(context)) {
+      return apiError(
+        context,
+        403,
+        "invalid_origin",
+        "Switching keys must come from Pawl's own page.",
+      );
+    }
+    const asked = new URLSearchParams(
+      (await formOf(context)).get("request") ?? "",
+    );
+    const read = await readAuthorize(context.env, asked);
+    if (read.kind === "untrusted") return untrusted(context, asked);
+    if (read.kind === "refused") return context.redirect(read.redirect, 302);
+    return switchKey(context, read.request);
   });
 
   app.post("/oauth/token", async (context) => {
@@ -961,6 +1043,14 @@ export function registerOidcRoutes(app: PassApp): void {
   ): Promise<void> {
     await endSessionOf(context, token);
     context.header("Set-Cookie", clearSessionCookie());
+  }
+
+  async function switchKey(context: OidcContext, request: AuthorizeRequest) {
+    await endSession(context, readSessionToken(context.req.raw));
+    return context.redirect(
+      await signInAddress(context.env, request, wantsFresh(request)),
+      303,
+    );
   }
 
   function released(

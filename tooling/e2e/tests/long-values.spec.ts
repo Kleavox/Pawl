@@ -38,6 +38,10 @@ const CLIENT_NAME = "QuarterlyReconciliationDashboardSuiteXYZ";
 
 const CLIENT = `long-${stamp}`;
 
+const REFUSED_NAME = "RefusedQuarterlyReconciliationSuiteXYZAB";
+
+const REFUSED = `refused-${stamp}`;
+
 const DEVICE =
   "Firefox/ESR-Unstable-Nightly-Debug-Build-on-WindowsServer-DataCenter-Evaluation-Edition";
 
@@ -45,41 +49,50 @@ const PLACE = "Llanfairpwllgwyngyllgogerychwyrndrobwllllantysiliogogogoch, GB";
 
 const CHALLENGE = "a".repeat(43);
 
-const AUTHORIZE =
-  `/oauth/authorize?client_id=${CLIENT}` +
+const authorizeFor = (client: string): string =>
+  `/oauth/authorize?client_id=${client}` +
   `&redirect_uri=${encodeURIComponent(`${RELYING_PARTY}/outside/callback`)}` +
   `&response_type=code&scope=${encodeURIComponent("openid profile email")}` +
   `&state=s&nonce=n&code_challenge=${CHALLENGE}&code_challenge_method=S256`;
+
+const AUTHORIZE = authorizeFor(CLIENT);
 
 test.beforeAll(async () => {
   test.setTimeout(180_000);
   expect(LONG.email).toHaveLength(64);
   expect(LONG.user).toHaveLength(24);
   expect(CLIENT_NAME).toHaveLength(40);
+  expect(REFUSED_NAME).toHaveLength(40);
   await seed([LONG]);
-  execFileSync(
-    "cargo",
-    [
-      "run",
-      "-q",
-      "-p",
-      "cli",
-      "--",
-      "client",
-      "register",
-      "--local",
-      "--id",
-      CLIENT,
-      "--name",
-      CLIENT_NAME,
-      "--trust",
-      "outside",
-      "--redirect-uri",
-      `${RELYING_PARTY}/outside/callback`,
-      "--public",
-    ],
-    { cwd: repo, stdio: ["ignore", "ignore", "inherit"] },
-  );
+  for (const [id, name, rule] of [
+    [CLIENT, CLIENT_NAME, []],
+    [REFUSED, REFUSED_NAME, ["--allow-email", "nobody@example.org"]],
+  ] as const) {
+    execFileSync(
+      "cargo",
+      [
+        "run",
+        "-q",
+        "-p",
+        "cli",
+        "--",
+        "client",
+        "register",
+        "--local",
+        "--id",
+        id,
+        "--name",
+        name,
+        "--trust",
+        "outside",
+        "--redirect-uri",
+        `${RELYING_PARTY}/outside/callback`,
+        "--public",
+        ...rule,
+      ],
+      { cwd: repo, stdio: ["ignore", "ignore", "inherit"] },
+    );
+  }
   const now = new Date();
   const later = (ms: number): string =>
     `'${new Date(now.getTime() + ms).toISOString()}'`;
@@ -89,7 +102,9 @@ test.beforeAll(async () => {
 });
 
 test.afterAll(() => {
-  sqlBatch([`DELETE FROM oauth_clients WHERE id = '${CLIENT}'`]);
+  sqlBatch([
+    `DELETE FROM oauth_clients WHERE id IN ('${CLIENT}', '${REFUSED}')`,
+  ]);
 });
 
 interface Overflow {
@@ -149,6 +164,38 @@ async function titleBlockStands(page: Page): Promise<string[]> {
           );
         }
       }
+    }
+    return found;
+  });
+}
+
+async function refusedButtons(page: Page): Promise<string[]> {
+  return page.evaluate(() => {
+    const found: string[] = [];
+    const card = document.querySelector<HTMLElement>("[data-detail]")!;
+    const frame = card.getBoundingClientRect();
+    const controls = [
+      ...card.querySelectorAll<HTMLElement>("button, a"),
+    ].filter((el) => /^(Use another key|Back to )/u.test(el.textContent ?? ""));
+    if (controls.length !== 2) found.push(`${controls.length} controls`);
+    for (const el of controls) {
+      const box = el.getBoundingClientRect();
+      const name = (el.textContent ?? "").trim().slice(0, 20);
+      if (box.left < frame.left - 0.5 || box.right > frame.right + 0.5) {
+        found.push(`${name} leaves the card`);
+      }
+      if (el.scrollWidth > el.offsetWidth) found.push(`${name} spills`);
+    }
+    const [one, two] = controls.map((el) => el.getBoundingClientRect());
+    if (
+      one !== undefined &&
+      two !== undefined &&
+      one.left < two.right &&
+      two.left < one.right &&
+      one.top < two.bottom &&
+      two.top < one.bottom
+    ) {
+      found.push("the two controls overlap");
     }
     return found;
   });
@@ -312,6 +359,21 @@ for (const size of SIZES) {
       `${PROVIDER}/oauth/authorize?client_id=${"c".repeat(300)}&redirect_uri=${encodeURIComponent(`http://127.0.0.1:9/${"d".repeat(300)}`)}`,
     );
     await inside(page, "400, a 300-character client and address", seen);
+    await page.goto(`${PROVIDER}${authorizeFor(REFUSED)}`);
+    await expect(
+      page.getByRole("heading", {
+        name: `${REFUSED_NAME} doesn't let this key in.`,
+      }),
+    ).toBeVisible({ timeout: 30_000 });
+    await inside(
+      page,
+      "refused, a 40-character app and a 64-character address",
+      seen,
+    );
+    expect(
+      await refusedButtons(page),
+      "the refused page's two controls sit inside its card",
+    ).toEqual([]);
 
     expect(
       seen.filter((each) => each.panels.length > 0),

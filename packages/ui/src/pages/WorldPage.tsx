@@ -13,7 +13,14 @@ import { World } from "../world/World";
 type Framing = "WHOLE" | "A" | "C" | "OFF" | "SHEET";
 
 type PageKind =
-  "consent" | "ask" | "released" | "bad" | "lost" | "fault" | "sheet";
+  | "consent"
+  | "ask"
+  | "refused"
+  | "released"
+  | "bad"
+  | "lost"
+  | "fault"
+  | "sheet";
 
 export interface WorldPageProps {
   title: string;

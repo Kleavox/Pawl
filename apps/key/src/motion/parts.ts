@@ -6,8 +6,12 @@ import {
   engaged,
   NOSE_CLEAR,
   rideAt,
+  type Slide,
+  slideMoves,
+  slideTransform,
   yieldAt,
   type Framing,
+  type Plate,
   type Viewport,
 } from "@pawl/ui";
 import { DUR, EASE } from "@pawl/ui/motion";
@@ -24,6 +28,7 @@ export interface MotionParts {
   rack?: Element | null;
   focus?: Element | null;
   pin?: Element | null;
+  rod?: Element | null;
 }
 
 export type Ease = keyof typeof EASE | "linear";
@@ -67,6 +72,18 @@ const timers = new WeakMap<Element, ReturnType<typeof setTimeout>[]>();
 const lastEpoch = new WeakMap<Element, number>();
 let epoch = 0;
 let settles = 0;
+let taskStamp: number | null = null;
+
+export function taskNow(): number {
+  const now = performance.now();
+  if (taskStamp === null || now < taskStamp) {
+    taskStamp = now;
+    setTimeout(() => {
+      taskStamp = null;
+    });
+  }
+  return taskStamp;
+}
 
 export function stepping(): boolean {
   return performance.now() < settles;
@@ -107,7 +124,18 @@ interface Follower {
   el: Element;
   ratio: number;
   id: string;
-  slides: boolean;
+  slide: Slide | null;
+}
+
+export function slideOf(el: Element): Slide | null {
+  if (!el.hasAttribute("data-slide")) return null;
+  const edge = el.getAttribute("data-edge");
+  return {
+    ratio: Number(el.getAttribute("data-ratio") ?? 1),
+    phase: Number(el.getAttribute("data-phase") ?? 0),
+    plate: el.getAttribute("data-plate") as Plate | null,
+    edge: edge === "top" || edge === "bottom" ? edge : null,
+  };
 }
 
 function followersOf(el: Element): Follower[] {
@@ -116,12 +144,12 @@ function followersOf(el: Element): Follower[] {
   const id = part === "wheel" ? "train" : "spring";
   const scope = el.closest("[data-world]") ?? el.ownerDocument;
   return Array.from(
-    scope.querySelectorAll(`[data-follows="${part}"][data-ratio]`),
+    scope.querySelectorAll(`[data-follows="${part}"]`),
     (follower) => ({
       el: follower,
-      ratio: Number(follower.getAttribute("data-ratio")),
+      ratio: Number(follower.getAttribute("data-ratio") ?? 1),
       id: follower.getAttribute("data-part") ?? id,
-      slides: follower.hasAttribute("data-slide"),
+      slide: slideOf(follower),
     }),
   );
 }
@@ -143,33 +171,55 @@ const turnOf = (key: Keyframe): number | undefined =>
 const turns = (keys: Keyframe[]): boolean =>
   keys.some((key) => turnOf(key) !== undefined);
 
-const posed = ({ ratio, slides }: Follower, degrees: number): string =>
-  slides
-    ? `translateY(${ratio * Math.sin((degrees * Math.PI) / 180)}px)`
-    : spin(ratio * degrees);
+const posed = ({ ratio, slide }: Follower, degrees: number): string =>
+  slide === null ? spin(ratio * degrees) : slideTransform(slide, degrees);
+
+type Track = readonly (readonly [
+  offset: number,
+  turn: number,
+  under?: number,
+])[];
+
+function trackOf(
+  keys: Keyframe[],
+  span: Span,
+  ease: Ease,
+  under: ((x: number) => number) | undefined,
+): Track {
+  const turn = angleAlong(keys, ease);
+  return sampled(span, (x) => x).map(([x]) =>
+    under === undefined ? [x, turn(x)] : [x, turn(x), under(x)],
+  );
+}
+
+function slid(slide: Slide, track: Track): Keyframe[] {
+  const moves = track.map(([, turn, under]) => {
+    const to = slideMoves(slide, (under ?? 0) + turn);
+    if (under === undefined) return to;
+    const from = slideMoves(slide, under);
+    return to.map((value, at) => value - from[at]!);
+  });
+  const kept = new Set<number>();
+  for (let channel = 0; channel < moves[0]!.length; channel += 1) {
+    const points: Sample[] = moves.map((values, at) => [at, values[channel]!]);
+    for (const [at] of simplify(points, SLIDE_TOLERANCE)) kept.add(at);
+  }
+  return [...kept]
+    .sort((a, b) => a - b)
+    .map((at) => {
+      const [offset, turn, under] = track[at]!;
+      return { transform: slideTransform(slide, turn, under), offset };
+    });
+}
 
 function mirrored(
   keys: Keyframe[],
   follower: Follower,
-  span: Span,
   ease: Ease,
+  track: Track,
 ): [Keyframe[], Ease] {
-  if (follower.slides && keys.length > 1) {
-    const lift = angleAlong(keys, ease);
-    const points = simplify(
-      sampled(
-        span,
-        (x) => follower.ratio * Math.sin((lift(x) * Math.PI) / 180),
-      ),
-      SLIDE_TOLERANCE,
-    );
-    return [
-      points.map(([offset, units]) => ({
-        transform: `translateY(${units}px)`,
-        offset,
-      })),
-      "linear",
-    ];
+  if (follower.slide !== null && keys.length > 1) {
+    return [slid(follower.slide, track), "linear"];
   }
   return [
     keys.map((key) => {
@@ -216,7 +266,7 @@ function launch(
   animation.id = id;
   launched?.push([el, animation]);
   shapes.set(animation, {
-    begin: performance.now() + start,
+    begin: taskNow() + start,
     dur,
     before: filled === "both" || filled === "backwards",
     add: composite === "add",
@@ -256,9 +306,14 @@ export function bar(
     turns(keys);
   const floor = deliberate ? floored(el, keys, span, ease) : null;
   if (floor !== null) [keys, ease] = [floor, "linear"];
+  const followers = turns(keys) ? followersOf(el) : [];
+  const slides = followers.some((follower) => follower.slide !== null);
+  const under =
+    slides && options.composite === "add" ? poseAlong(el, span) : undefined;
   const animation = launch(el, keys, span, ease, id, options);
-  for (const follower of turns(keys) ? followersOf(el) : []) {
-    const [mirror, eased] = mirrored(keys, follower, span, ease);
+  const track = slides ? trackOf(keys, span, ease, under) : [];
+  for (const follower of followers) {
+    const [mirror, eased] = mirrored(keys, follower, ease, track);
     launch(follower.el, mirror, span, eased, follower.id, options);
   }
   if (options.composite !== "add" && turns(keys)) {
@@ -360,6 +415,27 @@ function addedNow(el: Element): number {
     );
   }
   return sum;
+}
+
+function poseAlong(el: Element, [start, dur]: Span): (x: number) => number {
+  const begin = taskNow() + start;
+  const stack = (live.get(el) ?? []).flatMap(
+    ({ animation }) => shapes.get(animation) ?? [],
+  );
+  const rest = degreesOf(styleOf(el).transform) ?? 0;
+  return (x) => {
+    const now = begin + x * dur;
+    let angle = rest;
+    for (const shape of stack) {
+      if (now < shape.begin && !shape.before) continue;
+      const progress =
+        shape.dur <= 0
+          ? 1
+          : Math.min(1, Math.max(0, (now - shape.begin) / shape.dur));
+      angle = shape.add ? angle + shape.at(progress) : shape.at(progress);
+    }
+    return angle;
+  };
 }
 
 const addedAtCut = (el: Element): number => cutAdded.get(el) ?? addedNow(el);
@@ -629,9 +705,6 @@ function ride(
     if (rode.get(pawl) === record) rode.delete(pawl);
   });
   pawl.setAttribute("data-angle", String(end));
-  for (const [t, name] of landings) {
-    record.strike.push(...strikeAt(pawl, name, span[0] + t));
-  }
   const reach: Span = [span[0], length];
   if (lifts.some(([, lift]) => Math.abs(lift - from) >= EDGE)) {
     bar(
@@ -659,6 +732,9 @@ function ride(
     `${id}-yield`,
     held,
   );
+  for (const [t, name] of landings) {
+    record.strike.push(...strikeAt(pawl, name, span[0] + t));
+  }
   if (!state.hang) return;
   const landed = angle(1);
   const rest = rideAt(landed - state.seat);
@@ -813,6 +889,7 @@ export function begin(
   animates: readonly Slot[] = [],
 ): void {
   epoch += 1;
+  taskStamp = null;
   if (!parts) return;
   for (const slot of SLOTS) {
     if (animates.includes(slot)) calm(parts[slot]);

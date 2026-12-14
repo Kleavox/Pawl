@@ -1,4 +1,12 @@
-import { act, screen, waitFor, within } from "@testing-library/react";
+import { durationOf } from "@pawl/ui";
+import { BAR } from "@pawl/ui/motion";
+import {
+  act,
+  fireEvent,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import {
   afterEach,
@@ -857,6 +865,88 @@ describe("X7 · the safety catch", () => {
     expect(removals()).toHaveLength(1);
   });
 
+  it("raises the camera to LOCK, holds the pin and the rod until it has got there, and lowers it to B on the way out", async () => {
+    served({ passkeys: [passkey("p1", "iCloud Keychain")] });
+    refuseOnce();
+    renderPass({ view: "security" }, { user: USER });
+    expect(document.documentElement.dataset.framing).toBe("B");
+    await remove();
+    await screen.findByRole("heading", { name: "Confirm it’s you." });
+    expect(document.documentElement.dataset.framing).toBe("LOCK");
+    const wait = durationOf("B", "LOCK");
+    for (const part of ["pin", "edge-pin"]) {
+      const el = document.querySelector(`[data-part="${part}"]`)!;
+      const first = animate.mock.contexts.indexOf(el);
+      expect(first, part).toBeGreaterThanOrEqual(0);
+      expect(optionsOf(first).delay, part).toBe(wait + BAR.pin.in[0]);
+      expect(optionsOf(first).duration, part).toBe(BAR.pin.in[1]);
+    }
+    await userEvent.click(screen.getByRole("button", { name: "‹ Security" }));
+    await screen.findByRole("heading", { name: "Security." });
+    expect(document.documentElement.dataset.framing).toBe("B");
+  });
+
+  const KONAMI =
+    "{ArrowUp}{ArrowUp}{ArrowDown}{ArrowDown}{ArrowLeft}{ArrowRight}{ArrowLeft}{ArrowRight}ba";
+
+  const eggs: {
+    name: string;
+    go: () => Promise<void> | void;
+    began: () => boolean;
+  }[] = [
+    {
+      name: "the Konami code",
+      go: () => userEvent.keyboard(KONAMI),
+      began: () => started("egg-spin").length > 0,
+    },
+    {
+      name: "a wheel turned by hand",
+      go: () => {
+        const wheel = document.querySelector('[data-part="wheel"] path')!;
+        fireEvent.pointerDown(wheel, { button: 0, clientX: 0, clientY: -100 });
+        fireEvent.pointerMove(document, { clientX: 26, clientY: -97 });
+        fireEvent.pointerUp(document);
+      },
+      began: () => started("egg-wheel").length > 0,
+    },
+    {
+      name: "a tap on the pawl",
+      go: () => {
+        fireEvent.click(document.querySelector('[data-part="pawl"] path')!);
+      },
+      began: () => started("egg-pawl").length > 0,
+    },
+    {
+      name: "the command line",
+      go: () => {
+        fireEvent.keyDown(document, { key: "9", ctrlKey: true });
+      },
+      began: () => document.querySelector('[data-egg="command"]') !== null,
+    },
+  ];
+
+  it.each(eggs)(
+    "starts no egg while the pin is in, so nothing can lift or turn the pawl into it ($name), and starts it again once the pin is out",
+    async ({ go, began }) => {
+      served({ passkeys: [passkey("p1", "iCloud Keychain")] });
+      refuseOnce();
+      renderPass({ view: "security" }, { user: USER });
+      await remove();
+      await screen.findByRole("heading", { name: "Confirm it’s you." });
+      finish("");
+      await waitFor(() => expect(stepping()).toBe(false));
+      await go();
+      expect(began()).toBe(false);
+      await userEvent.click(screen.getByRole("button", { name: "‹ Security" }));
+      await screen.findByRole("heading", { name: "Security." });
+      finish("");
+      await waitFor(() => expect(stepping()).toBe(false));
+      (document.activeElement as HTMLElement).blur();
+      await go();
+      expect(began()).toBe(true);
+    },
+  );
+
   it("retries the call once after the confirmation, with no extra press, and lifts the pin out", async () => {
     served({ passkeys: [passkey("p1", "iCloud Keychain")] });
     refuseOnce();
@@ -877,9 +967,14 @@ describe("X7 · the safety catch", () => {
     const out = animate.mock.calls.filter(
       (call, at) =>
         animate.mock.contexts[at] === pin &&
+        (call[0] as unknown as Keyframe[]).length === 1 &&
         (call[0] as unknown as Keyframe[])[0]?.opacity === 0,
     );
     expect(out).toHaveLength(1);
+    const rod = document.querySelector('[data-part="edge-pin"]')!;
+    expect(animate.mock.contexts.filter((each) => each === rod)).toHaveLength(
+      2,
+    );
     finish("fold");
     expect(rows("security")).toHaveLength(3);
     expect(await screen.findByText("Passkey removed.")).toBeVisible();
@@ -1059,6 +1154,93 @@ describe("L3 · the key slipped", () => {
     expect(document.querySelector('[data-part="hub"]')).toHaveTextContent(
       "SLIP",
     );
+  });
+
+  async function openCatch(): Promise<void> {
+    served({
+      passkeys: [passkey("p1", "iCloud Keychain")],
+      session: { authenticated: false },
+    });
+    vi.mocked(apiFetch).mockRejectedValue(
+      new ApiError("Confirm it is you to go on.", 409, "confirmation_required"),
+    );
+    renderPass({ view: "security" }, { user: USER });
+    await userEvent.click(
+      await screen.findByRole("button", {
+        name: "Remove passkey iCloud Keychain",
+      }),
+    );
+    await screen.findByRole("heading", { name: "Confirm it’s you." });
+  }
+
+  function barsOf(
+    animate: MockInstance<typeof Element.prototype.animate>,
+    part: string,
+  ): { keys: Keyframe[]; delay: number; duration: number }[] {
+    return animate.mock.calls.flatMap(([keys, options], at) => {
+      const el = animate.mock.contexts[at] as Element;
+      if (el.getAttribute("data-part") !== part) return [];
+      const timing = options as KeyframeAnimationOptions;
+      return [
+        {
+          keys: keys as Keyframe[],
+          delay: Number(timing.delay ?? 0),
+          duration: Number(timing.duration),
+        },
+      ];
+    });
+  }
+
+  it("takes the pin and the rod out when the browser goes back out of the safety catch", async () => {
+    await openCatch();
+    vi.mocked(catchOut).mockClear();
+    const animate = vi.spyOn(Element.prototype, "animate");
+    try {
+      window.history.pushState(null, "", "/key/devices");
+      await act(async () => {
+        window.dispatchEvent(new PopStateEvent("popstate"));
+      });
+      await waitFor(() =>
+        expect(
+          document.querySelector("[data-view-panel='devices']"),
+        ).toBeVisible(),
+      );
+      expect(catchOut).toHaveBeenCalledOnce();
+      for (const part of ["pin", "edge-pin"]) {
+        const out = barsOf(animate, part).filter(
+          ({ keys }) => keys.at(-1)?.opacity === 0,
+        );
+        expect(out, part).toHaveLength(1);
+        expect(out[0]!.delay, part).toBe(0);
+        expect(out[0]!.duration, part).toBe(BAR.pin.out[1]);
+      }
+    } finally {
+      animate.mockRestore();
+    }
+  });
+
+  it("starts the loose pawl's lift only once the pin and the rod are gone, when the key slips in the safety catch", async () => {
+    await openCatch();
+    const animate = vi.spyOn(Element.prototype, "animate");
+    try {
+      await slip(() => document.dispatchEvent(new Event("visibilitychange")));
+      expect(
+        await screen.findByRole("heading", { name: "Your session ended." }),
+      ).toBeVisible();
+      const gone = BAR.pin.out[0] + BAR.pin.out[1];
+      for (const part of ["pin", "edge-pin"]) {
+        const out = barsOf(animate, part).filter(
+          ({ keys }) => keys.at(-1)?.opacity === 0,
+        );
+        expect(out, part).toHaveLength(1);
+        expect(out[0]!.delay + out[0]!.duration, part).toBe(gone);
+      }
+      const lifts = barsOf(animate, "pawl");
+      expect(lifts.length).toBeGreaterThan(0);
+      for (const lift of lifts) expect(lift.delay).toBeGreaterThanOrEqual(gone);
+    } finally {
+      animate.mockRestore();
+    }
   });
 
   it("reads the session again when the tab becomes visible, and not while it is hidden", async () => {

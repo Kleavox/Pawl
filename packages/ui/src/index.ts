@@ -1,6 +1,7 @@
 export {
   cardTop,
   commitIfRendered,
+  durationOf,
   moveTo,
   moving,
   setFraming,
@@ -25,8 +26,7 @@ export { OtpCells } from "./parts/OtpCells";
 export { Rack, type ToothState } from "./parts/Rack";
 export { Released } from "./parts/Released";
 export { RevisionCloud } from "./parts/RevisionCloud";
-export { SafetyPin } from "./parts/SafetyPin";
-export { NEW_TAB, SheetLinks } from "./parts/SheetLinks";
+export { SheetLinks } from "./parts/SheetLinks";
 export { Stamp } from "./parts/Stamp";
 export { Tabs } from "./parts/Tabs";
 export { Detail } from "./world/Detail";
@@ -36,16 +36,28 @@ export {
   DETAIL,
   DETAIL_D,
   EDGE_VIEW,
+  edgeHoles,
   engaged,
   NOSE_CLEAR,
-  PAWL_LIFT_SCALE,
   pawlOutline,
+  type Plate,
+  type Region,
+  RELEASE_LIFT,
+  STOP_REGIONS,
   TAG_HANG,
   WHEEL,
   WHEEL_PATH,
   WORLD,
 } from "./world/geometry";
-export { dropAt, rideAt, yieldAt } from "./world/ride";
+export {
+  dropAt,
+  rideAt,
+  type Slide,
+  slideMoves,
+  slideTransform,
+  spanAt,
+  yieldAt,
+} from "./world/ride";
 export { FIRST_LETTER, revisionOf } from "./world/revision";
 export { World } from "./world/World";
 export type { RevisionRow } from "./world/Revisions";

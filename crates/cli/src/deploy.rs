@@ -388,8 +388,7 @@ mod tests {
     use super::*;
     use base64::Engine;
     use base64::engine::general_purpose::STANDARD;
-    use p256::SecretKey;
-    use p256::pkcs8::DecodePrivateKey;
+    use rsa::pkcs8::DecodePrivateKey;
 
     #[test]
     fn names_every_missing_setting_at_once() {
@@ -459,7 +458,7 @@ mod tests {
             let der = STANDARD
                 .decode(make(&rotate::secret_name(slot)))
                 .expect("base64");
-            assert!(SecretKey::from_pkcs8_der(&der).is_ok(), "{slot}");
+            assert!(rsa::PrivateKey::from_pkcs8_der(&der).is_ok(), "{slot}");
         }
         assert_ne!(make("OIDC_SUB_SECRET"), make("OIDC_SUB_SECRET"));
         assert_ne!(make("OIDC_KEY_A"), make("OIDC_KEY_A"));
