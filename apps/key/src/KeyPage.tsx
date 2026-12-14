@@ -35,6 +35,7 @@ import {
   hubOf,
   initialFlow,
   initialMode,
+  openIn,
   poseOf,
   rackOf,
   rackTag,
@@ -47,9 +48,9 @@ import {
   type Via,
 } from "./flow";
 import { api, returnTo } from "./helpers";
-import { lower, raise, type MotionParts } from "./motion";
+import type { MotionParts } from "./motion";
 import { stepping } from "./motion/parts";
-import { sceneNow, sceneOf } from "./motion/scene";
+import { sceneOf } from "./motion/scene";
 import { pathOf, placeOf, type Place } from "./routes";
 import { PASS } from "./site";
 import type { OAuthProviders, SessionResponse, SignIn } from "./types";
@@ -81,7 +82,7 @@ const ROUTED: readonly Route[] = [
 const HOME: Place = { view: "methods", framing: "A", section: null };
 
 const INSIDE =
-  "box-border flex h-full min-w-0 flex-col gap-[20px] p-[48px] max-[700px]:h-auto max-[700px]:gap-[16px] max-[700px]:p-0";
+  "box-border flex h-full min-w-0 flex-col gap-[20px] p-[48px] phone:h-auto phone:gap-[16px] phone:p-0";
 
 const ENDED_VIEWS: ReadonlySet<PassView> = new Set<PassView>([
   "loading",
@@ -170,7 +171,6 @@ export function KeyPage(props: {
   const focusBack = useRef<HTMLElement | null>(null);
   const seeded = useRef(props.initial !== undefined);
   const [came] = useState(() => peekAway());
-  const returned = useRef(came !== null);
   const waiting = useRef<{
     resolve: () => void;
     reject: (cause: unknown) => void;
@@ -223,12 +223,6 @@ export function KeyPage(props: {
     client: client?.name ?? null,
     came,
   };
-
-  useLayoutEffect(() => {
-    if (came === null) return;
-    const parts = sceneNow("loading");
-    if (parts !== null) raise(parts);
-  }, []);
 
   useEffect(() => {
     forgetAway();
@@ -361,17 +355,10 @@ export function KeyPage(props: {
       ? TOOTH_ANGLE * (place.section ?? 0)
       : angleOf(poseOf(state)),
     section,
+    open: openIn(state.view),
     passkey: state.via === "passkey",
   });
   const explore = useExplore(camera, home, state.view);
-
-  useLayoutEffect(() => {
-    if (!returned.current || state.view === "loading") return;
-    returned.current = false;
-    if (state.view === "engaged") return;
-    const parts = sceneNow(state.view);
-    if (parts !== null) lower(parts);
-  }, [state.view]);
 
   const backTo = ownClient && client?.origin ? `${client.origin}/` : null;
   const backShown = backTo !== null && client !== null && section !== null;
@@ -438,6 +425,13 @@ export function KeyPage(props: {
     if (want !== here) stay(want);
   }, [state.view]);
 
+  useLayoutEffect(() => {
+    for (const card of camera.current?.querySelectorAll("[data-detail]") ??
+      []) {
+      card.scrollTop = 0;
+    }
+  }, [state.view]);
+
   useFollowFocus(camera, state.view, focusBack);
   useKeyboard(camera);
 
@@ -464,11 +458,12 @@ export function KeyPage(props: {
         return (
           latest.current.busy ||
           latest.current.view === "catch" ||
-          explore.exploring ||
           stepping() ||
           (world !== null && world !== undefined && moving(world))
         );
       },
+      exploring: () => explore.exploring,
+      open: () => openIn(latest.current.view),
       undo: () => {
         const { view, confirming } = latest.current;
         if (
@@ -613,7 +608,7 @@ export function KeyPage(props: {
                 </div>
               </Detail>
               <Detail at="N">
-                <div className="box-border min-w-0 p-[8px] max-[700px]:p-0">
+                <div className="box-border min-w-0 p-[8px] phone:p-0">
                   <NoteStep />
                 </div>
               </Detail>

@@ -23,7 +23,7 @@ export function SheetFrame(): ReactNode {
     <div
       data-part="frame"
       aria-hidden="true"
-      className="pointer-events-none absolute inset-0 max-[700px]:hidden"
+      className="pointer-events-none absolute inset-0 phone:hidden"
     >
       <div data-part="border" className="absolute inset-0">
         <div className="absolute inset-[16px] border border-rule-strong" />
@@ -104,7 +104,7 @@ export function SheetTitleBlock(props: {
   return (
     <div
       data-part="title-block"
-      className="relative box-border grid w-[600px] grid-rows-[repeat(3,64px)] border-2 border-rule-strong bg-paper-raised [&_[data-label]]:text-[12px] [&_[data-value]]:text-[19px] max-[700px]:w-full max-[700px]:grid-rows-[repeat(3,52px)] max-[700px]:[&_[data-value]]:text-[14px]"
+      className="relative box-border grid w-[600px] grid-rows-[repeat(3,64px)] border-2 border-rule-strong bg-paper-raised [&_[data-label]]:text-[12px] [&_[data-value]]:text-[19px] phone:w-full phone:grid-rows-[repeat(3,52px)] phone:[&_[data-value]]:text-[14px]"
     >
       <div className={`${ROW} grid-cols-1`}>
         <Cell id="title" label="TITLE" value={props.title} />

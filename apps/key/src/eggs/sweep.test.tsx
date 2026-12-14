@@ -1,10 +1,9 @@
 import { act, fireEvent } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { raise } from "../motion/leave";
 import { BACKLASH_DEG, DETAIL_D, NOSE_CLEAR, rideAt } from "@pawl/ui";
 
-import { restAngle, TOOTH, type MotionParts } from "../motion/parts";
+import { restAngle, setAngle, TOOTH, type MotionParts } from "../motion/parts";
 import { sceneOf } from "../motion/scene";
 import {
   FAKED,
@@ -103,18 +102,21 @@ const pose = (view: string, angle: number): Pose => ({
   framing: "A",
   angle,
   section: null,
+  open: false,
 });
 
 const stepping =
   (from: Pose, to: Pose): Step[1] =>
   () =>
-    stepFor(from, to)?.(parts(), (run, ms) => void setTimeout(run, ms));
+    stepFor(from, to)?.(parts());
+
+const lifted = (): void => setAngle(pawl(), 24);
 
 const PLACED = new Set([
   "the return from the release after a free turn",
   "the return from the release after a free turn forwards",
-  "the engage after loading with the pawl up",
-  "the passkey engage after loading with the pawl up",
+  "a fling and the tab after it",
+  "a fling caught by the sign-out",
 ]);
 
 const CASES: readonly [name: string, prepare: () => void, steps: Step[]][] = [
@@ -156,7 +158,7 @@ const CASES: readonly [name: string, prepare: () => void, steps: Step[]][] = [
   ],
   [
     "the return from the release after a free turn",
-    () => raise(parts()),
+    lifted,
     [
       ...dragged(-90, -128, 2, 10),
       [400, stepping(pose("released", 0), pose("methods", TOOTH))],
@@ -164,42 +166,60 @@ const CASES: readonly [name: string, prepare: () => void, steps: Step[]][] = [
   ],
   [
     "the return from the release after a free turn forwards",
-    () => raise(parts()),
+    lifted,
     [
       ...dragged(-90, -83, 1, 10),
       [200, stepping(pose("released", 0), pose("methods", TOOTH))],
     ],
   ],
   [
-    "the engage after loading with the pawl up",
-    () => raise(parts()),
+    "a fling and the tab after it",
+    lifted,
     [
+      ...dragged(-90, -40, 5, 10),
       [
-        0,
-        stepping(pose("loading", 30), {
-          ...pose("engaged", 45),
-          passkey: false,
-        }),
+        400,
+        stepping(
+          { ...pose("profile", 15), section: 1, open: true },
+          { ...pose("devices", 30), section: 2, open: true },
+        ),
       ],
     ],
   ],
   [
-    "the passkey engage after loading with the pawl up",
-    () => raise(parts()),
+    "a fling caught by the sign-out",
+    lifted,
     [
+      ...dragged(-90, -140, 5, 10),
       [
-        0,
-        stepping(pose("loading", 30), {
-          ...pose("engaged", 45),
-          passkey: true,
-        }),
+        300,
+        stepping(
+          { ...pose("profile", 15), section: 1, open: true },
+          pose("released", 0),
+        ),
       ],
     ],
   ],
   [
-    "the return from away",
-    () => raise(parts()),
-    [[0, stepping(pose("away", 0), pose("methods", 0))]],
+    "the way into the safety catch and out of it",
+    lifted,
+    [
+      [
+        0,
+        stepping(
+          { ...pose("security", 60), section: 4, open: true },
+          pose("catch", 60),
+        ),
+      ],
+      [
+        900,
+        stepping(pose("catch", 60), {
+          ...pose("security", 60),
+          section: 4,
+          open: true,
+        }),
+      ],
+    ],
   ],
   [
     "the release cut by the return",

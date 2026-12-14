@@ -317,7 +317,7 @@ export function Frame(props: {
                 aria-hidden={pass.state.busy ? true : undefined}
                 className={
                   pass.state.busy
-                    ? "invisible col-start-1 row-start-1"
+                    ? "invisible col-start-1 row-start-1 phone:hidden"
                     : "col-start-1 row-start-1"
                 }
               >
@@ -328,7 +328,7 @@ export function Frame(props: {
                 className={
                   pass.state.busy
                     ? "col-start-1 row-start-1"
-                    : "invisible col-start-1 row-start-1"
+                    : "invisible col-start-1 row-start-1 phone:hidden"
                 }
               >
                 {props.going}

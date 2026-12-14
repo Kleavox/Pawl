@@ -1,4 +1,4 @@
-import { cardTop, transformFor, type Framing, type Viewport } from "@pawl/ui";
+import { transformFor, type Viewport } from "@pawl/ui";
 import { EASE } from "@pawl/ui/motion";
 import { FIT_SCRIPT, FIT_SCRIPT_HASH } from "@pawl/ui/fit-script";
 import { act, render as draw, screen, waitFor } from "@testing-library/react";
@@ -230,7 +230,7 @@ describe("the key's camera", () => {
     expect(animate).not.toHaveBeenCalled();
   });
 
-  it("arrives through the session at /key/devices: B, the wheel at 30 degrees, nothing moving", async () => {
+  it("arrives through the session at /key/devices: B, the wheel at 30 degrees, and only the pawl rises once the session is known", async () => {
     serve(undefined, {
       authenticated: true,
       user: USER,
@@ -247,10 +247,16 @@ describe("the key's camera", () => {
     expect(api).toHaveBeenCalledWith("/api/session");
     expect(document.documentElement.dataset.framing).toBe("B");
     expect(wheel().style.transform).toBe("rotate(30deg)");
-    expect(animate).not.toHaveBeenCalled();
+    expect(wheel().getAttribute("data-angle")).toBe("30");
+    expect(
+      animate.mock.results.map((made: { value: Animation }) => made.value.id),
+    ).not.toContain("wheel");
+    expect(
+      document.querySelector('[data-part="pawl"]')!.getAttribute("data-angle"),
+    ).toBe("24");
     expect(
       document.querySelector('[data-cell="session"] [data-value]'),
-    ).toHaveTextContent("ENGAGED · 7 DAYS");
+    ).toHaveTextContent("OPEN · 7 DAYS");
   });
 
   it("keeps the search and the hash when a tab pushes its path", async () => {
@@ -465,7 +471,7 @@ describe("the title block", () => {
     ).toHaveTextContent("ana_01");
     expect(
       document.querySelector('[data-cell="session"] [data-value]'),
-    ).toHaveTextContent(/^ENGAGED · (--|\d+) DAYS$/);
+    ).toHaveTextContent(/^OPEN · (--|\d+) DAYS$/);
   });
 
   it("says when codes are locked", () => {
@@ -530,17 +536,17 @@ describe("the easter eggs on the key", () => {
     await userEvent.keyboard("z e{Enter}");
     expect(document.documentElement.dataset.framing).toBe("WHOLE");
     expect(worldMoves().at(-1)!.keys).toEqual([
-      { transform: transformFor("A2", VIEW) },
-      { transform: transformFor("WHOLE", VIEW) },
+      { transform: transformFor("A2", VIEW), offset: 0 },
     ]);
+    expect(document.documentElement.dataset.framing).toBe("WHOLE");
     act(() => worldMoves().at(-1)!.run.finish());
     await settled();
     await userEvent.click(screen.getByRole("button", { name: "‹ Email" }));
     const moved = worldMoves().length;
     expect(worldMoves().at(-1)!.keys).toEqual([
-      { transform: transformFor("WHOLE", VIEW) },
-      { transform: transformFor("A", VIEW) },
+      { transform: transformFor("WHOLE", VIEW), offset: 0 },
     ]);
+    expect(document.documentElement.dataset.framing).toBe("A");
     expect(document.documentElement.dataset.framing).toBe("A");
     await userEvent.keyboard("{Escape}");
     expect(document.documentElement.dataset.framing).toBe("A");
@@ -559,9 +565,9 @@ describe("the easter eggs on the key", () => {
     await userEvent.keyboard("{Escape}");
     expect(document.documentElement.dataset.framing).toBe("A");
     expect(worldMoves().at(-1)!.keys).toEqual([
-      { transform: transformFor("WHOLE", VIEW) },
-      { transform: transformFor("A", VIEW) },
+      { transform: transformFor("WHOLE", VIEW), offset: 0 },
     ]);
+    expect(document.documentElement.dataset.framing).toBe("A");
   });
 
   it("reads the build in the title block, and keeps the sound switch on REV", () => {
@@ -621,27 +627,22 @@ describe("on a phone", () => {
   });
 
   it.each([
-    ["methods", 290, "DETAIL A · SIGN-IN"],
-    ["email", 290, "DETAIL A · SIGN-IN"],
-    ["code", 200, "DETAIL A · SCALE 4 : 1"],
-    ["locked", 200, "DETAIL A · SCALE 4 : 1"],
-    ["engaged", 340, "ENGAGED · HAND-OFF"],
-    ["released", 340, "RELEASED · SIGNED OUT"],
-    ["gone", 340, "RELEASED · SIGNED OUT"],
-  ] as const)("puts the card of %s at %i, labelled %s", (view, top, label) => {
+    ["methods", "DETAIL A · SIGN-IN"],
+    ["email", "DETAIL A · SIGN-IN"],
+    ["code", "DETAIL A · SCALE 4 : 1"],
+    ["locked", "DETAIL A · SCALE 4 : 1"],
+    ["engaged", "OPEN · HAND-OFF"],
+    ["released", "CLOSED · SIGNED OUT"],
+    ["gone", "CLOSED · SIGNED OUT"],
+  ] as const)("labels the card of %s: %s", (view, label) => {
     renderPass({ view, email: "a@b.test" });
-    const framing = document.documentElement.dataset.framing as Framing;
-    expect(cardTop(framing)).toBe(top);
     expect(
       document.querySelector('[data-detail="A"] [data-part="card-label"]'),
     ).toHaveTextContent(label);
   });
 
-  it("puts the key's card at 290 under its own label, and the note's and the table's too", () => {
+  it("puts the key's card under its own label, and the note's and the table's too", () => {
     renderPass({ view: "devices" }, { user: USER, path: "/key/devices" });
-    expect(cardTop(document.documentElement.dataset.framing as Framing)).toBe(
-      290,
-    );
     expect(
       document.querySelector('[data-detail="B"] [data-part="card-label"]'),
     ).toHaveTextContent("DETAIL B · YOUR KEY");
@@ -665,25 +666,21 @@ describe("on a phone", () => {
     ).toBeVisible();
   });
 
-  it("moves the window to the next framing of the phone, and the card with it", async () => {
+  it("moves the window to the next framing of the phone, and leaves the card where it is", async () => {
     renderPass({ view: "code", email: "a@b.test" });
     expect(runsOn(sheet())).toEqual([]);
     await userEvent.click(screen.getByRole("button", { name: "‹ Email" }));
     const [move] = runsOn(sheet());
     expect(move!.keys).toEqual([
-      { transform: transformFor("A2", PHONE) },
-      { transform: transformFor("A", PHONE) },
+      { transform: transformFor("A2", PHONE), offset: 0 },
     ]);
+    expect(document.documentElement.dataset.framing).toBe("A");
     expect(runsOn(document.querySelector("[data-world]")!)).toEqual([]);
-    const [card] = runsOn(document.querySelector('[data-detail="A"]')!);
-    expect(card!.keys).toEqual([
-      { transform: "translateY(-90px)" },
-      { transform: "translateY(0px)" },
-    ]);
-    expect(card!.options).toMatchObject({ duration: 560, easing: EASE.draft });
+    expect(move!.options).toMatchObject({ duration: 560, easing: EASE.draft });
+    expect(runsOn(document.querySelector('[data-detail="A"]')!)).toEqual([]);
   });
 
-  it("raises the card and scales the window to .5 with the push-in", async () => {
+  it("pushes the window in on the code, under a card that stays", async () => {
     renderPass({ view: "email", email: "a@b.test" });
     await userEvent.click(screen.getByRole("button", { name: "Send code" }));
     await waitFor(() =>
@@ -691,24 +688,36 @@ describe("on a phone", () => {
     );
     const [move] = runsOn(sheet());
     expect(move!.keys).toEqual([
-      { transform: transformFor("A", PHONE) },
-      { transform: transformFor("A2", PHONE) },
+      { transform: transformFor("A", PHONE), offset: 0 },
     ]);
-    expect(transformFor("A2", PHONE)).toContain("scale(0.5)");
-    const [card] = runsOn(document.querySelector('[data-detail="A"]')!);
-    expect(card!.keys[0]).toEqual({ transform: "translateY(90px)" });
-    expect(card!.options).toMatchObject({ duration: 640, easing: EASE.draft });
+    expect(document.documentElement.dataset.framing).toBe("A2");
+    expect(move!.options).toMatchObject({ duration: 640, easing: EASE.draft });
+    expect(runsOn(document.querySelector('[data-detail="A"]')!)).toEqual([]);
+  });
+
+  it("shows every step from its top, however far the last one was scrolled", async () => {
+    renderPass({ view: "code", email: "a@b.test" });
+    const card = document.querySelector<HTMLElement>('[data-detail="A"]')!;
+    Object.defineProperty(card, "scrollTop", {
+      configurable: true,
+      writable: true,
+      value: 240,
+    });
+    await userEvent.click(screen.getByRole("button", { name: "‹ Email" }));
+    expect(card.scrollTop).toBe(0);
   });
 
   describe("with the keyboard", () => {
     function keyboard(): {
       change: (height: number, scale?: number) => void;
+      pan: (top: number) => void;
     } {
       const target = new EventTarget();
       const viewport = Object.assign(target, {
         width: 390,
         height: 844,
         scale: 1,
+        offsetTop: 0,
       });
       Object.defineProperty(window, "visualViewport", {
         configurable: true,
@@ -720,30 +729,55 @@ describe("on a phone", () => {
           viewport.scale = scale;
           target.dispatchEvent(new Event("resize"));
         },
+        pan: (top) => {
+          viewport.offsetTop = top;
+          target.dispatchEvent(new Event("scroll"));
+        },
       };
     }
 
-    it("shrinks the window to 120 when the visual viewport loses more than 150 px, and moves no card", () => {
+    const root = document.documentElement;
+    const ends = (): string => root.style.getPropertyValue("--kb");
+
+    it("gives the card the room over the keyboard when the visual viewport loses more than 150 px, and leaves the drawing", () => {
       const screenKeyboard = keyboard();
       renderPass({ view: "email" });
       animate.mockClear();
       screenKeyboard.change(844 - 151);
-      expect(document.documentElement).toHaveAttribute("data-keyboard");
-      const [lift] = runsOn(sheet());
-      expect(lift!.keys).toEqual([
-        { transform: transformFor("A", PHONE) },
-        { transform: transformFor("A", { ...PHONE, keyboard: true }) },
+      expect(root).toHaveAttribute("data-keyboard");
+      expect(ends()).toBe("151px");
+      expect(root.dataset.framing).toBe("A");
+      expect(runsOn(sheet())).toEqual([]);
+      const card = document.querySelector('[data-detail="A"]')!;
+      const [slide] = runsOn(card);
+      expect(slide!.keys).toEqual([
+        { transform: "translateY(174px)", offset: 0 },
       ]);
-      expect(lift!.options).toMatchObject({ duration: 200, easing: EASE.out });
-      expect(
-        runsOn(document.querySelector("[data-curtain]")!)[0]!.keys,
-      ).toEqual([
-        { transform: "translateY(170px)" },
-        { transform: "translateY(0px)" },
-      ]);
-      for (const card of document.querySelectorAll("[data-detail]")) {
-        expect(runsOn(card), card.getAttribute("data-detail")!).toEqual([]);
-      }
+      expect(slide!.options).toMatchObject({ duration: 200, easing: EASE.out });
+    });
+
+    it("brings the field in use over the keyboard once, when it opens", () => {
+      const screenKeyboard = keyboard();
+      renderPass({ view: "password" });
+      const field = document.querySelector<HTMLElement>("#password-password")!;
+      const shown = vi.fn();
+      field.scrollIntoView = shown;
+      field.focus();
+      screenKeyboard.change(500);
+      expect(shown).toHaveBeenCalledExactlyOnceWith({ block: "nearest" });
+      screenKeyboard.change(480);
+      expect(shown).toHaveBeenCalledTimes(1);
+    });
+
+    it("follows a view the browser pans over the page", () => {
+      const screenKeyboard = keyboard();
+      renderPass({ view: "email" });
+      screenKeyboard.change(500);
+      screenKeyboard.pan(120);
+      expect(ends()).toBe("224px");
+      expect(root.style.getPropertyValue("--pan")).toBe("120px");
+      screenKeyboard.pan(0);
+      expect(ends()).toBe("344px");
     });
 
     it("leaves the window alone for a shrink of 150 px or less, and gives it back when the keyboard goes", () => {
@@ -758,10 +792,9 @@ describe("on a phone", () => {
       animate.mockClear();
       screenKeyboard.change(844);
       expect(document.documentElement).not.toHaveAttribute("data-keyboard");
-      expect(runsOn(sheet())[0]!.keys).toEqual([
-        { transform: transformFor("A", { ...PHONE, keyboard: true }) },
-        { transform: transformFor("A", PHONE) },
-      ]);
+      expect(ends()).toBe("0px");
+      expect(runsOn(sheet())).toEqual([]);
+      expect(document.documentElement.dataset.framing).toBe("A");
     });
 
     it("takes a pinch-zoom, which also shrinks the visual viewport, for no keyboard", () => {
@@ -773,13 +806,14 @@ describe("on a phone", () => {
       expect(animate).not.toHaveBeenCalled();
     });
 
-    it("lets go of the visual viewport and the lifted pose when the page goes", () => {
+    it("lets go of the visual viewport and the card's room when the page goes", () => {
       const screenKeyboard = keyboard();
       const page = renderPass({ view: "email" });
       screenKeyboard.change(400);
       expect(document.documentElement).toHaveAttribute("data-keyboard");
       page.unmount();
       expect(document.documentElement).not.toHaveAttribute("data-keyboard");
+      expect(ends()).toBe("");
       animate.mockClear();
       screenKeyboard.change(844);
       screenKeyboard.change(400);
@@ -787,16 +821,20 @@ describe("on a phone", () => {
       expect(animate).not.toHaveBeenCalled();
     });
 
-    it("keeps the lifted pose for a step taken while the keyboard is up", async () => {
+    it("keeps the card over the keyboard for a step taken while the keyboard is up", async () => {
       const screenKeyboard = keyboard();
       renderPass({ view: "code", email: "a@b.test" });
       screenKeyboard.change(400);
       animate.mockClear();
       await userEvent.click(screen.getByRole("button", { name: "‹ Email" }));
       expect(runsOn(sheet())[0]!.keys).toEqual([
-        { transform: transformFor("A2", { ...PHONE, keyboard: true }) },
-        { transform: transformFor("A", { ...PHONE, keyboard: true }) },
+        {
+          transform: transformFor("A2", PHONE),
+          offset: 0,
+        },
       ]);
+      expect(document.documentElement.dataset.framing).toBe("A");
+      expect(ends()).toBe("444px");
     });
   });
 });

@@ -25,6 +25,8 @@ export interface EggOptions {
   view: string;
   pose: () => Framing;
   busy: () => boolean;
+  exploring?: () => boolean;
+  open?: () => boolean;
   fieldFocused?: () => boolean;
   undo: () => boolean;
 }
@@ -104,20 +106,22 @@ export function useEggs(
   const [hub, setHub] = useState<EggHub | null>(null);
   const [lines, setLines] = useState<readonly Line[]>([]);
 
-  const env = useMemo<Env>(
-    () => ({
+  const env = useMemo<Env>(() => {
+    const exploring = (): boolean =>
+      latest.current.options.exploring?.() === true;
+    const turnable = (): boolean => {
+      const { busy, fieldFocused: focused = fieldFocused } =
+        latest.current.options;
+      return !busy() && !focused() && memory.current.drawing?.active() !== true;
+    };
+    return {
       parts: () => latest.current.parts(),
-      allowed: () => {
-        const { busy, fieldFocused: focused = fieldFocused } =
-          latest.current.options;
-        return (
-          !busy() && !focused() && memory.current.drawing?.active() !== true
-        );
-      },
-      busy: () => latest.current.options.busy(),
-    }),
-    [],
-  );
+      allowed: () => !exploring() && turnable(),
+      turnable,
+      busy: () => exploring() || latest.current.options.busy(),
+      open: () => latest.current.options.open?.() === true,
+    };
+  }, []);
 
   const press = useRef<ReturnType<typeof armedBy> | null>(null);
 
@@ -169,7 +173,7 @@ export function useEggs(
       {
         parts: env.parts,
         pose: () => latest.current.options.pose(),
-        busy: () => latest.current.options.busy(),
+        busy: env.busy,
         undo: () => latest.current.options.undo(),
         draw: () => {
           const world = env.parts()?.world;

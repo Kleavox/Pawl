@@ -123,7 +123,7 @@ export function PasswordStep(): ReactNode {
             delta={refusal.count}
             width={668}
             height={208}
-            className="absolute -top-[16px] -left-[14px] max-w-none max-[700px]:hidden"
+            className="absolute -top-[16px] -left-[14px] max-w-none phone:hidden"
           />
         ) : null}
       </div>

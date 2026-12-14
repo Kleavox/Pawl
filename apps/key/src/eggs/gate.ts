@@ -3,7 +3,9 @@ import type { MotionParts } from "../motion";
 export interface Env {
   parts: () => MotionParts | null;
   allowed: () => boolean;
+  turnable: () => boolean;
   busy: () => boolean;
+  open: () => boolean;
 }
 
 const FIELDS = "input, textarea, select, [contenteditable]";
@@ -21,15 +23,16 @@ export function onTarget(event: Event, selector: string): boolean {
 export function armedBy(
   env: Env,
   selector: string,
+  allowed: () => boolean = env.allowed,
 ): { ok: () => boolean; dispose: () => void } {
   let armed: boolean | null = null;
   const onDown = (event: Event): void => {
-    armed = onTarget(event, selector) ? env.allowed() : null;
+    armed = onTarget(event, selector) ? allowed() : null;
   };
   document.addEventListener("pointerdown", onDown, true);
   return {
     ok: () => {
-      const now = armed ?? env.allowed();
+      const now = armed ?? allowed();
       armed = null;
       return now;
     },

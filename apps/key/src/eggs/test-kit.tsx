@@ -120,7 +120,7 @@ function Sheet(props: { options?: Partial<EggOptions> }) {
         titleBlock={{
           client: "—",
           holder: "GUEST",
-          session: "NOT ENGAGED",
+          session: "CLOSED",
           ...eggs.titleBlock,
         }}
       >

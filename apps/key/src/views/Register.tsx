@@ -166,7 +166,7 @@ export function RegisterStep(): ReactNode {
             delta={1}
             width={668}
             height={128}
-            className="absolute -top-[14px] -left-[14px] max-w-none max-[700px]:hidden"
+            className="absolute -top-[14px] -left-[14px] max-w-none phone:hidden"
           />
         ) : null}
       </div>

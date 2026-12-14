@@ -174,7 +174,7 @@ describe("the zoom out control", () => {
     const found = control();
     expect(found).not.toBeNull();
     expect(found).not.toHaveAttribute("aria-pressed");
-    expect(found!.closest("[data-explore]")).toHaveClass("max-[700px]:hidden");
+    expect(found!.closest("[data-explore]")).toHaveClass("phone:hidden");
     expect(exploring()).toBe(false);
   });
 
@@ -225,9 +225,9 @@ describe("zooming out", () => {
     await userEvent.click(control()!);
     expect(document.documentElement.dataset.framing).toBe("OVERVIEW");
     expect(worldMoves().at(-1)).toEqual([
-      { transform: transformFor("A", VIEW) },
-      { transform: transformFor("OVERVIEW", VIEW) },
+      { transform: transformFor("A", VIEW), offset: 0 },
     ]);
+    expect(document.documentElement.dataset.framing).toBe("OVERVIEW");
     expect(cards().length).toBeGreaterThanOrEqual(4);
     for (const card of cards()) {
       expect(card.inert, card.dataset.detail).toBe(true);
@@ -392,9 +392,9 @@ describe("zooming out", () => {
       expect(control(), name).toHaveFocus();
     }
     expect(worldMoves().at(-1)).toEqual([
-      { transform: transformFor("OVERVIEW", VIEW) },
-      { transform: transformFor("TABLE", VIEW) },
+      { transform: transformFor("OVERVIEW", VIEW), offset: 0 },
     ]);
+    expect(document.documentElement.dataset.framing).toBe("TABLE");
   });
 
   it("zooms out again from a view, brings the buttons back and puts the focus on the one the person came from", async () => {
@@ -408,9 +408,9 @@ describe("zooming out", () => {
     expect(regions()).toHaveLength(9);
     expect(region("Detail D")).toHaveFocus();
     expect(worldMoves().at(-1)).toEqual([
-      { transform: transformFor("D", VIEW) },
-      { transform: transformFor("OVERVIEW", VIEW) },
+      { transform: transformFor("D", VIEW), offset: 0 },
     ]);
+    expect(document.documentElement.dataset.framing).toBe("OVERVIEW");
   });
 
   it("goes to the whole sheet on Escape and focuses the region it came from, and leaves on a second Escape, back on the control, without stepping back", async () => {
@@ -528,9 +528,9 @@ describe("leaving explore", () => {
     await userEvent.click(back);
     expect(document.documentElement.dataset.framing).toBe("A");
     expect(worldMoves().at(-1)).toEqual([
-      { transform: transformFor("D", VIEW) },
-      { transform: transformFor("A", VIEW) },
+      { transform: transformFor("D", VIEW), offset: 0 },
     ]);
+    expect(document.documentElement.dataset.framing).toBe("A");
     expect(exploring()).toBe(false);
     for (const card of cards()) {
       expect(card.inert).toBe(false);
@@ -566,9 +566,9 @@ describe("leaving explore", () => {
     expect(exploring()).toBe(false);
     expect(document.documentElement.dataset.framing).toBe("A");
     expect(worldMoves().at(-1)).toEqual([
-      { transform: transformFor("OVERVIEW", VIEW) },
-      { transform: transformFor("A", VIEW) },
+      { transform: transformFor("OVERVIEW", VIEW), offset: 0 },
     ]);
+    expect(document.documentElement.dataset.framing).toBe("A");
     expect(screen.getByLabelText("Email or passkey")).toHaveValue(
       "kept@b.test",
     );
@@ -641,9 +641,9 @@ describe("leaving explore", () => {
     expect(exploring()).toBe(false);
     expect(document.documentElement.dataset.framing).toBe("B");
     expect(worldMoves().at(-1)).toEqual([
-      { transform: transformFor("PARTS", VIEW) },
-      { transform: transformFor("B", VIEW) },
+      { transform: transformFor("PARTS", VIEW), offset: 0 },
     ]);
+    expect(document.documentElement.dataset.framing).toBe("B");
   });
 
   it("makes no request on entering, moving or leaving", async () => {

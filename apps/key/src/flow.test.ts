@@ -729,9 +729,9 @@ describe("where a view sits on the drawing", () => {
     expect(said).toEqual(["code", "locked", "engaged", "released", "gone"]);
     expect(cardLabel("code")).toEqual(["DETAIL A", "SCALE 4 : 1"]);
     expect(cardLabel("locked")).toEqual(["DETAIL A", "SCALE 4 : 1"]);
-    expect(cardLabel("engaged")).toEqual(["ENGAGED", "HAND-OFF"]);
-    expect(cardLabel("released")).toEqual(["RELEASED", "SIGNED OUT"]);
-    expect(cardLabel("gone")).toEqual(["RELEASED", "SIGNED OUT"]);
+    expect(cardLabel("engaged")).toEqual(["OPEN", "HAND-OFF"]);
+    expect(cardLabel("released")).toEqual(["CLOSED", "SIGNED OUT"]);
+    expect(cardLabel("gone")).toEqual(["CLOSED", "SIGNED OUT"]);
   });
 
   it("numbers the key's sections 1 to 5 and nothing else", () => {
@@ -809,13 +809,13 @@ describe("where a view sits on the drawing", () => {
     expect(rackOf("registry-trust")).toBeNull();
     expect(hubOf("catch")).toEqual({ top: "SECTION", bottom: "LOCK" });
     expect(hubOf("slipped")).toEqual({ top: "SECTION", bottom: "SLIP" });
-    expect(hubOf("released")).toEqual({ top: "STATE", bottom: "RELEASED" });
+    expect(hubOf("released")).toEqual({ top: "STATE", bottom: "CLOSED" });
     expect(hubOf("gone")).toEqual({ top: "STATE", bottom: "GONE" });
     expect(hubOf("sent")).toEqual({ top: "STATE", bottom: "--" });
     expect(hubOf("passkey")).toEqual({ top: "TOOTH", bottom: "…" });
     expect(hubOf("passkey-off")).toEqual({ top: "TOOTH", bottom: "01/03" });
     expect(hubOf("locked")).toEqual({ top: "TOOTH", bottom: "LOCKED" });
-    expect(hubOf("engaged")).toEqual({ top: "STATE", bottom: "ENGAGED" });
+    expect(hubOf("engaged")).toEqual({ top: "STATE", bottom: "OPEN" });
     expect(hubOf("code", { slipped: true })).toEqual({
       top: "TOOTH",
       bottom: "SLIP",
@@ -840,9 +840,9 @@ describe("where a view sits on the drawing", () => {
     expect(rackTag("passkey", wiki)).toBe("PASSKEY · ASKING YOUR DEVICE");
     expect(rackTag("passkey-off", wiki)).toBe("PASSKEY · NOTHING HAPPENED");
     expect(rackTag("engaged", { ...wiki, via: "passkey" })).toBe(
-      "PASSKEY · ENGAGED",
+      "PASSKEY · OPEN",
     );
-    expect(rackTag("engaged", { ...wiki, via: "other" })).toBe("ENGAGED");
+    expect(rackTag("engaged", { ...wiki, via: "other" })).toBe("OPEN");
     expect(rackTag("devices", wiki)).toBeNull();
   });
 

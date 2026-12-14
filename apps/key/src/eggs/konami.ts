@@ -1,3 +1,4 @@
+import { engaged } from "@pawl/ui";
 import { BAR } from "@pawl/ui/motion";
 
 import {
@@ -31,6 +32,16 @@ const spin = (degrees: number): string => `rotate(${degrees}deg)`;
 
 function spinBack(parts: MotionParts): void {
   begin();
+  if (!engaged(restAngle(parts.pawl))) {
+    rotor(parts.wheel).by(
+      -360 * TURNS,
+      [0, BAR.spin.wheel[1]],
+      "spin",
+      "egg-spin",
+    );
+    sound(parts.pawl, "whirr");
+    return;
+  }
   const home = restAngle(parts.wheel);
   const pawl = rotor(parts.pawl);
   pawl.by(SWING, BAR.spin.lift, "out", "egg-pawl");

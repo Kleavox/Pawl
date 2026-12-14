@@ -33,6 +33,8 @@ const delayMs = Math.max(
   Number.parseInt(process.env.HEALTH_DELAY_MS ?? "15000", 10),
 );
 
+const CHALLENGED = "CHALLENGED";
+
 let results = [];
 
 for (let attempt = 1; attempt <= attempts; attempt += 1) {
@@ -47,10 +49,21 @@ for (let attempt = 1; attempt <= attempts; attempt += 1) {
   }
 }
 
-const failures = results.filter((result) => result.status !== "PASS");
+const challenged = results.filter((result) => result.status === CHALLENGED);
+const failures = results.filter(
+  (result) => result.status !== "PASS" && result.status !== CHALLENGED,
+);
 if (failures.length > 0) {
   process.exitCode = 1;
   console.error(`${failures.length} service check(s) failed.`);
+} else if (challenged.length > 0) {
+  const title = "Pawl was not checked";
+  const advice = `Cloudflare challenged this machine on ${challenged.length} of ${results.length} checks, so nothing here says whether Pawl works. Run the check from your own computer: ROOT_DOMAIN=${rootDomain} pnpm health:check`;
+  console.log(
+    process.env.GITHUB_ACTIONS === "true"
+      ? `::warning title=${title}::${advice}`
+      : `${title}. ${advice}`,
+  );
 } else {
   console.log("All services passed.");
 }
@@ -65,10 +78,15 @@ async function runCheck(check) {
       redirect: "manual",
       signal: controller.signal,
     });
+    const mitigated = response.headers.get("cf-mitigated") === "challenge";
     const accepted = response.ok && (await check.accept(response.clone()));
     return {
       service: check.name,
-      status: accepted ? "PASS" : `FAIL ${response.status}`,
+      status: accepted
+        ? "PASS"
+        : mitigated
+          ? CHALLENGED
+          : `FAIL ${response.status}`,
       latency: `${Math.round(performance.now() - startedAt)} ms`,
       url: check.url,
     };

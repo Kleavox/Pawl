@@ -596,17 +596,17 @@ export function World(props: WorldProps): ReactNode {
   return (
     <div
       data-world=""
-      className="relative h-[2000px] w-[2800px] max-[700px]:h-dvh max-[700px]:w-full"
+      className="relative h-[2000px] w-[2800px] phone:h-dvh phone:w-full"
     >
       <div
         data-sheet=""
-        className="contents max-[700px]:absolute max-[700px]:top-0 max-[700px]:left-0 max-[700px]:block max-[700px]:h-[2000px] max-[700px]:w-[2800px]"
+        className="contents phone:absolute phone:top-0 phone:left-0 phone:block phone:h-[2000px] phone:w-[2800px]"
       >
         <svg
           viewBox={`0 0 ${WORLD.w} ${WORLD.h}`}
           width={WORLD.w}
           height={WORLD.h}
-          className="absolute top-0 left-0 block max-[700px]:touch-none"
+          className="absolute top-0 left-0 block phone:touch-none"
         >
           <defs>
             <pattern
@@ -699,13 +699,8 @@ export function World(props: WorldProps): ReactNode {
         </div>
       </div>
       <div
-        data-curtain=""
-        aria-hidden="true"
-        className="hidden max-[700px]:block"
-      />
-      <div
         data-details=""
-        className="pointer-events-none absolute top-0 left-0 max-[700px]:contents"
+        className="pointer-events-none absolute top-0 left-0 phone:contents"
         style={{ width: WORLD.w, height: WORLD.h }}
       >
         {props.details}

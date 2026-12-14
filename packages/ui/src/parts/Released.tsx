@@ -8,9 +8,11 @@ export function Released(props: {
   return (
     <div
       data-part="released"
-      className="flex min-w-0 flex-col items-start gap-[16px]"
+      className="flex min-w-0 flex-col items-start gap-[16px] phone:w-full phone:items-stretch"
     >
-      <p className="type-label m-0 min-w-0 text-ink-muted">RELEASED</p>
+      <p className="type-label m-0 min-w-0 text-ink-muted phone:hidden">
+        CLOSED
+      </p>
       <h2
         id={props.titleId}
         className="type-heading-m m-0 min-w-0 text-ink-strong [overflow-wrap:anywhere]"

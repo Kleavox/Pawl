@@ -1,4 +1,4 @@
-import { moveTo, RELEASE_LIFT } from "@pawl/ui";
+import { moveTo } from "@pawl/ui";
 import { BAR } from "@pawl/ui/motion";
 
 import {
@@ -6,14 +6,11 @@ import {
   begin,
   flip,
   framingOf,
-  rotor,
   some,
-  sound,
   viewportOf,
   type MotionParts,
 } from "./parts";
-
-const FREE = -90;
+import { lower } from "./latch";
 
 export function release(parts: MotionParts): Animation[] {
   begin(parts, ["hub"]);
@@ -22,13 +19,11 @@ export function release(parts: MotionParts): Animation[] {
   const strike = world.querySelector(
     '[data-cell="holder"] [data-part="strike"]',
   );
-  const wheel = rotor(parts.wheel);
-  const animations = [
-    rotor(parts.pawl).by(RELEASE_LIFT, bars.pawl, "out", "pawl"),
+  return [
+    ...lower(parts),
     ...some(
       moveTo(world, framingOf(world), "WHOLE", viewportOf(world), bars.camera),
     ),
-    wheel.by(FREE, bars.wheel, "free", "wheel"),
     ...flip(parts.hub, bars.hub),
     ...(strike
       ? [
@@ -42,6 +37,4 @@ export function release(parts: MotionParts): Animation[] {
         ]
       : []),
   ];
-  sound(parts.wheel, "whirr", bars.whirr);
-  return animations;
 }

@@ -448,7 +448,7 @@ export function CodeStep(): ReactNode {
         </Note>
         <div
           ref={group}
-          className="relative min-w-0"
+          className="relative min-w-0 phone:max-w-[350px]"
           onKeyDown={(event) => {
             if (event.key !== "Backspace" || state.digits !== "") return;
             event.preventDefault();
@@ -468,7 +468,7 @@ export function CodeStep(): ReactNode {
               delta={allowed - triesLeft}
               width={438}
               height={100}
-              className="absolute -top-[14px] -left-[26px] max-[700px]:-top-[10px] max-[700px]:-left-[10px] max-[700px]:h-[82px] max-[700px]:w-[348px]"
+              className="absolute -top-[14px] -left-[26px] phone:top-1/2 phone:-left-[8px] phone:h-auto phone:w-[calc(100%+16px)] phone:-translate-y-1/2"
             />
           ) : null}
         </div>

@@ -1,9 +1,9 @@
 import { BACKLASH_DEG, EDGE_VIEW, NOSE_CLEAR, transformFor } from "@pawl/ui";
-import { EASE } from "@pawl/ui/motion";
-import { act, fireEvent, screen } from "@testing-library/react";
+import { DUR, EASE } from "@pawl/ui/motion";
+import { cleanup, act, fireEvent, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { release } from "../motion";
+import { raise } from "../motion";
 import { degreesOf, restAngle, setAngle, stepping } from "../motion/parts";
 import { sceneOf } from "../motion/scene";
 import { overlap, worstPose } from "../motion/sweep-kit";
@@ -615,9 +615,9 @@ describe("E1 · the command line", () => {
     expect(document.documentElement.dataset.framing).toBe("B");
     const world = document.querySelector("[data-world]");
     expect(made.filter((each) => each.el === world).at(-1)!.keys).toEqual([
-      { transform: transformFor("WHOLE", VIEWPORT) },
-      { transform: transformFor("B", VIEWPORT) },
+      { transform: transformFor("WHOLE", VIEWPORT), offset: 0 },
     ]);
+    expect(document.documentElement.dataset.framing).toBe("B");
   });
 
   it("forgets the views it remembered once the view changes", () => {
@@ -931,10 +931,10 @@ describe("E3 · turning it backwards", () => {
 });
 
 describe("E3 · a lifted pawl leaves the wheel free", () => {
-  it("refuses a drag while the release is still lifting the pawl, then lets the wheel run", () => {
-    mount({ busy: stepping });
+  it("refuses a drag while the pawl is still rising, then lets the wheel run", () => {
+    mount({ busy: stepping, open: () => true });
     aim();
-    release(
+    raise(
       sceneOf(document.querySelector("[data-camera]")!, "methods", "methods"),
     );
     expect(restAngle(pawl())).toBeGreaterThan(NOSE_CLEAR);
@@ -948,6 +948,89 @@ describe("E3 · a lifted pawl leaves the wheel free", () => {
     expect(stepping()).toBe(false);
     drag(-90, -50, 5);
     expect(restAngle(wheel())).toBeCloseTo(home + 40, 9);
+  });
+
+  const fling = (by: number, every: number, rest = 0): void => {
+    fireEvent.pointerDown(wheel().querySelector("path")!, {
+      button: 0,
+      ...at(-90),
+    });
+    for (let step = 1; step <= 5; step += 1) {
+      wait(every);
+      fireEvent.pointerMove(document, at(-90 + step * by));
+    }
+    wait(rest);
+    fireEvent.pointerUp(document);
+  };
+
+  it.each([8, -8])(
+    "coasts on from a quick flick of %i degrees every 16 ms, the same way, once, and then stands",
+    (by) => {
+      mount();
+      aim();
+      lifted();
+      fling(by, 16);
+      const coast = ofId("egg-coast");
+      expect(coast).toHaveLength(1);
+      expect(Math.sign(restAngle(wheel()) - 5 * by)).toBe(Math.sign(by));
+      expect(coast[0]!.opts).toMatchObject({
+        iterations: 1,
+        easing: EASE.free,
+      });
+      expect(Number(coast[0]!.opts.duration)).toBeLessThanOrEqual(
+        2 * DUR.coast,
+      );
+      expect(vi.mocked(play)).toHaveBeenCalledWith("whirr");
+    },
+  );
+
+  it("stays where a slow hand, or one that stopped first, leaves it", () => {
+    mount();
+    aim();
+    lifted();
+    fling(1, 60);
+    expect(restAngle(wheel())).toBeCloseTo(5, 9);
+    fling(8, 16, 200);
+    expect(restAngle(wheel())).toBeCloseTo(45, 9);
+    expect(ofId("egg-coast")).toHaveLength(0);
+  });
+
+  it("drops and locks the pawl on a tap while signed in, and lifts it on the next", () => {
+    mount({ open: () => true });
+    aim();
+    lifted();
+    setAngle(wheel(), 20);
+    const tap = (): void => void fireEvent.click(pawl().querySelector("path")!);
+    tap();
+    expect(restAngle(pawl())).toBe(0);
+    expect(restAngle(wheel())).toBe(15);
+    expect(notice()).toBeNull();
+    wait(1000);
+    drag(-90, -90 - 50, 5);
+    expect(restAngle(wheel())).toBe(15);
+    tap();
+    expect(restAngle(pawl())).toBe(24);
+  });
+
+  it("takes the lock tap while exploring, signed in only", () => {
+    mount({ open: () => true, exploring: () => true });
+    lifted();
+    const tap = (): void => void fireEvent.click(pawl().querySelector("path")!);
+    tap();
+    expect(restAngle(pawl())).toBe(0);
+    cleanup();
+    mount({ exploring: () => true });
+    made.length = 0;
+    tap();
+    expect(made).toHaveLength(0);
+  });
+
+  it("never lets the lock tap past a busy step or the safety catch", () => {
+    mount({ open: () => true });
+    lifted();
+    state.busy = true;
+    fireEvent.click(pawl().querySelector("path")!);
+    expect(restAngle(pawl())).toBe(24);
   });
 
   const lifted = (lift = 24): void => {
@@ -1343,6 +1426,17 @@ describe("E7 · the Konami code", () => {
       "rotate(0deg)",
     ]);
     expect(drop!.opts).toMatchObject({ delay: 1600, duration: 60 });
+  });
+
+  it("only spins the wheel when the pawl is up already", () => {
+    mount();
+    setAngle(pawl(), 24);
+    made.length = 0;
+    konami();
+    expect(ofId("egg-pawl")).toHaveLength(0);
+    expect(ofId("egg-spin")).toHaveLength(1);
+    expect(restAngle(wheel())).toBe(-720);
+    expect(restAngle(pawl())).toBe(24);
   });
 
   it("whirrs with the spin and clicks the loudest at the end", () => {

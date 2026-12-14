@@ -102,7 +102,7 @@ export function OtpCells(props: OtpCellsProps): ReactNode {
       data-part="otp"
       role="group"
       aria-label={label}
-      className="flex min-w-0 gap-[10px] max-[700px]:gap-[8px]"
+      className="flex min-w-0 gap-[10px] phone:gap-[8px]"
     >
       {CELLS.map((index) => {
         const digit = value[index] ?? "";
@@ -137,7 +137,7 @@ export function OtpCells(props: OtpCellsProps): ReactNode {
               focus(Math.min(value.length, index) + digits.length);
             }}
             className={join(
-              "type-numeral box-border h-[72px] w-[56px] max-[700px]:h-[62px] max-[700px]:w-[48px] min-w-0 shrink p-0 text-center text-ink-strong outline-none placeholder:text-rule-faint focus-visible:shadow-none",
+              "type-numeral box-border h-[72px] w-[56px] phone:h-[62px] phone:w-full min-w-0 shrink p-0 text-center text-ink-strong outline-none placeholder:text-rule-faint focus-visible:shadow-none",
               STATE[state],
               FILL[state],
             )}

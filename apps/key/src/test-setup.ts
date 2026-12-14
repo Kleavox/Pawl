@@ -52,3 +52,11 @@ if (typeof Element.prototype.animate !== "function") {
     } as unknown as Animation;
   };
 }
+
+if (typeof document.elementsFromPoint !== "function") {
+  document.elementsFromPoint = () => [];
+}
+
+if (typeof Element.prototype.scrollIntoView !== "function") {
+  Element.prototype.scrollIntoView = () => undefined;
+}

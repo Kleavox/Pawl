@@ -41,17 +41,17 @@ export interface WorldPageProps {
 }
 
 const INSIDE =
-  "box-border flex h-full min-w-0 flex-col items-start gap-[20px] p-[48px] max-[700px]:h-auto max-[700px]:items-stretch max-[700px]:gap-[16px] max-[700px]:p-0";
+  "box-border flex h-full min-w-0 flex-col items-start gap-[20px] p-[48px] phone:h-auto phone:items-stretch phone:gap-[16px] phone:p-0";
 
 const BLANK: TitleBlockProps = {
   client: "—",
   holder: "GUEST",
-  session: "NOT ENGAGED",
+  session: "CLOSED",
   rev: FIRST_LETTER,
 };
 
-export function engagedWords(days: number | undefined): string {
-  return days === undefined ? "ENGAGED" : `ENGAGED · ${days} DAYS`;
+export function openWords(days: number | undefined): string {
+  return days === undefined ? "OPEN" : `OPEN · ${days} DAYS`;
 }
 
 export function Panel(props: {
@@ -98,7 +98,7 @@ function WorldPage(props: WorldPageProps): ReactNode {
           data-camera=""
           className={
             props.reading === true
-              ? "relative overflow-x-clip bg-paper-sunk max-[700px]:fixed max-[700px]:inset-0 max-[700px]:overflow-clip"
+              ? "relative overflow-x-clip bg-paper-sunk phone:fixed phone:inset-0 phone:overflow-clip"
               : "fixed inset-0 overflow-clip bg-paper-sunk"
           }
         >

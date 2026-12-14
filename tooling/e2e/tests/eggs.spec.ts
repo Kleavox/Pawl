@@ -14,8 +14,10 @@ import {
   dragWheel,
   hubText,
   KONAMI,
+  pawlLift,
   pressKeys,
   startTurning,
+  STILL_HAND,
   stopTurning,
   tapPawl,
   wheelTurn,
@@ -380,6 +382,19 @@ test.describe("E2 and E3 · turning the wheel by hand", () => {
   });
 });
 
+async function ready(page: Page): Promise<void> {
+  await still(page);
+  await page.waitForTimeout(STILL_HAND);
+}
+
+async function toMainView(page: Page): Promise<void> {
+  await ready(page);
+  await page.getByRole("button", { name: "Zoom out" }).click();
+  await still(page);
+  await page.getByRole("button", { name: "Main view" }).click();
+  await ready(page);
+}
+
 test.describe("E2 and E3 · the nose and a lifted pawl", () => {
   test.use({ viewport: { width: 1920, height: 1080 } });
 
@@ -404,38 +419,25 @@ test.describe("E2 and E3 · the nose and a lifted pawl", () => {
     expect(offsets.at(-1), "home again").toBeCloseTo(0, 1);
   });
 
-  test("a lifted pawl leaves the wheel free both ways, with no knock, no word and the train and Detail D following", async ({
+  test("signed in, the pawl is up and the wheel is free both ways, with no knock, no word and the train and Detail D following", async ({
     page,
     motion,
   }) => {
     test.setTimeout(120_000);
     await signIn(page, who.member);
-    await view(page, "profile")
-      .getByRole("button", { name: "Sign out" })
-      .click();
-    await expect(view(page, "released")).toBeVisible({ timeout: 20_000 });
-    await still(page);
+    await toMainView(page);
 
     const rest = await wheelTurn(page);
-    const lift = await page.evaluate(() => {
-      const css = getComputedStyle(
-        document.querySelector('[data-part="pawl"]')!,
-      ).transform;
-      const [a = 0, b = 0] = /^matrix\(([^)]+)\)$/u
-        .exec(css)![1]!
-        .split(",")
-        .map(Number);
-      return (Math.atan2(b, a) * 180) / Math.PI;
-    });
+    const lift = await pawlLift(page);
     expect(engaged(lift), `the pawl is clear at ${lift} degrees`).toBe(false);
 
     const from = motion.mark();
     await startTurning(page);
-    await dragWheel(page, -90);
+    await dragWheel(page, -90, "mouse", 3, STILL_HAND);
     await still(page);
     const back = await wheelTurn(page);
     expect(apartBy(rest, back)).toBeCloseTo(-90, 0);
-    await dragWheel(page, 60);
+    await dragWheel(page, 60, "mouse", 3, STILL_HAND);
     await still(page);
     expect(apartBy(back, await wheelTurn(page))).toBeCloseTo(60, 0);
     const samples = await stopTurning(page);
@@ -470,6 +472,78 @@ test.describe("E2 and E3 · the nose and a lifted pawl", () => {
         .map((each) => each.id),
       "no knock and no click",
     ).toEqual([]);
+  });
+
+  test("signed in, a flung wheel runs on and stops by itself, and the pawl never moves", async ({
+    page,
+    motion,
+  }) => {
+    test.setTimeout(120_000);
+    await signIn(page, who.member);
+    await ready(page);
+    const lift = await pawlLift(page);
+    const from = motion.mark();
+    await startTurning(page);
+    await dragWheel(page, 60, "mouse", 12);
+    const left = await wheelTurn(page);
+    await still(page);
+    const samples = await stopTurning(page);
+    const coasts = motion.seen
+      .slice(from)
+      .filter((each) => each.id === "egg-coast");
+    expect(coasts, "one coast").toHaveLength(1);
+    expect(coasts[0]!.duration).toBeLessThanOrEqual(2 * DUR.coast);
+    expect(coasts[0]!.iterations).toBe(1);
+    const resting = await wheelTurn(page);
+    expect(apartBy(left, resting), "it ran on").not.toBeCloseTo(0, 0);
+    expect(await wheelTurn(page), "and stands still").toBe(resting);
+    for (const each of samples) {
+      expect(apartBy(lift, each.pawl)).toBeCloseTo(0, 1);
+    }
+  });
+
+  test("signed in, a tap on the pawl locks the wheel and the next one frees it; signing out drops the pawl for good", async ({
+    page,
+  }) => {
+    test.setTimeout(120_000);
+    await signIn(page, who.member);
+    await toMainView(page);
+    await dragWheel(page, 40, "mouse", 3, STILL_HAND);
+    await still(page);
+
+    await tapPawl(page, 1);
+    await ready(page);
+    expect(await pawlLift(page), "the pawl is down").toBeCloseTo(0, 1);
+    const seat = await wheelTurn(page);
+    expect(
+      Math.abs(seat / 15 - Math.round(seat / 15)),
+      "in a tooth",
+    ).toBeLessThan(0.01);
+    await dragWheel(page, -45);
+    await still(page);
+    expect(apartBy(seat, await wheelTurn(page)), "locked").toBeCloseTo(0, 1);
+
+    await tapPawl(page, 1);
+    await ready(page);
+    expect(engaged(await pawlLift(page)), "free again").toBe(false);
+
+    await page.getByRole("button", { name: "Back to your key" }).click();
+    await ready(page);
+    await view(page, "profile")
+      .getByRole("button", { name: "Sign out" })
+      .click();
+    await expect(view(page, "released")).toBeVisible({ timeout: 20_000 });
+    await still(page);
+    expect(await pawlLift(page), "signed out: the pawl is down").toBeCloseTo(
+      0,
+      1,
+    );
+    expect(await hubText(page)).toBe("CLOSED");
+    await ready(page);
+    const shut = await wheelTurn(page);
+    await dragWheel(page, -45);
+    await still(page);
+    expect(apartBy(shut, await wheelTurn(page))).toBeCloseTo(0, 1);
   });
 });
 
@@ -815,7 +889,7 @@ test.describe("none of them starts while a step animates or a field has focus", 
     await page.keyboard.press("Control+9");
     await page.keyboard.type("help");
     await pressKeys(page, KONAMI);
-    await dragWheel(page, 60);
+    await dragWheel(page, 60, "mouse", 3, STILL_HAND);
     await tapPawl(page, 7, before);
     await settled(page);
     await expect(commandBar(page)).toHaveCount(0);
@@ -845,12 +919,16 @@ test.describe("none of them starts while a step animates or a field has focus", 
     await page.clock.install();
     await open(page);
     await page.clock.pauseAt(new Date(Date.now() + 60_000));
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send("Animation.enable");
+    await cdp.send("Animation.setPlaybackRate", { playbackRate: 0.01 });
     await view(page, "methods").locator("[data-method='email']").click();
     await page.evaluate(() =>
       document.querySelector<HTMLElement>('[data-cell="proj"]')!.focus(),
     );
     await attempt(page, motion, async () => undefined);
 
+    await cdp.send("Animation.setPlaybackRate", { playbackRate: 1 });
     await page.clock.runFor(2_000);
     await still(page);
     await page.evaluate(() => (document.activeElement as HTMLElement).blur());

@@ -30,11 +30,13 @@ proxies nothing, and hands no identity header to anyone.
 - **The interface** is one engineering drawing of a ratchet and its gear train:
   signing in turns the wheel a tooth per step, the train turns with it, and the
   camera moves over the drawing. The pawl follows the teeth like a cam follower:
-  a backward pull stops at the nose, and a pawl lifted clear (signed out) leaves
-  the wheel free to spin both ways. Detail D turns with the wheel and pawl, and
+  a backward pull stops at the nose. Signing in lifts the pawl and leaves the
+  wheel free to spin both ways; a tap on the pawl drops and locks it, and signing
+  out drops it for good. That is drawing only: it changes no session. Detail D turns with the wheel and pawl, and
   View X shows the same parts from the side, moving with them. While Pawl asks for
-  the safety catch, a safety pin sits over the pawl so that it cannot lift. On a
-  desktop (700 px and up) `ZOOM OUT` steps back to the whole sheet: click any view
+  the safety catch, the pawl is down and a safety pin sits over it so that it
+  cannot lift. On a phone (under 700 px wide or 500 px high) the drawing is a
+  window over the card, or beside it when the phone is held flat. On a desktop `ZOOM OUT` steps back to the whole sheet: click any view
   to go to it, `ZOOM OUT` or Escape to come back, and
   `BACK TO SIGN-IN` or `BACK TO YOUR KEY` to carry on where you were. No pan or
   zoom is free. The privacy policy and the terms are its sheets 2 and 3: the
@@ -390,7 +392,11 @@ Then the job runs `pnpm health:check`, which reads `/health`, `/ready` and
 `/api/oauth/providers` on `https://pawl.<ROOT_DOMAIN>` (it needs `ROOT_DOMAIN`;
 `HEALTH_ORIGIN`, `HEALTH_ATTEMPTS` and `HEALTH_DELAY_MS` override its defaults
 of one attempt and 15 seconds between attempts). The job sets 8 attempts,
-because a new custom domain can take a minute or more to answer.
+because a new custom domain can take a minute or more to answer. When
+Cloudflare challenges the runner instead of letting it through (`cf-mitigated:
+challenge`), Pawl was never reached: the job passes with the warning `Pawl was
+not checked`, and you run `ROOT_DOMAIN=<ROOT_DOMAIN> pnpm health:check` from your
+own computer. Any other wrong answer still fails the job.
 
 To deploy from a workstation instead, set the variables above (`CLOUDFLARE_API_TOKEN`,
 `CLOUDFLARE_ACCOUNT_ID`, `ROOT_DOMAIN`, `ADMIN_EMAIL` and the six "no" secrets;

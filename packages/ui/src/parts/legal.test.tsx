@@ -89,7 +89,7 @@ describe("the sheet line", () => {
     const { container } = render(<SheetLinks />);
     const line = container.firstElementChild!;
     expect(line.classList).toContain("hidden");
-    expect(line.classList).toContain("max-[700px]:flex");
+    expect(line.classList).toContain("phone:flex");
     expect(line.classList).toContain("type-label");
   });
 

@@ -14,6 +14,7 @@ import {
   pasteWind,
   pullBack,
   pushIn,
+  raise,
   release,
   setAngle,
   sign,
@@ -180,6 +181,91 @@ const CASES: readonly [
     ],
   ],
   ["the release", 0, 0, now(release)],
+  ["the release of a lifted pawl", 3 * TOOTH, 24, now(release)],
+  ["the release over a wheel left between seats", 52, 24, now(release)],
+  ["a raise", 0, 0, now(raise)],
+  ["a raise a tooth on", TOOTH, 0, now((parts) => raise(parts, 160))],
+  [
+    "a raise cut by a lower",
+    0,
+    0,
+    [
+      [0, raise],
+      [60, lower],
+    ],
+  ],
+  [
+    "a lower cut by a raise",
+    7,
+    24,
+    [
+      [0, lower],
+      [200, raise],
+    ],
+  ],
+  [
+    "a lower and a raise in one task",
+    7,
+    24,
+    now((parts) => {
+      lower(parts);
+      raise(parts);
+    }),
+  ],
+  [
+    "a raise cut at once by a tab",
+    0,
+    0,
+    [
+      [0, raise],
+      [10, (parts) => tab(parts, { from: 0, to: 2 })],
+    ],
+  ],
+  [
+    "a raise cut at once by a tab back",
+    2 * TOOTH,
+    0,
+    [
+      [0, raise],
+      [10, (parts) => tab(parts, { from: 2, to: 0 })],
+    ],
+  ],
+  [
+    "a tab cut by a lower, the pawl up",
+    0,
+    24,
+    [
+      [0, (parts) => tab(parts, { from: 0, to: 2 })],
+      [120, lower],
+    ],
+  ],
+  [
+    "a lower cut by a tab",
+    7,
+    24,
+    [
+      [0, lower],
+      [210, (parts) => tab(parts, { from: 0, to: 1 })],
+    ],
+  ],
+  [
+    "a loose pawl that was up",
+    3 * TOOTH + 6,
+    24,
+    now((parts) => loose(parts, 160)),
+  ],
+  [
+    "a coast cut by a lower",
+    0,
+    24,
+    [
+      [
+        0,
+        (parts) => rotor(parts.wheel).by(300, [0, 1400], "free", "egg-coast"),
+      ],
+      [250, lower],
+    ],
+  ],
   ["a leave", 0, 0, now(leave)],
   ["a lower", 0, 20, now(lower)],
   ["a loose pawl", 0, 0, now(loose)],

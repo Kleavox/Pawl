@@ -1,8 +1,8 @@
 export {
-  cardTop,
   commitIfRendered,
   durationOf,
   moveTo,
+  onPhone,
   moving,
   setFraming,
   setKeyboard,

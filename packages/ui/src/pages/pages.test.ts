@@ -272,13 +272,13 @@ describe("the consent page (C1, C2, C3)", () => {
     expect(html).toContain(">Your email<");
     expect(html).toContain(">ana@example.test<");
     expect(html).toContain(">A private ID, only for Docs &lt;beta&gt;<");
-    expect(html).toContain("ENGAGED · 7 DAYS");
+    expect(html).toContain("OPEN · 7 DAYS");
     expect(html).not.toContain("Docs <beta>");
   });
 
   it("answers an unknown number of days by saying only that the key is engaged", () => {
     const undated = renderConsentPage({ ...CONSENT, days: undefined });
-    expect(cellOf(undated, "session")).toBe("ENGAGED");
+    expect(cellOf(undated, "session")).toBe("OPEN");
   });
 
   it("lists only the scopes the app asked for", () => {
@@ -325,19 +325,17 @@ describe("the consent page (C1, C2, C3)", () => {
         `<div[^>]*data-stamp="${stamp}"[^>]*>`,
         "u",
       ).exec(html)?.[0];
-      expect(wrapper, stamp).toContain("max-[700px]:static");
-      expect(wrapper, stamp).toContain("max-[700px]:hidden");
+      expect(wrapper, stamp).toContain("phone:static");
+      expect(wrapper, stamp).toContain("phone:hidden");
       expect(wrapper, stamp).toContain(
-        `max-[700px]:in-data-[decision=${decision}]:block`,
+        `phone:in-data-[decision=${decision}]:block`,
       );
-      expect(wrapper, stamp).not.toMatch(/max-\[700px\]:(?:top|left)-/u);
+      expect(wrapper, stamp).not.toMatch(/phone:(?:top|left)-/u);
     }
     expect(PAGE_CSS).toContain(
-      "max-\\[700px\\]\\:in-data-\\[decision\\=allow\\]\\:block",
+      "phone\\:in-data-\\[decision\\=allow\\]\\:block",
     );
-    expect(PAGE_CSS).toContain(
-      "max-\\[700px\\]\\:in-data-\\[decision\\=deny\\]\\:block",
-    );
+    expect(PAGE_CSS).toContain("phone\\:in-data-\\[decision\\=deny\\]\\:block");
   });
 
   it("stamps the page FOR the app, with where it goes back to", () => {
@@ -357,7 +355,7 @@ describe("the consent page (C1, C2, C3)", () => {
         html,
       )?.[0] ?? "";
     expect(line).toContain("hidden");
-    expect(line).toContain("max-[700px]:flex");
+    expect(line).toContain("phone:flex");
     expect(line).toMatch(
       /<a href="\/privacy"[^>]*>SHEET 2 · PRIVACY<\/a>\s*<a href="\/terms"[^>]*>SHEET 3 · TERMS<\/a>/u,
     );
@@ -537,7 +535,7 @@ describe("the released page (L2)", () => {
     expect(html.match(/docs\.example\/bye/gu)).toHaveLength(2);
     expect(html).toContain("Back to Docs…");
     expect(html).toContain('data-framing="WHOLE"');
-    expect(hubOf(html)).toBe("STATERELEASED");
+    expect(hubOf(html)).toBe("STATECLOSED");
   });
 
   it("escapes the address it refreshes to", () => {
@@ -552,7 +550,7 @@ describe("the released page (L2)", () => {
     );
   });
 
-  it("says in Detail D that the pawl is clear, and turns Detail D's parts with the main ones, with no script", () => {
+  it("says in Detail D that the pawl is down once signed out and clear while signed in, and turns Detail D's parts with the main ones, with no script", () => {
     const doc = new DOMParser().parseFromString(
       PAGES.released!.html,
       "text/html",
@@ -561,7 +559,7 @@ describe("the released page (L2)", () => {
     const shown = [...detail.querySelectorAll<SVGElement>("[data-shows]")]
       .filter((el) => el.style.opacity !== "0")
       .map((el) => el.textContent);
-    expect(shown).toEqual(["PAWL CLEAR · SCALE 2.6 : 1"]);
+    expect(shown).toEqual(["PAWL ENGAGED · SCALE 2.6 : 1"]);
     const turn = (selector: string): string | undefined =>
       doc.querySelector<SVGElement>(selector)?.style.transform;
     expect(turn('[data-part="detail-pawl"]')).toBe(turn('[data-part="pawl"]'));
@@ -573,7 +571,7 @@ describe("the released page (L2)", () => {
       [...ask.querySelectorAll<SVGElement>("[data-shows]")]
         .filter((el) => el.style.opacity !== "0")
         .map((el) => el.textContent),
-    ).toEqual(["PAWL ENGAGED · SCALE 2.6 : 1"]);
+    ).toEqual(["PAWL CLEAR · SCALE 2.6 : 1"]);
   });
 
   it("offers to sign in again, and refreshes nowhere, when it has no address", () => {
@@ -590,16 +588,16 @@ describe("the sign-out question (L1)", () => {
   it("asks on the drawing, naming the app that asked", () => {
     expect(html).toContain("Sign out of Pawl?");
     expect(html).toContain("SIGN OUT · DOCS ASKED");
-    expect(hubOf(html)).toBe("STATEENGAGED");
+    expect(hubOf(html)).toBe("STATEOPEN");
   });
 
   it("shows the signed-in holder and the days left in the title block, and a dash when it was not told", () => {
     expect(cellOf(html, "holder")).toBe("ana_01");
     expect(cellOf(html, "client")).toBe("Docs");
-    expect(cellOf(html, "session")).toBe("ENGAGED · 5 DAYS");
+    expect(cellOf(html, "session")).toBe("OPEN · 5 DAYS");
     const bare = renderLogoutAskPage({ ...ASK, holder: null, days: undefined });
     expect(cellOf(bare, "holder")).toBe("—");
-    expect(cellOf(bare, "session")).toBe("ENGAGED");
+    expect(cellOf(bare, "session")).toBe("OPEN");
   });
 
   it("posts the fields it was given to Pawl, escaped, from one form", () => {
@@ -663,7 +661,7 @@ describe("the refused page", () => {
   it("holds the person in the title block, with the days left", () => {
     expect(cellOf(html, "holder")).toBe("ana_01");
     expect(cellOf(html, "client")).toBe("Docs &lt;beta&gt;");
-    expect(cellOf(html, "session")).toBe("ENGAGED · 6 DAYS");
+    expect(cellOf(html, "session")).toBe("OPEN · 6 DAYS");
   });
 
   it("posts the request to Pawl to use another key, escaped, from one form", () => {
@@ -706,7 +704,7 @@ describe("the refused page", () => {
 
   it("leaves out the days it was not told", () => {
     const bare = renderRefusedPage({ ...REFUSED, days: undefined });
-    expect(cellOf(bare, "session")).toBe("ENGAGED");
+    expect(cellOf(bare, "session")).toBe("OPEN");
   });
 });
 
@@ -954,7 +952,7 @@ describe("the drawing set: sheets 2 and 3", () => {
       expect(below.getAttribute("href")).toBe(`/${set.other}`);
       expect(below.getAttribute("aria-hidden")).toBe("true");
       expect(below.getAttribute("tabindex")).toBe("-1");
-      expect(below.className).toContain("max-[700px]:hidden");
+      expect(below.className).toContain("phone:hidden");
       expect(below.querySelector('[data-part="border"]')).not.toBeNull();
       const block = below.querySelector('[data-part="title-block"]')!;
       expect(cell(block, "sheet")).toBe(`${set.otherNo} OF 3`);
@@ -1256,8 +1254,8 @@ describe("the Worker's pages on a phone", () => {
     consent: "SECTION C–C · WHAT CROSSES OVER",
     ask: "DETAIL A · SIGN-OUT",
     refused: "DETAIL A · ACCESS",
-    released: "RELEASED · SIGNED OUT",
-    "released, nowhere to go": "RELEASED · SIGNED OUT",
+    released: "CLOSED · SIGNED OUT",
+    "released, nowhere to go": "CLOSED · SIGNED OUT",
     bad: "DETAIL A · FAULT",
     lost: "SHEET 4 OF 3 · NOT ON THIS DRAWING",
     fault: "DETAIL A · FAULT",
@@ -1283,8 +1281,7 @@ describe("the Worker's pages on a phone", () => {
   );
 
   it("sits at the card's top for its framing, from the stylesheet and not a script", () => {
-    expect(PAGE_CSS).toContain("--card-y:290px");
-    expect(PAGE_CSS).toContain("--card-y:340px");
+    expect(PAGE_CSS).toContain("--card-y:calc(var(--win-h) * 1px)");
     expect(PAGE_CSS).toContain("html[data-framing=WHOLE] [data-detail=A]");
     expect(PAGE_CSS).toContain("[data-detail=C]");
     expect(PAGE_CSS).toContain("[data-detail=OFF]");
@@ -1294,24 +1291,26 @@ describe("the Worker's pages on a phone", () => {
     expect(PAGE_CSS).toContain("not all and (min-width:700px)");
   });
 
-  it("never lets the page be wider than the phone: the world is the window's width, the card is inset 12 px", () => {
+  it("never lets the page be wider than the phone: the world is the window's width, the card runs from side to side", () => {
     const world = parsed(PAGES.consent!.html).querySelector("[data-world]")!;
-    expect(world.className).toContain("max-[700px]:w-full");
-    expect(world.className).toContain("max-[700px]:h-dvh");
+    expect(world.className).toContain("phone:w-full");
+    expect(world.className).toContain("phone:h-dvh");
     const card = parsed(PAGES.consent!.html).querySelector("[data-detail]")!;
-    expect(card.className).toContain("max-[700px]:inset-x-[12px]");
-    expect(card.className).toContain("max-[700px]:overflow-x-clip");
+    expect(card.className).toContain(
+      "phone:right-0 phone:bottom-0 phone:left-(--card-x)",
+    );
+    expect(card.className).toContain("phone:overflow-x-clip");
   });
 
   it("keeps a sheet page out of the document's own scroll on a phone: the drawing is clipped, not left to overflow the page", () => {
     const notes = parsed(PAGES.privacy!.html);
     const camera = notes.querySelector("[data-camera]")!.className;
     expect(camera).toContain("relative");
-    expect(camera).toContain("max-[700px]:fixed");
-    expect(camera).toContain("max-[700px]:inset-0");
-    expect(camera).toContain("max-[700px]:overflow-clip");
+    expect(camera).toContain("phone:fixed");
+    expect(camera).toContain("phone:inset-0");
+    expect(camera).toContain("phone:overflow-clip");
     expect(notes.querySelector("[data-world]")!.className).toContain(
-      "max-[700px]:h-dvh",
+      "phone:h-dvh",
     );
     expect(notes.querySelector("main[data-detail='SHEET']")).not.toBeNull();
     expect(

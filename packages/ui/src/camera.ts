@@ -1,14 +1,4 @@
 import { BAR, DUR, EASE, MOVE } from "./motion";
-import {
-  CALLOUT,
-  CUT,
-  DETAIL_D,
-  EDGE_VIEW,
-  PAWL_TIP,
-  SAFETY_PIN,
-  WORLD,
-} from "./world/geometry";
-
 export type Framing =
   | "WHOLE"
   | "A"
@@ -35,7 +25,6 @@ export interface Pose {
 export interface Viewport {
   width: number;
   height: number;
-  keyboard?: boolean;
 }
 
 export interface Fit {
@@ -47,24 +36,24 @@ export interface Fit {
   h: number;
 }
 
-const DESIGN = { w: 1440, h: 900 } as const;
-const PHONE = {
-  w: 390,
-  h: 290,
-  below: 700,
-  s0: 0.42,
-  maxFit: 1.0206,
-  keyboard: { h: 120, lift: 90 },
-} as const;
-
-const CARD_TOP: Readonly<Partial<Record<Framing, number>>> = {
-  A2: 200,
-  WHOLE: 340,
-};
-
-export function cardTop(framing: Framing): number {
-  return CARD_TOP[framing] ?? PHONE.h;
+export interface Box {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
 }
+
+const DESIGN = { w: 1440, h: 900 } as const;
+
+const PHONE = {
+  below: 700,
+  flat: 500,
+  beside: 560,
+  wide: 0.68,
+  tall: 0.31,
+  side: 0.4,
+  keyboard: 88,
+} as const;
 
 export const FRAMINGS: Readonly<Record<Framing, Pose>> = {
   WHOLE: { s: 0.45, x: -200, y: 0 },
@@ -84,54 +73,52 @@ export const FRAMINGS: Readonly<Record<Framing, Pose>> = {
   OVERVIEW: { s: 0.43, x: -40, y: -46.5 },
 };
 
-function phoneCam(
-  s: number,
-  focus: { x: number; y: number },
-  at: { x: number; y: number },
-): Pose {
-  return { s, x: focus.x - at.x / s, y: focus.y - at.y / s };
+const GEAR: Box = { x: 40, y: 345, w: 1250, h: 690 };
+const SHEET: Box = { x: -60, y: -60, w: 2920, h: 2120 };
+const WRITTEN: Box = { x: 2370, y: 455, w: 400, h: 330 };
+
+export const PHONE_BOXES: Readonly<Record<Framing, Box>> = {
+  WHOLE: SHEET,
+  A: GEAR,
+  A2: { x: 240, y: 345, w: 910, h: 690 },
+  B: GEAR,
+  LOCK: { x: 650, y: 360, w: 620, h: 380 },
+  C: { x: 240, y: 690, w: 950, h: 600 },
+  N: WRITTEN,
+  OFF: { x: 2270, y: 1640, w: 760, h: 440 },
+  TABLE: { x: 2370, y: 88, w: 400, h: 340 },
+  SHEET: WRITTEN,
+  MAIN: GEAR,
+  D: GEAR,
+  X: GEAR,
+  PARTS: GEAR,
+  OVERVIEW: SHEET,
+};
+
+export function onPhone({ width, height }: Viewport): boolean {
+  return width < PHONE.below || height < PHONE.flat;
 }
 
-const HUB = { x: CALLOUT.B.cx, y: CALLOUT.B.cy };
-const PIN = { x: SAFETY_PIN.cx, y: SAFETY_PIN.cy };
-const CUT_LINE = { x: HUB.x, y: CUT.y };
-const NOTES_MIDDLE = { x: 2570, y: 600 };
-const REVISIONS_MIDDLE = { x: 2570, y: 270 };
-const WINDOW_MIDDLE = { x: PHONE.w / 2, y: 145 };
-const DETAIL_D_MIDDLE = { x: DETAIL_D.cx, y: DETAIL_D.cy };
-const EDGE_MIDDLE = { x: EDGE_VIEW.axis.x1 + 54, y: EDGE_VIEW.axis.y };
-const PARTS_MIDDLE = { x: 2570, y: 1120 };
-
-export const PHONE_FRAMINGS: Readonly<Record<Framing, Pose>> = {
-  WHOLE: { s: PHONE.w / WORLD.w, x: 0, y: -40 },
-  A: phoneCam(PHONE.s0, PAWL_TIP, { x: 215, y: 150 }),
-  A2: phoneCam(0.5, PAWL_TIP, { x: 215, y: 150 }),
-  B: phoneCam(PHONE.s0, HUB, { x: 120, y: 150 }),
-  LOCK: phoneCam(PHONE.s0, PIN, { x: 110, y: 130 }),
-  C: phoneCam(PHONE.s0, CUT_LINE, { x: 195, y: 170 }),
-  N: phoneCam(PHONE.s0, NOTES_MIDDLE, WINDOW_MIDDLE),
-  OFF: { s: PHONE.s0, x: 2500, y: 1300 },
-  TABLE: phoneCam(0.9, REVISIONS_MIDDLE, WINDOW_MIDDLE),
-  SHEET: phoneCam(PHONE.s0, NOTES_MIDDLE, WINDOW_MIDDLE),
-  MAIN: phoneCam(PHONE.s0, HUB, WINDOW_MIDDLE),
-  D: phoneCam(PHONE.s0, DETAIL_D_MIDDLE, WINDOW_MIDDLE),
-  X: phoneCam(PHONE.s0, EDGE_MIDDLE, WINDOW_MIDDLE),
-  PARTS: phoneCam(PHONE.s0, PARTS_MIDDLE, WINDOW_MIDDLE),
-  OVERVIEW: { s: PHONE.w / WORLD.w, x: 0, y: -40 },
-};
+function windowOf({ width, height }: Viewport): {
+  beside: boolean;
+  w: number;
+  h: number;
+} {
+  if (height < PHONE.flat && width >= PHONE.beside) {
+    return { beside: true, w: Math.round(width * PHONE.side), h: height };
+  }
+  return {
+    beside: false,
+    w: width,
+    h: Math.round(Math.min(width * PHONE.wide, height * PHONE.tall)),
+  };
+}
 
 export function fitOf(viewport: Viewport): Fit {
   const { width, height } = viewport;
-  if (width < PHONE.below) {
-    const fit = Math.min(width / PHONE.w, PHONE.maxFit);
-    return {
-      phone: true,
-      fit,
-      x: (width - PHONE.w * fit) / 2,
-      y: 0,
-      w: width,
-      h: PHONE.h,
-    };
+  if (onPhone(viewport)) {
+    const { w, h } = windowOf(viewport);
+    return { phone: true, fit: 1, x: 0, y: 0, w, h };
   }
   const fit = Math.min(width / DESIGN.w, height / DESIGN.h);
   return {
@@ -149,10 +136,16 @@ function round(value: number): number {
 }
 
 export function transformFor(framing: Framing, viewport: Viewport): string {
-  const { phone, fit, x: left, y: top } = fitOf(viewport);
-  const { s, x, y } = (phone ? PHONE_FRAMINGS : FRAMINGS)[framing];
-  const lift = phone && viewport.keyboard === true ? PHONE.keyboard.lift : 0;
-  return `translate(${round(left - x * s * fit)}px, ${round(top - y * s * fit - lift * fit)}px) scale(${round(s * fit)})`;
+  if (onPhone(viewport)) {
+    const { beside, w, h } = windowOf(viewport);
+    const box = PHONE_BOXES[framing];
+    const s = Math.min(w / box.w, h / box.h);
+    const spare = beside ? (h - box.h * s) / 2 : 0;
+    return `translate(${round(w / 2 - (box.x + box.w / 2) * s)}px, ${round(spare - box.y * s)}px) scale(${round(s)})`;
+  }
+  const { fit, x: left, y: top } = fitOf(viewport);
+  const { s, x, y } = FRAMINGS[framing];
+  return `translate(${round(left - x * s * fit)}px, ${round(top - y * s * fit)}px) scale(${round(s * fit)})`;
 }
 
 const PAIRS: Readonly<Record<string, number>> = MOVE.pairs;
@@ -176,7 +169,6 @@ export function durationOf(from: Framing, to: Framing): number {
 }
 
 const running = new WeakMap<HTMLElement, Animation>();
-const sliding = new WeakMap<Element, Animation>();
 
 export function moving(layer: HTMLElement): boolean {
   return running.has(layer);
@@ -184,38 +176,6 @@ export function moving(layer: HTMLElement): boolean {
 
 function sheetOf(layer: HTMLElement): HTMLElement {
   return layer.querySelector<HTMLElement>("[data-sheet]") ?? layer;
-}
-
-function offsetOf(el: Element): number {
-  const css = el.ownerDocument.defaultView?.getComputedStyle(el).transform;
-  const matrix = /^matrix\(([^)]*)\)$/.exec(css ?? "");
-  const f = matrix?.[1]?.split(",")[5];
-  return f === undefined ? 0 : Number(f);
-}
-
-function shift(
-  el: Element,
-  start: number,
-  end: number,
-  timing: KeyframeAnimationOptions,
-  moved = 0,
-): void {
-  const held = sliding.get(el);
-  const begin = held === undefined ? start : offsetOf(el) + moved;
-  held?.cancel();
-  sliding.delete(el);
-  if (begin === end) return;
-  const animation = el.animate(
-    [
-      { transform: `translateY(${begin}px)` },
-      { transform: `translateY(${end}px)` },
-    ],
-    timing,
-  );
-  sliding.set(el, animation);
-  animation.addEventListener("finish", () => {
-    if (sliding.get(el) === animation) sliding.delete(el);
-  });
 }
 
 function hold(layer: HTMLElement, move: Animation): void {
@@ -247,7 +207,6 @@ function take(layer: HTMLElement, target: HTMLElement, start: string): string {
   if (active === undefined) return start;
   const current =
     layer.ownerDocument.defaultView?.getComputedStyle(target).transform;
-  commitIfRendered(active);
   active.cancel();
   return current !== undefined && current !== "" && current !== "none"
     ? current
@@ -271,33 +230,13 @@ export function moveTo(
   const start = take(layer, target, transformFor(from, viewport));
   document.documentElement.dataset.framing = to;
   const duration = durationOf(from, to);
-  const move = target.animate(
-    [{ transform: start }, { transform: transformFor(to, viewport) }],
-    {
-      delay,
-      duration,
-      easing: EASE.draft,
-      fill: delay > 0 ? "both" : "forwards",
-    },
-  );
+  const move = target.animate([{ transform: start, offset: 0 }], {
+    delay,
+    duration,
+    easing: EASE.draft,
+    fill: delay > 0 ? "both" : "forwards",
+  });
   hold(layer, move);
-  if (phone) {
-    for (const card of layer.querySelectorAll("[data-detail]")) {
-      const moved = cardTop(from) - cardTop(to);
-      shift(
-        card,
-        moved,
-        0,
-        {
-          delay,
-          duration,
-          easing: EASE.draft,
-          fill: delay > 0 ? "backwards" : "none",
-        },
-        moved,
-      );
-    }
-  }
   return move;
 }
 
@@ -306,45 +245,33 @@ export function setFraming(layer: HTMLElement, framing: Framing): void {
   running.delete(layer);
   layer.style.removeProperty("transform");
   sheetOf(layer).style.removeProperty("transform");
-  for (const card of layer.querySelectorAll("[data-detail]")) {
-    sliding.get(card)?.cancel();
-    sliding.delete(card);
-  }
   layer.ownerDocument.documentElement.dataset.framing = framing;
+}
+
+export interface Keyboard {
+  covered: number;
+  pan: number;
 }
 
 export function setKeyboard(
   layer: HTMLElement,
-  open: boolean,
+  keyboard: Keyboard | null,
   viewport: Viewport,
 ): void {
   const root = layer.ownerDocument.documentElement;
-  if (!fitOf(viewport).phone || root.hasAttribute("data-keyboard") === open) {
-    return;
-  }
-  const framing = (root.dataset.framing as Framing | undefined) ?? "A";
-  const target = sheetOf(layer);
-  const [delay, duration] = BAR.window.shrink;
-  const timing = { delay, duration, easing: EASE.out } as const;
-  const start = take(
-    layer,
-    target,
-    transformFor(framing, { ...viewport, keyboard: !open }),
-  );
+  const open = keyboard !== null && onPhone(viewport);
+  root.style.setProperty("--kb", `${open ? keyboard.covered : 0}px`);
+  root.style.setProperty("--pan", `${open ? keyboard.pan : 0}px`);
+  if (root.hasAttribute("data-keyboard") === open) return;
   root.toggleAttribute("data-keyboard", open);
-  hold(
-    layer,
-    target.animate(
-      [
-        { transform: start },
-        { transform: transformFor(framing, { ...viewport, keyboard: open }) },
-      ],
-      timing,
-    ),
-  );
-  const curtain = layer.querySelector("[data-curtain]");
-  if (curtain !== null) {
-    const shut = PHONE.h - PHONE.keyboard.h;
-    shift(curtain, open ? shut : 0, open ? 0 : shut, timing);
+  const { beside, h } = windowOf(viewport);
+  if (beside) return;
+  const moved = h - Math.min(h, PHONE.keyboard);
+  const [delay, duration] = BAR.window.shrink;
+  for (const card of layer.querySelectorAll("[data-detail]")) {
+    card.animate(
+      [{ transform: `translateY(${open ? moved : -moved}px)`, offset: 0 }],
+      { delay, duration, easing: EASE.out },
+    );
   }
 }

@@ -254,9 +254,9 @@ export function framingOf(view: PassView): Framing {
 const CARD: Readonly<Partial<Record<PassView, readonly [string, string]>>> = {
   code: ["DETAIL A", "SCALE 4 : 1"],
   locked: ["DETAIL A", "SCALE 4 : 1"],
-  engaged: ["ENGAGED", "HAND-OFF"],
-  released: ["RELEASED", "SIGNED OUT"],
-  gone: ["RELEASED", "SIGNED OUT"],
+  engaged: ["OPEN", "HAND-OFF"],
+  released: ["CLOSED", "SIGNED OUT"],
+  gone: ["CLOSED", "SIGNED OUT"],
 };
 
 export function cardLabel(
@@ -318,6 +318,10 @@ export function angleOf(view: PassView): number {
   );
 }
 
+export function openIn(view: PassView): boolean {
+  return sectionOf(view) !== null || view === "engaged" || view === "offer";
+}
+
 export function poseOf(state: PassState): PassView {
   if (state.view === "catch") return state.confirming ?? "profile";
   if (state.view === "slipped") return state.resume ?? "profile";
@@ -340,7 +344,7 @@ export function hubOf(
   if (view === "delete") return { top: "SECTION", bottom: "DEL?" };
   if (view === "catch") return { top: "SECTION", bottom: "LOCK" };
   if (view === "slipped") return { top: "SECTION", bottom: "SLIP" };
-  if (view === "released") return { top: "STATE", bottom: "RELEASED" };
+  if (view === "released") return { top: "STATE", bottom: "CLOSED" };
   if (view === "gone") return { top: "STATE", bottom: "GONE" };
   if (view === "away") return { top: "TOOTH", bottom: "AWAY" };
   if (view === "offer") return { top: "SECTION", bottom: "+KEY" };
@@ -350,7 +354,7 @@ export function hubOf(
   }
   if (view === "passkey") return { top: "TOOTH", bottom: "…" };
   if (view === "locked") return { top: "TOOTH", bottom: "LOCKED" };
-  if (view === "engaged") return { top: "STATE", bottom: "ENGAGED" };
+  if (view === "engaged") return { top: "STATE", bottom: "OPEN" };
   if (view === "code" && flags.slipped === true)
     return { top: "TOOTH", bottom: "SLIP" };
   const step = APP_STEPS.indexOf(view) + 1;
@@ -397,7 +401,7 @@ export function rackTag(
     case "passkey-off":
       return "PASSKEY · NOTHING HAPPENED";
     case "engaged":
-      return context.via === "passkey" ? "PASSKEY · ENGAGED" : "ENGAGED";
+      return context.via === "passkey" ? "PASSKEY · OPEN" : "OPEN";
     case "password":
       return `${count} · PASSWORD`;
     case "register":

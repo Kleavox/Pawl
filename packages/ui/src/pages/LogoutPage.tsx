@@ -3,8 +3,9 @@ import type { ReactNode } from "react";
 import { Button, ButtonLink } from "../parts/Button";
 import { Rack } from "../parts/Rack";
 import { Released } from "../parts/Released";
+import { RELEASE_LIFT } from "../world/geometry";
 import { RELEASE_SCRIPT } from "./scripts";
-import { engagedWords, Panel, renderWorldPage } from "./WorldPage";
+import { openWords, Panel, renderWorldPage } from "./WorldPage";
 
 interface LogoutAskOptions {
   issuer: string;
@@ -38,11 +39,12 @@ export function renderLogoutAskPage(options: LogoutAskOptions): string {
     issuer: options.issuer,
     build: options.build,
     wheel: 45,
-    hub: { top: "STATE", bottom: "ENGAGED" },
+    pawl: RELEASE_LIFT,
+    hub: { top: "STATE", bottom: "OPEN" },
     titleBlock: {
       client: client ?? "—",
       holder: options.holder ?? "—",
-      session: engagedWords(options.days),
+      session: openWords(options.days),
     },
     details: (
       <Panel label={["DETAIL A", "SIGN-OUT"]}>
@@ -59,7 +61,7 @@ export function renderLogoutAskPage(options: LogoutAskOptions): string {
           This ends your Pawl key on this browser. Apps that asked to be told
           are sent a signed message to sign you out too (back-channel logout).
         </p>
-        <div className="flex min-w-0 flex-wrap items-center gap-[12px]">
+        <div className="flex min-w-0 flex-wrap items-center gap-[12px] phone:flex-col phone:items-stretch">
           <form
             id="logout"
             method="post"
@@ -102,18 +104,17 @@ export function renderReleasedPage(options: ReleasedPageOptions): string {
     framing: "WHOLE",
     issuer: options.issuer,
     build: options.build,
-    wheel: -45,
-    pawl: 24,
-    hub: { top: "STATE", bottom: "RELEASED" },
+    wheel: 45,
+    hub: { top: "STATE", bottom: "CLOSED" },
     titleBlock: {
       client: client ?? "—",
       holder: "—",
-      session: "RELEASED",
+      session: "CLOSED",
     },
     refresh: next === null ? undefined : `1;url=${next}`,
     scripts: next === null ? [] : [RELEASE_SCRIPT],
     details: (
-      <Panel label={["RELEASED", "SIGNED OUT"]}>
+      <Panel label={["CLOSED", "SIGNED OUT"]}>
         <Released back={next === null ? null : (client ?? "the app")}>
           <Next next={next} signIn={options.signIn} />
         </Released>

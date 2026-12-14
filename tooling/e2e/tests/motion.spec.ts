@@ -95,6 +95,7 @@ const SLIP: Table = {
 };
 
 const ENGAGE: Table = {
+  pawl: [must(BAR.engage.lift, "out")],
   wheel: [must(BAR.engage.wheel, "click")],
   "wheel-fall": [must([BAR.engage.wheel[0] + BAR.engage.wheel[1], DUR.tick])],
   hub: [must(BAR.engage.hub)],
@@ -113,6 +114,7 @@ const WAIT: Table = {
 };
 
 const SWEEP: Table = {
+  pawl: [must(BAR.passkey.lift, "out")],
   wheel: [must(BAR.passkey.sweep)],
   "wheel-ride": [must(BAR.passkey.sweep)],
   "wheel-fall": [must([BAR.passkey.clicks.at(-1)!, DUR.tick])],
@@ -125,17 +127,19 @@ const SWEEP: Table = {
 };
 
 const LEAVE: Table = {
-  pawl: [must(BAR.leave.pawl, "out")],
   panel: [must(BAR.leave.dim)],
 };
 
 const TAB: Table = {
   wheel: [0, 1].map((step) => must([DUR.tooth * step, DUR.tooth], "click")),
-  "wheel-ride": [0, 1].map((step) => must([DUR.tooth * step, DUR.tooth])),
-  "wheel-fall": [must([2 * DUR.tooth, DUR.tick])],
   hub: [must(BAR.tab.hub)],
   "panel-out": [must(BAR.tab.out, "in")],
   "panel-in": [must(BAR.tab.in, "out")],
+};
+
+const PAWL_DOWN: Table = {
+  wheel: [at(BAR.latch.seat, "out")],
+  pawl: [must(BAR.latch.fall, "in")],
 };
 
 const RISE = durationOf("B", "LOCK");
@@ -145,6 +149,7 @@ const CATCH_IN: Table = {
   pin: [must([RISE + BAR.pin.in[0], BAR.pin.in[1]], "click")],
   rod: [must([RISE + BAR.pin.in[0], BAR.pin.in[1]], "click")],
   hub: [must(BAR.pin.hub)],
+  ...PAWL_DOWN,
 };
 
 const CATCH_OUT: Table = {
@@ -182,8 +187,7 @@ const STRIKE: Table = {
 };
 
 const RELEASE: Table = {
-  pawl: [must(BAR.release.pawl, "out")],
-  wheel: [must(BAR.release.wheel, "free")],
+  ...PAWL_DOWN,
   hub: [must(BAR.release.hub)],
   strike: [must(BAR.release.strike)],
 };
@@ -297,7 +301,7 @@ test("a passkey: the wait, the three-tooth sweep and the hand-off", async ({
   await arrival(page, who.passkey.user);
 });
 
-test("Google: the pawl lifts and the panel dims as the person leaves", async ({
+test("Google: the panel dims and the pawl stays down as the person leaves", async ({
   page,
   context,
   motion,

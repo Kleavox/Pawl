@@ -15,24 +15,24 @@ export interface NotesFacts {
 }
 
 const BODY =
-  "m-0 min-w-0 font-sans text-[21px] leading-[1.55] text-ink-body [overflow-wrap:anywhere] max-[700px]:text-[16px]";
+  "m-0 min-w-0 font-sans text-[21px] leading-[1.55] text-ink-body [overflow-wrap:anywhere] phone:text-[16px]";
 const LEAD =
-  "m-0 min-w-0 max-w-[992px] font-sans text-[24px] leading-[1.5] text-ink-strong [overflow-wrap:anywhere] max-[700px]:text-[17px]";
+  "m-0 min-w-0 max-w-[992px] font-sans text-[24px] leading-[1.5] text-ink-strong [overflow-wrap:anywhere] phone:text-[17px]";
 const MARGIN =
-  "min-w-0 pt-[6px] font-mono text-[17px] leading-none font-medium tracking-[0.04em] text-ink-muted max-[700px]:pt-[4px] max-[700px]:text-[12px]";
+  "min-w-0 pt-[6px] font-mono text-[17px] leading-none font-medium tracking-[0.04em] text-ink-muted phone:pt-[4px] phone:text-[12px]";
 const GRID =
-  "m-0 grid min-w-0 grid-cols-[112px_minmax(0,880px)_minmax(0,1fr)] gap-y-[14px] p-0 max-[700px]:grid-cols-[38px_minmax(0,1fr)] max-[700px]:gap-y-[10px]";
+  "m-0 grid min-w-0 grid-cols-[112px_minmax(0,880px)_minmax(0,1fr)] gap-y-[14px] p-0 phone:grid-cols-[38px_minmax(0,1fr)] phone:gap-y-[10px]";
 const ROW = "col-span-full m-0 grid min-w-0 grid-cols-subgrid";
-const WIDE = "m-0 min-w-0 [grid-column:2/-1] max-[700px]:[grid-column:1/-1]";
+const WIDE = "m-0 min-w-0 [grid-column:2/-1] phone:[grid-column:1/-1]";
 const MONO =
-  "font-mono text-[14px] leading-[1.3] font-medium tracking-[0.08em] max-[700px]:text-[11px]";
+  "font-mono text-[14px] leading-[1.3] font-medium tracking-[0.08em] phone:text-[11px]";
 const CELL =
-  "box-border border border-rule-strong px-[14px] py-[10px] text-left align-top max-[700px]:block max-[700px]:border-0 max-[700px]:p-0 max-[700px]:before:block max-[700px]:before:pb-[2px] max-[700px]:before:font-mono max-[700px]:before:text-[11px] max-[700px]:before:tracking-[0.08em] max-[700px]:before:text-ink-muted max-[700px]:before:content-[attr(data-label)]";
+  "box-border border border-rule-strong px-[14px] py-[10px] text-left align-top phone:block phone:border-0 phone:p-0 phone:before:block phone:before:pb-[2px] phone:before:font-mono phone:before:text-[11px] phone:before:tracking-[0.08em] phone:before:text-ink-muted phone:before:content-[attr(data-label)]";
 const TABLE =
-  "w-full min-w-0 table-fixed border-collapse bg-paper-raised max-[700px]:block max-[700px]:bg-transparent";
+  "w-full min-w-0 table-fixed border-collapse bg-paper-raised phone:block phone:bg-transparent";
 const HEAD = `${MONO} box-border border border-rule-strong bg-paper-sunk px-[14px] py-[8px] text-left text-ink-strong`;
 const TR =
-  "max-[700px]:mb-[10px] max-[700px]:flex max-[700px]:flex-col max-[700px]:gap-[8px] max-[700px]:border max-[700px]:border-rule-strong max-[700px]:bg-paper-base max-[700px]:p-[12px]";
+  "phone:mb-[10px] phone:flex phone:flex-col phone:gap-[8px] phone:border phone:border-rule-strong phone:bg-paper-base phone:p-[12px]";
 
 function Clause(props: {
   n: number;
@@ -43,7 +43,7 @@ function Clause(props: {
     <section aria-labelledby={`clause-${props.n}`} className={GRID}>
       <h2
         id={`clause-${props.n}`}
-        className={`${ROW} items-baseline font-display text-[30px] leading-[1.15] font-semibold tracking-[0.01em] text-ink-strong uppercase max-[700px]:text-[20px]`}
+        className={`${ROW} items-baseline font-display text-[30px] leading-[1.15] font-semibold tracking-[0.01em] text-ink-strong uppercase phone:text-[20px]`}
       >
         <span data-margin="">{props.n}</span>{" "}
         <span className="min-w-0">{props.title}</span>
@@ -176,7 +176,7 @@ function PartsList(): ReactNode {
   return (
     <table data-part="parts-list" className={`${WIDE} ${TABLE}`}>
       <caption
-        className={`${MONO} pb-[8px] text-left text-ink-strong max-[700px]:block`}
+        className={`${MONO} pb-[8px] text-left text-ink-strong phone:block`}
       >
         PARTS LIST · WHAT YOUR KEY HOLDS
       </caption>
@@ -186,7 +186,7 @@ function PartsList(): ReactNode {
         <col className="w-[33%]" />
         <col />
       </colgroup>
-      <thead className="max-[700px]:hidden">
+      <thead className="phone:hidden">
         <tr>
           {columns.map((name) => (
             <th key={name} scope="col" className={HEAD}>
@@ -195,12 +195,12 @@ function PartsList(): ReactNode {
           ))}
         </tr>
       </thead>
-      <tbody className="max-[700px]:block">
+      <tbody className="phone:block">
         {KEPT.map((row, at) => (
           <tr key={row.id} data-kept={row.id} className={TR}>
             <td
               data-label="ITEM"
-              className={`${CELL} font-mono text-[19px] text-ink-strong max-[700px]:text-[14px]`}
+              className={`${CELL} font-mono text-[19px] text-ink-strong phone:text-[14px]`}
             >
               {String(at + 1)}
             </td>
@@ -282,7 +282,7 @@ function Cookies(): ReactNode {
   return (
     <table data-part="cookies" className={`${WIDE} ${TABLE}`}>
       <caption
-        className={`${MONO} pb-[8px] text-left text-ink-strong max-[700px]:block`}
+        className={`${MONO} pb-[8px] text-left text-ink-strong phone:block`}
       >
         COOKIES AND BROWSER STORAGE
       </caption>
@@ -291,7 +291,7 @@ function Cookies(): ReactNode {
         <col className="w-[42%]" />
         <col />
       </colgroup>
-      <thead className="max-[700px]:hidden">
+      <thead className="phone:hidden">
         <tr>
           {columns.map((name) => (
             <th key={name} scope="col" className={HEAD}>
@@ -300,12 +300,12 @@ function Cookies(): ReactNode {
           ))}
         </tr>
       </thead>
-      <tbody className="max-[700px]:block">
+      <tbody className="phone:block">
         {COOKIES.map((row) => (
           <tr key={row.name} data-cookie={row.name} className={TR}>
             <td
               data-label="NAME"
-              className={`${CELL} font-mono text-[18px] text-ink-strong [overflow-wrap:anywhere] max-[700px]:text-[14px]`}
+              className={`${CELL} font-mono text-[18px] text-ink-strong [overflow-wrap:anywhere] phone:text-[14px]`}
             >
               {row.name}
             </td>
@@ -474,13 +474,12 @@ function Arrow(props: { tip: number; points: "left" | "right" }): ReactNode {
 }
 
 const EXTENSION =
-  "absolute top-[6px] bottom-0 w-px bg-ink-muted max-[700px]:top-[4px]";
+  "absolute top-[6px] bottom-0 w-px bg-ink-muted phone:top-[4px]";
 const ON_LINE =
-  "absolute right-0 bottom-[12px] left-0 [--over:22px] max-[700px]:bottom-[9px] max-[700px]:[--over:16px]";
+  "absolute right-0 bottom-[12px] left-0 [--over:22px] phone:bottom-[9px] phone:[--over:16px]";
 const FIGURE =
-  "absolute top-0 font-mono text-[17px] leading-none font-medium tracking-[0.04em] whitespace-nowrap text-ink-strong max-[700px]:text-[12px]";
-const TRACK =
-  "relative h-[46px] min-w-0 max-[700px]:mx-[8px] max-[700px]:h-[36px]";
+  "absolute top-0 font-mono text-[17px] leading-none font-medium tracking-[0.04em] whitespace-nowrap text-ink-strong phone:text-[12px]";
+const TRACK = "relative h-[46px] min-w-0 phone:mx-[8px] phone:h-[36px]";
 
 function Open(props: { from: number }): ReactNode {
   return (
@@ -540,17 +539,15 @@ function Track(props: { dim: Dimension; max: number }): ReactNode {
   );
   if (open) {
     return (
-      <div className="flex min-w-0 flex-col gap-[6px] max-[700px]:mx-[8px]">
+      <div className="flex min-w-0 flex-col gap-[6px] phone:mx-[8px]">
         <span
           data-label=""
-          className="block font-mono text-[17px] leading-[1.25] font-medium tracking-[0.04em] text-ink-strong max-[700px]:text-[12px]"
+          className="block font-mono text-[17px] leading-[1.25] font-medium tracking-[0.04em] text-ink-strong phone:text-[12px]"
           style={{ paddingLeft: `${from}%` }}
         >
           {`${dim.period}, ${dim.then}`.toUpperCase()}
         </span>
-        <div className="relative h-[26px] min-w-0 max-[700px]:h-[22px]">
-          {lines}
-        </div>
+        <div className="relative h-[26px] min-w-0 phone:h-[22px]">{lines}</div>
       </div>
     );
   }
@@ -577,7 +574,7 @@ function Ruler(props: { scale: Scale }): ReactNode {
   return (
     <div
       aria-hidden="true"
-      className="relative col-start-2 h-[52px] min-w-0 border-t border-ink-strong max-[700px]:col-start-1 max-[700px]:mx-[8px] max-[700px]:h-[40px]"
+      className="relative col-start-2 h-[52px] min-w-0 border-t border-ink-strong phone:col-start-1 phone:mx-[8px] phone:h-[40px]"
     >
       {ticks.map((tick) => (
         <span
@@ -586,12 +583,12 @@ function Ruler(props: { scale: Scale }): ReactNode {
           style={{ left: `${(tick / max) * 100}%` }}
         >
           <span className="block h-[8px] w-px bg-ink-strong" />
-          <span className="pt-[4px] font-mono text-[14px] leading-none text-ink-muted max-[700px]:text-[11px]">
+          <span className="pt-[4px] font-mono text-[14px] leading-none text-ink-muted phone:text-[11px]">
             {tick}
           </span>
         </span>
       ))}
-      <span className="absolute right-0 bottom-0 font-mono text-[14px] leading-none tracking-[0.08em] text-ink-muted max-[700px]:text-[11px]">
+      <span className="absolute right-0 bottom-0 font-mono text-[14px] leading-none tracking-[0.08em] text-ink-muted phone:text-[11px]">
         {unit}
       </span>
     </div>
@@ -599,17 +596,17 @@ function Ruler(props: { scale: Scale }): ReactNode {
 }
 
 const DIM_ROW =
-  "col-span-full grid grid-cols-subgrid items-end max-[700px]:grid-cols-1 max-[700px]:gap-y-[4px]";
+  "col-span-full grid grid-cols-subgrid items-end phone:grid-cols-1 phone:gap-y-[4px]";
 const DIM_NAME =
-  "min-w-0 pb-[4px] font-sans text-[21px] leading-[1.3] text-ink-body max-[700px]:pb-0 max-[700px]:text-[16px]";
+  "min-w-0 pb-[4px] font-sans text-[21px] leading-[1.3] text-ink-body phone:pb-0 phone:text-[16px]";
 const SCALE_GRID =
-  "grid min-w-0 grid-cols-[300px_minmax(0,1fr)_120px] gap-x-[24px] max-[700px]:grid-cols-[minmax(0,1fr)] max-[700px]:gap-x-0";
+  "grid min-w-0 grid-cols-[300px_minmax(0,1fr)_120px] gap-x-[24px] phone:grid-cols-[minmax(0,1fr)] phone:gap-x-0";
 
 function Retention(): ReactNode {
   return (
     <figure
       data-part="retention"
-      className={`${WIDE} flex flex-col gap-[28px] max-[700px]:gap-[20px]`}
+      className={`${WIDE} flex flex-col gap-[28px] phone:gap-[20px]`}
     >
       <figcaption className={`${MONO} text-ink-strong`}>
         RETENTION, DIMENSIONED · SCALES IN MINUTES AND IN DAYS
@@ -620,7 +617,7 @@ function Retention(): ReactNode {
           data-scale={scale.unit.toLowerCase()}
           className={SCALE_GRID}
         >
-          <ol className="col-span-full m-0 grid list-none grid-cols-subgrid gap-y-[4px] p-0 max-[700px]:gap-y-[10px]">
+          <ol className="col-span-full m-0 grid list-none grid-cols-subgrid gap-y-[4px] p-0 phone:gap-y-[10px]">
             {scale.dims.map((dim) => (
               <li
                 key={dim.name}
@@ -838,7 +835,7 @@ function Tolerances(): ReactNode {
     <section
       data-part="tolerances"
       aria-labelledby="tolerances"
-      className="grid max-w-[1110px] min-w-0 grid-cols-2 border-2 border-rule-strong bg-paper-raised max-[700px]:grid-cols-1"
+      className="grid max-w-[1110px] min-w-0 grid-cols-2 border-2 border-rule-strong bg-paper-raised phone:grid-cols-1"
     >
       <h2
         id="tolerances"
@@ -850,7 +847,7 @@ function Tolerances(): ReactNode {
         <div
           key={column.held}
           data-held={column.held}
-          className="min-w-0 border-rule-strong px-[16px] pt-[12px] pb-[16px] first-of-type:border-r-[1.5px] max-[700px]:first-of-type:border-r-0 max-[700px]:first-of-type:border-b-[1.5px]"
+          className="min-w-0 border-rule-strong px-[16px] pt-[12px] pb-[16px] first-of-type:border-r-[1.5px] phone:first-of-type:border-r-0 phone:first-of-type:border-b-[1.5px]"
         >
           <h3 className={`${MONO} m-0 pb-[8px] text-ink-muted`}>
             {column.head}
@@ -863,12 +860,12 @@ function Tolerances(): ReactNode {
               >
                 <span
                   aria-hidden="true"
-                  className="font-mono text-[18px] leading-none text-ink-strong max-[700px]:text-[14px]"
+                  className="font-mono text-[18px] leading-none text-ink-strong phone:text-[14px]"
                 >
                   {column.held === "promised" ? "±0" : "—"}
                 </span>
                 <span className={BODY}>{line}</span>
-                <span className="font-mono text-[14px] text-ink-muted max-[700px]:text-[11px]">
+                <span className="font-mono text-[14px] text-ink-muted phone:text-[11px]">
                   {`(${clause})`}
                 </span>
               </li>
@@ -936,7 +933,7 @@ export function Terms(props: NotesFacts): ReactNode {
               ].map((line, at) => (
                 <span
                   key={line}
-                  className="grid grid-cols-[36px_minmax(0,1fr)] max-[700px]:grid-cols-[26px_minmax(0,1fr)]"
+                  className="grid grid-cols-[36px_minmax(0,1fr)] phone:grid-cols-[26px_minmax(0,1fr)]"
                 >
                   <span className="font-mono text-[0.85em] text-ink-muted">
                     {`(${"abcde"[at]})`}

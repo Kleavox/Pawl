@@ -392,7 +392,7 @@ describe("S6 · the password's wind", () => {
 });
 
 describe("S7 · off to Google or GitHub", () => {
-  it("leaves the pawl up, shows where it went and navigates at 120 ms", async () => {
+  it("dims the card, shows where it went and navigates at 120 ms", async () => {
     renderPass(
       { view: "methods" },
       { providers: { google: true, github: false } },
@@ -432,7 +432,7 @@ describe("S7 · off to Google or GitHub", () => {
     expect(new URL(url).searchParams.get("returnTo")).toBe(RETURN_TO);
   });
 
-  it("comes back at A with the pawl up, and drops it 80 ms later", async () => {
+  it("comes back at A with the pawl down, and moves nothing", async () => {
     sessionStorage.setItem(
       "pawl.away",
       JSON.stringify({ provider: "google", at: Date.now() }),
@@ -440,13 +440,8 @@ describe("S7 · off to Google or GitHub", () => {
     window.history.replaceState(null, "", "/?oauthError=oauth_cancelled");
     draw(<KeyPage siteName="Fixture" />);
     await waitFor(() => expect(view("methods")).toBeVisible());
-    expect(raise).toHaveBeenCalledOnce();
-    expect(lower).toHaveBeenCalledOnce();
-    expect(vi.mocked(raise).mock.invocationCallOrder[0]).toBeLessThan(
-      vi.mocked(lower).mock.invocationCallOrder[0]!,
-    );
-    const dropped = ran("pawl").find((each) => each.opts.delay === 80);
-    expect(dropped?.opts.duration).toBe(60);
+    expect(raise).not.toHaveBeenCalled();
+    expect(ran("pawl")).toHaveLength(0);
     expect(sessionStorage.getItem("pawl.away")).toBeNull();
   });
 
@@ -467,13 +462,6 @@ describe("S7 · off to Google or GitHub", () => {
     ).toBeVisible();
   });
 
-  it("does not drop a pawl nobody raised", async () => {
-    draw(<KeyPage siteName="Fixture" />);
-    await waitFor(() => expect(view("methods")).toBeVisible());
-    expect(raise).not.toHaveBeenCalled();
-    expect(lower).not.toHaveBeenCalled();
-  });
-
   it("engages on the way back when the provider signed the person in and an app is waiting", async () => {
     sessionStorage.setItem(
       "pawl.away",
@@ -483,40 +471,21 @@ describe("S7 · off to Google or GitHub", () => {
     draw(<KeyPage siteName="Fixture" />);
     await waitFor(() => expect(view("engaged")).toBeVisible());
     expect(departTo).toHaveBeenCalledExactlyOnceWith(RETURN_TO, 240);
-    expect(raise).toHaveBeenCalledOnce();
-    expect(lower).toHaveBeenCalledOnce();
-    await waitFor(() => expect(engage).toHaveBeenCalledOnce());
-    expect(vi.mocked(lower).mock.invocationCallOrder[0]).toBeLessThan(
-      vi.mocked(engage).mock.invocationCallOrder[0]!,
-    );
+    expect(engage).toHaveBeenCalledOnce();
   });
 
-  it("does not engage a page that has been closed while the pawl was dropping", async () => {
-    sessionStorage.setItem(
-      "pawl.away",
-      JSON.stringify({ provider: "google", at: Date.now() }),
-    );
-    serve({ "/api/session": { authenticated: true, user: USER } });
-    const drawn = draw(<KeyPage siteName="Fixture" />);
-    await waitFor(() => expect(lower).toHaveBeenCalledOnce());
-    drawn.unmount();
-    await new Promise((resolve) => setTimeout(resolve, 300));
-    expect(engage).not.toHaveBeenCalled();
-  });
-
-  it("paints with the pawl up as soon as the page is there, before anything has been asked", async () => {
+  it("keeps the pawl down until the server has said who is there", async () => {
     sessionStorage.setItem(
       "pawl.away",
       JSON.stringify({ provider: "google", at: Date.now() }),
     );
     lateOn("/api/session");
     draw(<KeyPage siteName="Fixture" />);
-    expect(raise).toHaveBeenCalledOnce();
-    expect(lower).not.toHaveBeenCalled();
+    expect(raise).not.toHaveBeenCalled();
     expect(view("loading")).toBeVisible();
   });
 
-  it("drops the pawl 80 ms after arriving when the provider signed the person in and no app waits", async () => {
+  it("lifts the pawl when the provider signed the person in and no app waits", async () => {
     sessionStorage.setItem(
       "pawl.away",
       JSON.stringify({ provider: "github", at: Date.now() }),
@@ -525,7 +494,7 @@ describe("S7 · off to Google or GitHub", () => {
     serve({ "/api/session": { authenticated: true, user: USER } });
     draw(<KeyPage siteName="Fixture" />);
     await waitFor(() => expect(view("profile")).toBeVisible());
-    expect(lower).toHaveBeenCalledOnce();
+    expect(raise).toHaveBeenCalledOnce();
     expect(engage).not.toHaveBeenCalled();
   });
 

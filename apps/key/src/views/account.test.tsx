@@ -21,7 +21,7 @@ import {
 import { ApiError, apiFetch } from "../api";
 import { api, redirectToFreshChallenge } from "../helpers";
 import { catchOut, loose, tab } from "../motion";
-import { stepping } from "../motion/parts";
+import { restAngle, stepping, TOOTH } from "../motion/parts";
 import { addPasskey, confirmWithPasskey } from "../passkeys";
 import { renderPass } from "../test-kit";
 
@@ -280,7 +280,7 @@ describe("K1 · profile", () => {
     expect(animate.mock.contexts).toContain(wheel);
     expect(
       document.querySelector('[data-cell="session"] [data-value]'),
-    ).toHaveTextContent("RELEASED");
+    ).toHaveTextContent("CLOSED");
   });
 
   it("strikes the holder through, then reads it as a dash", async () => {
@@ -907,14 +907,21 @@ describe("X7 · the safety catch", () => {
         fireEvent.pointerMove(document, { clientX: 26, clientY: -97 });
         fireEvent.pointerUp(document);
       },
-      began: () => started("egg-wheel").length > 0,
+      began: () => {
+        const turned = restAngle(
+          document.querySelector('[data-part="wheel"]')!,
+        );
+        return turned % TOOTH !== 0;
+      },
     },
     {
       name: "a tap on the pawl",
       go: () => {
         fireEvent.click(document.querySelector('[data-part="pawl"] path')!);
       },
-      began: () => started("egg-pawl").length > 0,
+      began: () =>
+        document.documentElement.dataset.framing !== "LOCK" &&
+        restAngle(document.querySelector('[data-part="pawl"]')!) === 0,
     },
     {
       name: "the command line",
@@ -937,6 +944,10 @@ describe("X7 · the safety catch", () => {
       await waitFor(() => expect(stepping()).toBe(false));
       await go();
       expect(began()).toBe(false);
+      expect(restAngle(document.querySelector('[data-part="pawl"]')!)).toBe(0);
+      expect(
+        restAngle(document.querySelector('[data-part="wheel"]')!) % TOOTH,
+      ).toBe(0);
       await userEvent.click(screen.getByRole("button", { name: "‹ Security" }));
       await screen.findByRole("heading", { name: "Security." });
       finish("");
