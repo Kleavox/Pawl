@@ -1164,6 +1164,57 @@ describe("S5 · locked out", () => {
   });
 });
 
+describe("an app that requires a passkey", () => {
+  function requirePasskey(reauth: boolean): void {
+    flags.returnTo = RETURN_TO;
+    window.history.replaceState(
+      null,
+      "",
+      `/?returnTo=${encodeURIComponent(RETURN_TO)}&passkey=1${reauth ? "&reauth=1" : ""}`,
+    );
+  }
+
+  it("offers the passkey alone, names the app and shows the way to add one", async () => {
+    requirePasskey(false);
+    renderPass(
+      { view: "methods" },
+      { providers: { google: true, github: true } },
+    );
+    const methods = view("methods");
+    await waitFor(() =>
+      expect(methods).toHaveTextContent(
+        "Wiki lets a key in only with its passkey.",
+      ),
+    );
+    expect(
+      [...methods.querySelectorAll<HTMLElement>("button[data-method]")].map(
+        (each) => each.dataset.method,
+      ),
+    ).toEqual(["passkey"]);
+    expect(within(methods).queryByLabelText("Email or passkey")).toBeNull();
+    expect(methods).not.toHaveTextContent("Create one");
+    expect(
+      within(methods).getByRole("link", { name: "Sign in to your key" }),
+    ).toHaveAttribute("href", "/");
+  });
+
+  it("asks a signed-in person to confirm with the passkey alone", async () => {
+    requirePasskey(true);
+    renderPass({ view: "methods" });
+    const methods = view("methods");
+    expect(
+      await within(methods).findByRole("heading", {
+        name: "Confirm it’s you.",
+      }),
+    ).toBeVisible();
+    expect(
+      [...methods.querySelectorAll<HTMLElement>("button[data-method]")].map(
+        (each) => each.dataset.method,
+      ),
+    ).toEqual(["passkey"]);
+  });
+});
+
 describe("re-authentication", () => {
   function reauthenticate(): void {
     flags.returnTo = `${RETURN_TO}&pawl_reauth=1.mac`;

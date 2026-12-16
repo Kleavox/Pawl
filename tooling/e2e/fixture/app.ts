@@ -25,6 +25,7 @@ interface Env {
   SECRET_ID: string;
   OWNER_ONLY_ID: string;
   LISTED_ID: string;
+  PASSKEY_ID: string;
   CLIENT_SECRET: string;
   RECORDS: Records;
 }
@@ -113,6 +114,7 @@ function kinds(env: Env): Kind[] {
     { prefix: "/secret", id: env.SECRET_ID, secret: env.CLIENT_SECRET },
     { prefix: "/owner-only", id: env.OWNER_ONLY_ID, secret: null },
     { prefix: "/listed", id: env.LISTED_ID, secret: null },
+    { prefix: "/passkey", id: env.PASSKEY_ID, secret: null },
   ];
 }
 
@@ -486,8 +488,11 @@ async function fake(request: Request, path: string): Promise<Response> {
     request.headers.get("authorization") ?? "",
   )?.[1];
   if (bearer === undefined) return new Response(null, { status: 401 });
+  const profile = JSON.parse(unbase64url(bearer));
   return Response.json(
-    path === "/emails" ? [] : JSON.parse(unbase64url(bearer)),
+    path === "/emails"
+      ? [{ email: profile.email, primary: true, verified: true }]
+      : profile,
   );
 }
 
@@ -519,7 +524,7 @@ export default {
         );
       }
       const route =
-        /^(\/outside|\/secret|\/owner-only|\/listed)?\/(login|callback)$/u.exec(
+        /^(\/outside|\/secret|\/owner-only|\/listed|\/passkey)?\/(login|callback)$/u.exec(
           url.pathname,
         );
       if (route) {

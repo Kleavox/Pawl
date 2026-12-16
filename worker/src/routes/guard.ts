@@ -87,7 +87,12 @@ export async function edgeLimited(
   const limiter = context.env.SIGNIN_RATE_LIMIT;
   if (!limiter) return null;
   const keys = [`ip:${route}:${clientIp(context.req.raw)}`];
-  if (email !== null) keys.push(`email:${route}:${await hashToken(email)}`);
+  if (
+    email !== null &&
+    !(await knownDevice(context.req.raw, context.env, email))
+  ) {
+    keys.push(`email:${route}:${await hashToken(email)}`);
+  }
   for (const key of keys) {
     if (!(await limiter.limit({ key })).success) {
       return rateLimitError(context, EDGE_WINDOW_SECONDS);

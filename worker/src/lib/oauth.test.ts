@@ -240,3 +240,83 @@ describe("OAuth state cookie binding", () => {
     );
   });
 });
+
+describe("the email a GitHub sign-in brings", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  async function emailFrom(
+    publicEmail: string | null,
+    emails: Array<{ email: string; primary: boolean; verified: boolean }>,
+  ) {
+    const db = migratedDb();
+    const githubEnv = {
+      PUBLIC_ORIGIN: "https://pawl.product.test",
+      ROOT_DOMAIN: "product.test",
+      GITHUB_CLIENT_ID: "id",
+      GITHUB_CLIENT_SECRET: "secret",
+      DB: db.DB,
+    } as unknown as Env;
+    const begun = await beginOAuth(
+      new Request("https://pawl.product.test/api/oauth/github"),
+      githubEnv,
+      "github",
+    );
+    const state = new URL(begun.headers.get("location") ?? "").searchParams.get(
+      "state",
+    );
+    const answers: Record<string, unknown> = {
+      "https://github.com/login/oauth/access_token": { access_token: "token" },
+      "https://api.github.com/user": {
+        id: 7,
+        login: "ana",
+        email: publicEmail,
+      },
+      "https://api.github.com/user/emails": emails,
+    };
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (url) =>
+      Response.json(answers[String(url)]),
+    );
+    const result = await finishOAuth(
+      new Request(
+        `https://pawl.product.test/api/oauth/callback/github?state=${state}&code=xyz`,
+        { headers: { cookie: `__Secure-oauth=${state}` } },
+      ),
+      githubEnv,
+      "github",
+    );
+    return result instanceof Response
+      ? result.headers.get("location")
+      : result.profile.email;
+  }
+
+  it("never takes the public address on its word: one GitHub has not verified fails", async () => {
+    expect(
+      await emailFrom("ana@product.test", [
+        { email: "ana@product.test", primary: true, verified: false },
+      ]),
+    ).toContain("oauthError=oauth_failed");
+  });
+
+  it("keeps the public address when GitHub has verified it", async () => {
+    expect(
+      await emailFrom("Ana@Product.test", [
+        { email: "main@product.test", primary: true, verified: true },
+        { email: "ana@product.test", primary: false, verified: true },
+      ]),
+    ).toBe("ana@product.test");
+  });
+
+  it("takes the verified primary address when the public one is unverified or absent", async () => {
+    const emails = [
+      { email: "other@product.test", primary: false, verified: true },
+      { email: "main@product.test", primary: true, verified: true },
+      { email: "ana@product.test", primary: false, verified: false },
+    ];
+    expect(await emailFrom("ana@product.test", emails)).toBe(
+      "main@product.test",
+    );
+    expect(await emailFrom(null, emails)).toBe("main@product.test");
+  });
+});

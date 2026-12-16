@@ -5179,3 +5179,130 @@ describe("who may sign in to an app", () => {
     });
   });
 });
+
+describe("an app that requires a passkey", () => {
+  function requirePasskey(client: ClientId, on = true): void {
+    db.sqlite
+      .prepare("UPDATE oauth_clients SET require_passkey = ? WHERE id = ?")
+      .run(on ? 1 : 0, client);
+  }
+
+  function provedBy(method: string, userId = "user-1"): void {
+    db.sqlite
+      .prepare("UPDATE sessions SET confirmed_by = ? WHERE user_id = ?")
+      .run(method, userId);
+  }
+
+  async function authorizeAs(
+    method: string,
+    client: ClientId = "notes",
+    params: Params = {},
+  ) {
+    const cookie = await cookieFor();
+    provedBy(method);
+    return call(`/oauth/authorize?${authorizeQuery(client, params)}`, {
+      headers: { cookie },
+    });
+  }
+
+  function grantsOf(client: string): number {
+    return (
+      db.sqlite
+        .prepare(
+          "SELECT COUNT(*) AS n FROM oauth_grants WHERE client_id = ? AND revoked_at IS NULL",
+        )
+        .get(client) as { n: number }
+    ).n;
+  }
+
+  it("sends a session that came by email code, password, Google or GitHub to confirm with a passkey, and issues no code", async () => {
+    requirePasskey("notes");
+    for (const method of ["code", "password", "google", "github"]) {
+      const response = await authorizeAs(method);
+      expect(response.status, method).toBe(302);
+      const target = location(response);
+      expect(target.origin + target.pathname).toBe(`${ISSUER}/`);
+      expect(target.searchParams.get("passkey")).toBe("1");
+      expect(target.searchParams.get("reauth")).toBe("1");
+      const returnTo = new URL(target.searchParams.get("returnTo") ?? "");
+      expect(returnTo.pathname).toBe("/oauth/authorize");
+      expect(returnTo.searchParams.get("client_id")).toBe("notes");
+    }
+    expect(codeCount()).toBe(0);
+  });
+
+  it("gives a session confirmed by a passkey its code", async () => {
+    requirePasskey("notes");
+    const response = await authorizeAs("passkey");
+    expect(response.status).toBe(302);
+    expect(location(response).searchParams.get("code")).toBeTruthy();
+  });
+
+  it("asks a person who is not signed in for the passkey from the start", async () => {
+    requirePasskey("notes");
+    const response = await call(`/oauth/authorize?${authorizeQuery("notes")}`);
+    const target = location(response);
+    expect(target.searchParams.get("passkey")).toBe("1");
+    expect(target.searchParams.get("reauth")).toBeNull();
+  });
+
+  it("answers prompt=none with login_required", async () => {
+    requirePasskey("notes");
+    const response = await authorizeAs("code", "notes", { prompt: "none" });
+    expect(location(response).searchParams.get("error")).toBe("login_required");
+  });
+
+  it("asks nothing more of an app that does not require it", async () => {
+    const response = await authorizeAs("code");
+    expect(location(response).searchParams.get("code")).toBeTruthy();
+    expect(location(response).searchParams.get("passkey")).toBeNull();
+  });
+
+  it("grants nothing when a session that came by code presses Allow", async () => {
+    requirePasskey("docs-access");
+    const cookie = await cookieFor();
+    provedBy("code");
+    const response = await call("/oauth/consent", {
+      method: "POST",
+      headers: { "content-type": FORM, origin: ISSUER, cookie },
+      body: new URLSearchParams({
+        request: authorizeQuery("docs-access"),
+        decision: "allow",
+      }).toString(),
+    });
+    expect(response.status).toBe(303);
+    expect(location(response).searchParams.get("passkey")).toBe("1");
+    expect(grantsOf("docs-access")).toBe(0);
+    expect(codeCount()).toBe(0);
+  });
+
+  it("refuses a code redeemed after the app came to require a passkey", async () => {
+    const code = await codeFor("notes");
+    requirePasskey("notes");
+    const response = await exchange({ client: "notes", code });
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({ error: "invalid_grant" });
+  });
+
+  it("refuses a refresh once the app requires a passkey the session never gave, and keeps the grant", async () => {
+    const code = await codeFor("docs-access");
+    const { refresh_token } = (await (
+      await exchange({ client: "docs-access", code })
+    ).json()) as { refresh_token: string };
+    requirePasskey("docs-access");
+    const response = await refreshResponse(refresh_token);
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({ error: "invalid_grant" });
+    expect(grantsOf("docs-access")).toBe(1);
+  });
+
+  it("keeps refreshing for a session confirmed by a passkey", async () => {
+    const code = await codeFor("docs-access");
+    const { refresh_token } = (await (
+      await exchange({ client: "docs-access", code })
+    ).json()) as { refresh_token: string };
+    requirePasskey("docs-access");
+    provedBy("passkey");
+    expect((await refreshResponse(refresh_token)).status).toBe(200);
+  });
+});

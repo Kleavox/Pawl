@@ -527,6 +527,7 @@ describe("listClients and getClient", () => {
         pkceExemptUntil: null,
         access: "everyone",
         allowedEmails: [],
+        requirePasskey: false,
       },
     ]);
     expect(JSON.stringify(listed)).not.toContain(secret);
@@ -642,6 +643,43 @@ describe("updateClient", () => {
       access: "everyone",
       allowedEmails: [],
     });
+  });
+
+  it("requires a passkey from registration, keeps it through other changes and lets it be turned off", async () => {
+    const { id } = await registerClient(
+      env,
+      { ...NOTES, requirePasskey: true },
+      "owner-1",
+    );
+    expect((await findClient(env, id))?.requirePasskey).toBe(true);
+    expect(await updateClient(env, id, { name: "Renamed" })).toBe(true);
+    expect((await getClient(env, id))?.requirePasskey).toBe(true);
+    expect(await updateClient(env, id, { requirePasskey: false })).toBe(true);
+    expect((await findClient(env, id))?.requirePasskey).toBe(false);
+  });
+
+  it("gives a client that existed before the migration no passkey rule, and holds the column to 0 or 1", () => {
+    const sqlite = new DatabaseSync(":memory:");
+    const migration = (file: string) =>
+      readFileSync(
+        new URL(`../../migrations/${file}`, import.meta.url),
+        "utf8",
+      );
+    sqlite.exec(migration("0001_schema.sql"));
+    sqlite.exec(migration("0002_pkce_exempt.sql"));
+    sqlite.exec(
+      `INSERT INTO oauth_clients
+       (id, name, redirect_uris, allowed_scopes, trust, sector, approved_at)
+       VALUES ('old', 'Old', '["https://old.example.test/cb"]',
+               '["openid"]', 'outside', 'old.example.test', '2026-12-14')`,
+    );
+    sqlite.exec(migration("0003_require_passkey.sql"));
+    expect(
+      sqlite.prepare("SELECT require_passkey FROM oauth_clients").all(),
+    ).toEqual([{ require_passkey: 0 }]);
+    expect(() =>
+      sqlite.exec("UPDATE oauth_clients SET require_passkey = 2"),
+    ).toThrow(/CHECK constraint/u);
   });
 
   it("refuses a change that leaves a list with no listed rule, or a listed rule with no list", async () => {

@@ -233,6 +233,32 @@ describe("signing in while someone tries many passwords", () => {
     ).toEqual({ n: 0 });
   });
 
+  it("keeps an address's attempts from others off a device that signed it in before", async () => {
+    const fingerprint = freshFingerprint();
+    const cookie = deviceCookie(
+      await login("ana@product.test", VERIFIER, { fingerprint }),
+    );
+    env.SIGNIN_RATE_LIMIT = limiter(2);
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      await login("ana@product.test", WRONG, {
+        fingerprint: freshFingerprint(),
+        ip: `198.51.100.${attempt}`,
+      });
+    }
+    expect(
+      (
+        await login("ana@product.test", VERIFIER, {
+          fingerprint: freshFingerprint(),
+          ip: "198.51.100.9",
+        })
+      ).status,
+    ).toBe(429);
+    expect(
+      (await login("ana@product.test", VERIFIER, { fingerprint, cookie }))
+        .status,
+    ).toBe(200);
+  });
+
   it("sends no email to a request it holds for a human", async () => {
     env.SIGNIN_TRY_LIMIT = limiter(0);
     const send = vi.spyOn(globalThis, "fetch");

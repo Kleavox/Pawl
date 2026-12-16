@@ -178,6 +178,18 @@ export async function sessionStartedAt(
   return row === null ? null : Date.parse(row.authenticated_at);
 }
 
+export async function sessionProvedBy(
+  env: Env,
+  sessionId: string,
+): Promise<ConfirmMethod | null> {
+  const row = await env.DB.prepare(
+    `SELECT confirmed_by FROM sessions WHERE id = ?`,
+  )
+    .bind(sessionId)
+    .first<{ confirmed_by: ConfirmMethod | null }>();
+  return row?.confirmed_by ?? null;
+}
+
 async function slide(env: Env, row: SessionRow, now: number): Promise<string> {
   const expires = Date.parse(row.expires_at);
   const next = Math.min(now + IDLE_MS, Date.parse(row.ends_at));

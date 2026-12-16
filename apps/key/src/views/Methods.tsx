@@ -136,7 +136,7 @@ export function Methods(): ReactNode {
     else pass.dispatch({ type: "open", view: method });
   }
 
-  const elsewhere = platform === false;
+  const elsewhere = platform === false && !pass.passkeyOnly;
   const passkey = (
     <Button
       key="passkey"
@@ -172,37 +172,56 @@ export function Methods(): ReactNode {
           : `Sign in to ${client ?? pass.siteName}.`}
       </Title>
       <Note>
-        {pass.reauth
-          ? `${client ?? "An app"} asked you to sign in again.`
-          : "Your passkey signs you in at once. The others take a step or two."}
+        {pass.passkeyOnly
+          ? `${client ?? "This app"} lets a key in only with its passkey.`
+          : pass.reauth
+            ? `${client ?? "An app"} asked you to sign in again.`
+            : "Your passkey signs you in at once. The others take a step or two."}
       </Note>
-      {elsewhere ? [field, passkey] : [passkey, field]}
-      {choices
-        .filter(({ method }) => method !== "passkey" && method !== "password")
-        .map(({ method }) => (
+      {pass.passkeyOnly ? (
+        <>
+          {passkey}
+          <Note tone="line" aside>
+            No passkey yet?{" "}
+            <a className={LINK} href="/">
+              Sign in to your key
+            </a>
+            , add one under Security, then open {client ?? "the app"} again.
+          </Note>
+        </>
+      ) : (
+        <>
+          {elsewhere ? [field, passkey] : [passkey, field]}
+          {choices
+            .filter(
+              ({ method }) => method !== "passkey" && method !== "password",
+            )
+            .map(({ method }) => (
+              <Button
+                key={method}
+                kind="secondary"
+                full
+                data-method={method}
+                onClick={() => choose(method)}
+              >
+                {LABEL[method as Exclude<Method, "passkey">]}
+              </Button>
+            ))}
           <Button
-            key={method}
-            kind="secondary"
-            full
-            data-method={method}
-            onClick={() => choose(method)}
+            kind="ghost"
+            data-method="password"
+            onClick={() => choose("password")}
           >
-            {LABEL[method as Exclude<Method, "passkey">]}
+            {LABEL.password}
           </Button>
-        ))}
-      <Button
-        kind="ghost"
-        data-method="password"
-        onClick={() => choose("password")}
-      >
-        {LABEL.password}
-      </Button>
+        </>
+      )}
       {oauth === null ? null : (
         <Note tone={oauth.kind === "info" ? "plain" : "tries"} aside>
           {oauth.text}
         </Note>
       )}
-      {pass.reauth ? null : (
+      {pass.reauth || pass.passkeyOnly ? null : (
         <Note tone="line" aside>
           No account?{" "}
           <button

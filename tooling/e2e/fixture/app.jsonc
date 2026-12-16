@@ -18,6 +18,7 @@
     "SECRET_ID": "fixture-secret",
     "OWNER_ONLY_ID": "fixture-owner-only",
     "LISTED_ID": "fixture-listed",
+    "PASSKEY_ID": "fixture-passkey",
     "CLIENT_SECRET": "fixture-secret-value",
   },
 }

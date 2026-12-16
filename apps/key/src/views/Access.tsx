@@ -102,6 +102,11 @@ export function AccessStep(props: {
             onDraft({ ...draft, confidential: type === "confidential" })
           }
         />
+        <Tick
+          label="Require a passkey to sign in"
+          checked={draft.requirePasskey}
+          onChange={(requirePasskey) => onDraft({ ...draft, requirePasskey })}
+        />
         {editing === null && suiteOffered(draft) ? (
           <div className="flex min-w-0 flex-col gap-[8px]">
             <Tick

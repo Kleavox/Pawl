@@ -264,6 +264,24 @@ describe("the client registry, for the owner", () => {
     ).toEqual([["access", "allowedEmails"], ["access"]]);
   });
 
+  it("registers, lists and changes whether an app requires a passkey", async () => {
+    const cookie = await cookieFor("ADMIN");
+    expect((await register()).client).toMatchObject({ requirePasskey: false });
+    const strict = await register({ ...NEW_CLIENT, requirePasskey: true });
+    expect(strict.client).toMatchObject({ requirePasskey: true });
+    const off = await call(cookie, "PATCH", `/${strict.client.id}`, {
+      requirePasskey: false,
+    });
+    expect(await off.json()).toMatchObject({
+      client: { requirePasskey: false },
+    });
+    const refused = await call(cookie, "POST", "", {
+      ...NEW_CLIENT,
+      requirePasskey: "yes",
+    });
+    expect(refused.status).toBe(400);
+  });
+
   it("does not infer a listed rule from a list", async () => {
     const cookie = await cookieFor("ADMIN");
     const response = await call(cookie, "POST", "", {

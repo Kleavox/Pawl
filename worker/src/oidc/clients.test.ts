@@ -4,6 +4,7 @@ import type { Env } from "../env";
 import { hashToken } from "../lib/crypto";
 import {
   accessAllows,
+  passkeyMet,
   findClient,
   pkceExempt,
   postLogoutUriAllowed,
@@ -24,6 +25,7 @@ const client: OidcClient = {
   pkceExemptUntil: null,
   access: "everyone",
   allowedEmails: [],
+  requirePasskey: false,
 };
 
 const registered = client.redirectUris[0] ?? "";
@@ -115,6 +117,7 @@ describe("findClient", () => {
         pkce_exempt_until: null,
         access: "everyone",
         allowed_emails: "[]",
+        require_passkey: 0,
       }),
       client.id,
     );
@@ -162,6 +165,7 @@ describe("findClient", () => {
         pkce_exempt_until: "2026-12-18T10:20:30.000Z",
         access: "everyone",
         allowed_emails: "[]",
+        require_passkey: 0,
       }),
       client.id,
     );
@@ -291,5 +295,20 @@ describe("verifyClientSecret", () => {
   it("rejects every secret for a client that has none", async () => {
     const env = dbReturning({ secret_hash: null });
     expect(await verifyClientSecret(env, client.id, "")).toBe(false);
+  });
+});
+
+describe("passkeyMet", () => {
+  it("asks nothing of a session when the app does not require a passkey", () => {
+    for (const proved of ["passkey", "code", "password", null]) {
+      expect(passkeyMet({ requirePasskey: false }, proved)).toBe(true);
+    }
+  });
+
+  it("lets in only a session confirmed by a passkey when the app requires one", () => {
+    expect(passkeyMet({ requirePasskey: true }, "passkey")).toBe(true);
+    for (const proved of ["code", "password", "google", "github", null]) {
+      expect(passkeyMet({ requirePasskey: true }, proved)).toBe(false);
+    }
   });
 });

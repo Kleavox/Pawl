@@ -45,6 +45,7 @@ export type Pass = {
   signIns: SignIn[] | undefined;
   setSignIns: (signIns: SignIn[] | undefined) => void;
   reauth: boolean;
+  passkeyOnly: boolean;
   client: string | null;
   came: Provider | null;
 };
