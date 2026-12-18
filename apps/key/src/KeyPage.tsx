@@ -166,6 +166,11 @@ export function KeyPage(props: {
       returnTo !== null &&
       new URLSearchParams(searchOf()).get("reauth") === "1",
   );
+  const [passkeyOnly] = useState(
+    () =>
+      returnTo !== null &&
+      new URLSearchParams(searchOf()).get("passkey") === "1",
+  );
   const client = useClient(clientId);
   const camera = useRef<HTMLDivElement>(null);
   const focusBack = useRef<HTMLElement | null>(null);
@@ -220,6 +225,7 @@ export function KeyPage(props: {
     signIns,
     setSignIns,
     reauth,
+    passkeyOnly,
     client: client?.name ?? null,
     came,
   };

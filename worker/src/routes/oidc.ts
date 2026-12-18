@@ -22,6 +22,7 @@ import {
   readSessionToken,
   sessionHeld,
   sessionOpen,
+  sessionProvedBy,
   sessionStartedAt,
 } from "../lib/session";
 import {
@@ -35,6 +36,7 @@ import {
 import {
   accessAllows,
   crossOriginAllowed,
+  passkeyMet,
   crossOriginRegistered,
   findClient,
   pkceExempt,
@@ -398,6 +400,7 @@ async function signInAddress(
     new URL(`/oauth/authorize?${replay}`, env.PUBLIC_ORIGIN).toString(),
   );
   if (fresh) signIn.searchParams.set("reauth", "1");
+  if (request.client.requirePasskey) signIn.searchParams.set("passkey", "1");
   return signIn.toString();
 }
 
@@ -612,6 +615,9 @@ async function exchangeCode(
     await revokeGrantFor(env, user.id, client.id);
     return tokenError(context, 400, "invalid_grant");
   }
+  if (!passkeyMet(client, await sessionProvedBy(env, sessionId))) {
+    return tokenError(context, 400, "invalid_grant");
+  }
   const authTime = await sessionStartedAt(env, sessionId);
   if (authTime === null) return tokenError(context, 400, "invalid_grant");
 
@@ -658,6 +664,9 @@ async function exchangeRefresh(
   const user = await findClaimsUser(env, rotated.grant.userId);
   if (!user || !accessAllows(client, whoOf(user))) {
     await revokeGrant(env, rotated.grant.id);
+    return tokenError(context, 400, "invalid_grant");
+  }
+  if (!passkeyMet(client, await sessionProvedBy(env, rotated.sessionId))) {
     return tokenError(context, 400, "invalid_grant");
   }
   const authTime = await sessionStartedAt(env, rotated.sessionId);
@@ -900,7 +909,10 @@ export function registerOidcRoutes(app: PassApp): void {
       );
     }
 
-    if (!(await freshEnough(context.env, request, session.sessionId))) {
+    if (
+      !(await freshEnough(context.env, request, session.sessionId)) ||
+      !passkeyMet(request.client, session.confirmedBy)
+    ) {
       return signInAgain(context, request, 302);
     }
 
@@ -953,7 +965,10 @@ export function registerOidcRoutes(app: PassApp): void {
         302,
       );
     }
-    if (!(await freshEnough(context.env, request, session.sessionId))) {
+    if (
+      !(await freshEnough(context.env, request, session.sessionId)) ||
+      !passkeyMet(request.client, session.confirmedBy)
+    ) {
       return signInAgain(context, request, 303);
     }
     const userId = session.identity.id;

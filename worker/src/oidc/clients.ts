@@ -23,6 +23,7 @@ export interface OidcClient {
   pkceExemptUntil: string | null;
   access: Access;
   allowedEmails: string[];
+  requirePasskey: boolean;
 }
 
 interface ClientRow {
@@ -37,6 +38,7 @@ interface ClientRow {
   pkce_exempt_until: string | null;
   access: Access;
   allowed_emails: string;
+  require_passkey: number;
 }
 
 export const SUPPORTED_SCOPES = ["openid", "email", "profile"];
@@ -71,6 +73,13 @@ export function accessAllows(
     (client.allowedEmails.includes(email) ||
       client.allowedEmails.includes(domain))
   );
+}
+
+export function passkeyMet(
+  client: Pick<OidcClient, "requirePasskey">,
+  provedBy: string | null,
+): boolean {
+  return !client.requirePasskey || provedBy === "passkey";
 }
 
 export function redirectUriAllowed(client: OidcClient, uri: string): boolean {
@@ -124,7 +133,7 @@ export async function findClient(
   const row = await env.DB.prepare(
     `SELECT id, name, redirect_uris, post_logout_redirect_uris,
             allowed_scopes, confidential, trust, sector, pkce_exempt_until,
-            access, allowed_emails
+            access, allowed_emails, require_passkey
      FROM oauth_clients
      WHERE id = ? AND ${SERVABLE}
      LIMIT 1`,
@@ -146,6 +155,7 @@ export async function findClient(
     pkceExemptUntil: row.pkce_exempt_until,
     access: row.access,
     allowedEmails: JSON.parse(row.allowed_emails) as string[],
+    requirePasskey: row.require_passkey === 1,
   };
 }
 

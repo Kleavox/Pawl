@@ -92,12 +92,13 @@ pnpm pawl client register --name "Docs" --redirect-uri https://docs.example.com/
 The page asks the same questions as the CLI. A new app is seven steps: its name,
 its trust, the return address (with any other return addresses on the same
 host), **More** (the post-logout addresses and the back-channel logout address),
-**Access** (the scopes, confidential or public, and the test-suite box), **Who**
-(who may sign in, below), and the secret. Every field after the first return
+**Access** (the scopes, confidential or public, whether a passkey is required,
+and the test-suite box), **Who** (who may sign in, below), and the secret. Every field after the first return
 address is optional and defaults to what the CLI does without its flag. Editing
-an app changes its name, the addresses, the scopes and who may sign in, and shows
-its trust, its type and its PKCE setting read-only. The list names each app's
-type, says `owner only` or `<n> listed` when not everyone may sign in, and adds
+an app changes its name, the addresses, the scopes, who may sign in and the
+passkey requirement, and shows its trust, its type and its PKCE setting
+read-only. The list names each app's type, says `owner only` or `<n> listed`
+when not everyone may sign in, `passkey` when one is required, and adds
 `no PKCE until <D Mon>` while a test-suite client is inside its 7 days.
 
 A confidential client's secret is shown once, as the client is made. Pawl keeps
@@ -119,13 +120,14 @@ then too. A client has:
 | scopes                      | `openid` (required), `email`, `profile`; default all three                                                  |
 | test suite                  | optional; outside and confidential only; no PKCE for 7 days (`--test-suite`), below                         |
 | who may sign in             | everyone (the default), the owner, or a list (`--allow`, `--allow-email`), below                            |
+| passkey                     | optional; the app lets a key in only with its passkey (`--require-passkey`), below                          |
 
 No address may carry a `#` part, a wildcard, sign-in details, or a dot after
 the host. All redirect addresses share one host, which becomes the client's
 **sector** (the port is not part of it). A client's trust, its type, its sector
 and its test-suite mark never change, because they decide how its subjects are
 made and whether PKCE may be skipped; register a new client instead. Who may sign
-in can change at any time. Deleting a client disables it and revokes its grants.
+in and the passkey requirement can change at any time. Deleting a client disables it and revokes its grants.
 
 #### Who may sign in
 
@@ -169,6 +171,23 @@ everyone it no longer lets in. It does not reach everything:
 The CLI refuses a misspelt `--allow` flag (anything else that begins with
 `--al`, such as `--allow=owner`) rather than register an app that is open to
 everyone.
+
+#### Require a passkey
+
+An app can let a key in only with its passkey: tick **Require a passkey to sign in**
+on the Access step, or register it with `--require-passkey`. A session counts when it was
+last confirmed by a passkey, whether at sign-in, at a sign-in again or at the
+safety catch; an email code, a password, Google or GitHub alone does not, and a
+later email code at the safety catch replaces the passkey. Otherwise Pawl sends
+the person to its sign-in page, which offers the passkey alone and names the app
+(`prompt=none` gets `login_required`). Someone without a passkey signs in to
+their key another way, adds one under Security, and opens the app again.
+
+Pawl checks it where it checks who may sign in, except `userinfo`: at the sign-in
+to the app, the consent page's Allow, the code exchange and the refresh (both
+`invalid_grant`, the grant kept). The app's own session is the app's: turning the
+requirement on does not end it. The CLI refuses a misspelt flag (anything else
+that begins with `--req`, such as `--require-passkeys`).
 
 ### Ask for a sign-in
 
@@ -377,7 +396,8 @@ same by hand. The job runs `pnpm pawl deploy`, which:
    location is fixed at creation; without a hint it follows the runner to the
    US). No id is stored anywhere but Cloudflare;
 3. renders the Worker's config from `ROOT_DOMAIN` and applies the D1 migrations
-   (`worker/migrations/0001_schema.sql`, then `0002_pkce_exempt.sql`);
+   (`worker/migrations/0001_schema.sql`, `0002_pkce_exempt.sql`, then
+   `0003_require_passkey.sql`);
 4. seeds `settings.signing_slot` with `A`, and makes each of `OIDC_KEY_A`,
    `OIDC_KEY_B`, `OIDC_KEY_C`, `OIDC_SUB_SECRET` and `IP_HASH_SECRET` the Worker
    does not already hold. They go straight into the Worker's secrets and are
@@ -443,9 +463,10 @@ deploy that carries RS256:
 Discovery lists `["RS256", "ES256"]` throughout and after. The owner runs these
 steps.
 
-`pnpm pawl client register` writes the `pkce_exempt_until`, `access` and
-`allowed_emails` columns, so run it against production only after the deploy that
-applies migration `0002`; an earlier run fails because the columns are missing.
+`pnpm pawl client register` writes the `pkce_exempt_until`, `access`,
+`allowed_emails` and `require_passkey` columns, so run it against production only
+after the deploy that applies migration `0003`; an earlier run fails because the
+column is missing.
 Clients registered before that deploy stay open to everyone until you change them
 in the Registry.
 
@@ -525,16 +546,16 @@ from its own path. It talks to Cloudflare through Wrangler, so it needs
 `wrangler login` (or `CLOUDFLARE_API_TOKEN`). It finds the D1 database `pawl` by
 name. `--local` aims a command at the local database instead.
 
-| Command                                                             | Does                                                                                                                                                               |
-| ------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `pawl deploy`                                                       | Provision, migrate, make the missing secrets, deploy, promote `ADMIN_EMAIL` (above)                                                                                |
-| `pawl render --local [--out <dir>]`                                 | Write `.wrangler/local/pawl.json`, the local Worker config, with throwaway RSA keys made for that run                                                              |
-| `pawl keygen`                                                       | Print a new `OIDC_KEY_A` (RSA 2048) and `OIDC_SUB_SECRET` and the key's `kid` to the terminal; clear it                                                            |
-| `pawl keys rotate`                                                  | Move signing to the next slot with a fresh key (above)                                                                                                             |
-| `pawl keys placed`                                                  | Start the 24-hour rest after a key was put in the next slot by hand                                                                                                |
-| `pawl client register --name <name> --redirect-uri <uri> [...]`     | Register a client; `--id`, `--trust`, `--post-logout`, `--backchannel`, `--scope`, `--homepage`, `--public`, `--test-suite`, `--allow`, `--allow-email`, `--local` |
-| `pawl admin promote --email <address>`, `pawl admin promote --list` | Promote a verified account to the owner, or list the owners                                                                                                        |
-| `pawl admin disable <email>`, `pawl admin enable <email>`           | Stop or restore an account (below)                                                                                                                                 |
+| Command                                                             | Does                                                                                                                                                                                    |
+| ------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `pawl deploy`                                                       | Provision, migrate, make the missing secrets, deploy, promote `ADMIN_EMAIL` (above)                                                                                                     |
+| `pawl render --local [--out <dir>]`                                 | Write `.wrangler/local/pawl.json`, the local Worker config, with throwaway RSA keys made for that run                                                                                   |
+| `pawl keygen`                                                       | Print a new `OIDC_KEY_A` (RSA 2048) and `OIDC_SUB_SECRET` and the key's `kid` to the terminal; clear it                                                                                 |
+| `pawl keys rotate`                                                  | Move signing to the next slot with a fresh key (above)                                                                                                                                  |
+| `pawl keys placed`                                                  | Start the 24-hour rest after a key was put in the next slot by hand                                                                                                                     |
+| `pawl client register --name <name> --redirect-uri <uri> [...]`     | Register a client; `--id`, `--trust`, `--post-logout`, `--backchannel`, `--scope`, `--homepage`, `--public`, `--test-suite`, `--allow`, `--allow-email`, `--require-passkey`, `--local` |
+| `pawl admin promote --email <address>`, `pawl admin promote --list` | Promote a verified account to the owner, or list the owners                                                                                                                             |
+| `pawl admin disable <email>`, `pawl admin enable <email>`           | Stop or restore an account (below)                                                                                                                                                      |
 
 `pnpm admin:client` and `pnpm admin:promote` are shortcuts for `client
 register` and `admin promote`.
@@ -689,7 +710,11 @@ deploy; read it. CI pins every action to a commit SHA and Cargo builds with
 - Sign-in is counted at the edge by rate-limit bindings (`AUTHORIZE_RATE_LIMIT`,
   `TOKEN_RATE_LIMIT`, `SIGNIN_RATE_LIMIT`, `SIGNIN_TRY_LIMIT`,
   `SIGNIN_FAILURE_LIMIT`); an unknown browser that tries or fails too often
-  passes the human check first.
+  passes the human check first. A browser that signed an address in before is
+  counted by its IP only, so others using up that address's tries do not hold
+  its owner out.
+- A Google or GitHub sign-in brings only an address the provider has verified:
+  for GitHub the public one if verified, else the verified primary.
 - No admin account-deletion or role-promotion endpoint exists.
 - Every Pawl answer carries HSTS (without `includeSubDomains`), `nosniff`,
   `Referrer-Policy: same-origin`, `X-Frame-Options: DENY`,

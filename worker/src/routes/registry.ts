@@ -42,6 +42,7 @@ const client = z
       error: "Access is everyone, owner or listed.",
     }),
     allowedEmails: z.array(z.string()),
+    requirePasskey: z.boolean(),
   })
   .strict();
 

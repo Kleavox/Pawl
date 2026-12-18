@@ -157,6 +157,9 @@ beforeEach(async () => {
     },
     "https://github.com/login/oauth/access_token": { access_token: "token" },
     "https://api.github.com/user": { id: 7, login: "ana", email: EMAIL },
+    "https://api.github.com/user/emails": [
+      { email: EMAIL, primary: true, verified: true },
+    ],
   };
   vi.stubGlobal(
     "fetch",

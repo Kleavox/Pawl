@@ -94,6 +94,14 @@ const CLIENTS = [
     public: true,
     emails: ["@listed.test", "doorkeeper@example.com"],
   },
+  {
+    id: "fixture-passkey",
+    name: "Passkey app",
+    trust: "outside",
+    redirect: [`${RELYING_PARTY}/passkey/callback`],
+    public: true,
+    passkey: true,
+  },
 ];
 
 endOrphans();
@@ -149,6 +157,7 @@ function register(client) {
     ...(client.emails ?? []).map((entry) => ["--allow-email", entry]),
   ].flatMap(([flag, value]) => [flag, JSON.stringify(value)]);
   if (client.public) flags.push("--public");
+  if (client.passkey) flags.push("--require-passkey");
   execSync(`pnpm run pawl client register --local ${flags.join(" ")}`, {
     cwd: repoRoot,
     stdio: ["ignore", "ignore", "inherit"],

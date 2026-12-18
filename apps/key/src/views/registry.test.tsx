@@ -62,6 +62,7 @@ const DNS = {
   pkceExemptUntil: null,
   access: "everyone",
   allowedEmails: [] as string[],
+  requirePasskey: false,
 };
 
 const NOTES = {
@@ -508,6 +509,7 @@ describe("the more, access and who steps of a new app", () => {
       testSuite: false,
       access: "everyone",
       allowedEmails: [],
+      requirePasskey: false,
     });
     expect(await screen.findByText(SECRET)).toBeVisible();
   });
@@ -594,7 +596,7 @@ describe("the more, access and who steps of a new app", () => {
       screen
         .getAllByRole("checkbox")
         .map((box) => box.closest("label")?.textContent),
-    ).toEqual(["email", "profile", SUITE]);
+    ).toEqual(["email", "profile", "Require a passkey to sign in", SUITE]);
     expect(screen.getByRole("checkbox", { name: "email" })).toBeChecked();
     expect(screen.getByRole("checkbox", { name: "profile" })).toBeChecked();
     expect(screen.getByText(/openid is always included/)).toBeVisible();
@@ -994,6 +996,7 @@ describe("editing an app", () => {
           allowedScopes: ["openid", "email", "profile"],
           access: "everyone",
           allowedEmails: [],
+          requirePasskey: false,
         }),
       },
     );
@@ -1062,6 +1065,7 @@ describe("editing an app", () => {
       allowedScopes: ["openid", "email", "profile"],
       access: "everyone",
       allowedEmails: [],
+      requirePasskey: false,
     });
   });
 
@@ -1352,9 +1356,56 @@ describe("the who step", () => {
     ) as Record<string, unknown>;
     expect(body).toMatchObject({ access: "everyone", allowedEmails: [] });
   });
+
+  it("offers a passkey requirement on the access step, off by default, and sends it when ticked", async () => {
+    begun();
+    await toAccess();
+    const tick = screen.getByRole("checkbox", {
+      name: "Require a passkey to sign in",
+    });
+    expect(tick).not.toBeChecked();
+    await userEvent.click(tick);
+    await go();
+    await go();
+    expect(posted()).toMatchObject({ requirePasskey: true });
+  });
+
+  it("shows an app's passkey requirement when editing, and sends it turned off", async () => {
+    served([{ ...DNS, requirePasskey: true }]);
+    vi.mocked(apiFetch).mockResolvedValue({ client: DNS });
+    renderPass({ view: "registry" }, { user: ADMIN });
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Edit DNS" }),
+    );
+    await go();
+    await go();
+    await go();
+    await go();
+    const tick = screen.getByRole("checkbox", {
+      name: "Require a passkey to sign in",
+    });
+    expect(tick).toBeChecked();
+    await userEvent.click(tick);
+    await go();
+    await go();
+    const [, init] = vi.mocked(apiFetch).mock.calls[0]!;
+    expect(JSON.parse((init as { body: string }).body)).toMatchObject({
+      requirePasskey: false,
+    });
+  });
 });
 
 describe("the rule in the list", () => {
+  it("names a passkey requirement in the list", async () => {
+    served([{ ...DNS, requirePasskey: true }]);
+    renderPass({ view: "registry" }, { user: ADMIN });
+    expect(
+      await screen.findByText(
+        "enroll.example.test/auth/callback · outside · confidential · passkey",
+      ),
+    ).toBeVisible();
+  });
+
   it("says owner only, or how many are listed, and nothing for everyone", async () => {
     served([
       DNS,

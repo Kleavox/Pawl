@@ -27,6 +27,7 @@ const who = {
   autofill: person("autofill"),
   elsewhere: person("elsewhere"),
   forged: person("forged"),
+  strict: person("strict"),
 };
 
 test.beforeAll(async () => {
@@ -143,6 +144,37 @@ test.describe("a passkey", () => {
     await view(page, "methods").locator("[data-method='passkey']").click();
     const arrived = await arrival(page, who.button.user);
     expect(arrived.aud).toBe("fixture-app");
+    expect(await authenticator.signCount()).toBeGreaterThan(before);
+  });
+
+  test("is what an app that requires one asks for after a code, and lets the person in", async ({
+    page,
+    authenticator,
+  }) => {
+    test.setTimeout(180_000);
+    await page.addInitScript(() => {
+      PublicKeyCredential.isConditionalMediationAvailable = async () => false;
+    });
+    await keyAdded(page, who.strict);
+    expect(await authenticator.credentials()).toHaveLength(1);
+    const before = await authenticator.signCount();
+
+    await page.goto(`${RELYING_PARTY}/passkey/login`);
+    await expect(page).toHaveURL(
+      new RegExp(`^${PROVIDER}/\\?returnTo=.*&reauth=1&passkey=1$`, "u"),
+    );
+    const methods = view(page, "methods");
+    await expect(methods).toContainText(
+      "Passkey app lets a key in only with its passkey.",
+    );
+    await expect(methods.locator("[data-method]")).toHaveCount(1);
+    await methods.locator("[data-method='passkey']").click();
+    await expect(
+      page.getByRole("heading", { name: "Passkey app wants to know you." }),
+    ).toBeVisible({ timeout: 20_000 });
+    await page.getByRole("button", { name: "Allow", exact: true }).click();
+    const arrived = await arrival(page, who.strict.user);
+    expect(arrived.aud).toBe("fixture-passkey");
     expect(await authenticator.signCount()).toBeGreaterThan(before);
   });
 

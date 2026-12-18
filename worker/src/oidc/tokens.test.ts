@@ -45,6 +45,7 @@ const firstParty: OidcClient = {
   pkceExemptUntil: null,
   access: "everyone",
   allowedEmails: [],
+  requirePasskey: false,
 };
 
 const thirdParty: OidcClient = {

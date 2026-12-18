@@ -56,6 +56,7 @@ function metaOf(app: RegisteredClient): string {
     app.trust === "first_party" ? "first-party" : "outside",
     app.confidential ? "confidential" : "public + PKCE",
     accessLine(app),
+    app.requirePasskey ? "passkey" : null,
     pkceLine(app),
   ]
     .filter((part): part is string => part !== null)

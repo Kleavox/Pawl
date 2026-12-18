@@ -249,25 +249,21 @@ async function githubProfile(
   }>();
   if (!profile.id || !profile.login) throw new Error("github_profile_invalid");
 
-  let email = profile.email;
-  if (!email) {
-    const emailResponse = await fetch("https://api.github.com/user/emails", {
-      headers,
-    });
-    if (!emailResponse.ok) throw new Error("github_email_failed");
-    const emails = await emailResponse.json<
-      Array<{
-        email: string;
-        primary: boolean;
-        verified: boolean;
-        visibility: string | null;
-      }>
-    >();
-    email =
-      emails.find((item) => item.primary && item.verified)?.email ??
-      emails.find((item) => item.verified)?.email ??
-      null;
-  }
+  const emailResponse = await fetch("https://api.github.com/user/emails", {
+    headers,
+  });
+  if (!emailResponse.ok) throw new Error("github_email_failed");
+  const verified = (
+    await emailResponse.json<
+      Array<{ email: string; primary: boolean; verified: boolean }>
+    >()
+  ).filter((item) => item.verified === true);
+  const email =
+    verified.find(
+      (item) => item.email.toLowerCase() === profile.email?.toLowerCase(),
+    )?.email ??
+    verified.find((item) => item.primary)?.email ??
+    verified[0]?.email;
   if (!email) throw new Error("github_email_missing");
 
   return {

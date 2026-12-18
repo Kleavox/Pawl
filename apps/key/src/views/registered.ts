@@ -18,6 +18,7 @@ export type RegisteredClient = {
   pkceExemptUntil: string | null;
   access: Access;
   allowedEmails: string[];
+  requirePasskey: boolean;
 };
 
 export type Draft = {
@@ -34,6 +35,7 @@ export type Draft = {
   testSuite: boolean;
   access: Access;
   people: string;
+  requirePasskey: boolean;
 };
 
 export type Made = { client: RegisteredClient; secret: string | null };
@@ -52,6 +54,7 @@ export const EMPTY: Draft = {
   testSuite: false,
   access: "everyone",
   people: "",
+  requirePasskey: false,
 };
 
 export function originFrom(address: string): string {
@@ -77,6 +80,7 @@ export function draftOf(app: RegisteredClient): Draft {
     testSuite: false,
     access: app.access,
     people: app.allowedEmails.join("\n"),
+    requirePasskey: app.requirePasskey,
   };
 }
 
@@ -122,5 +126,6 @@ export function settingsOf(draft: Draft) {
     allowedScopes: scopesOf(draft),
     access: draft.access,
     allowedEmails: draft.access === "listed" ? linesOf(draft.people) : [],
+    requirePasskey: draft.requirePasskey,
   };
 }

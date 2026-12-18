@@ -41,6 +41,7 @@ pub struct Registration {
     pub test_suite: bool,
     pub access: Access,
     pub allowed_emails: Vec<String>,
+    pub require_passkey: bool,
 }
 
 const MAX_ENTRIES: usize = 50;
@@ -308,6 +309,7 @@ pub fn prepare(input: &Registration, secret: Option<&str>) -> Result<String, Str
         quoted(&hosts[0]),
         "datetime('now')".to_owned(),
         "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')".to_owned(),
+        u8::from(input.require_passkey).to_string(),
         input
             .homepage
             .as_deref()
@@ -321,7 +323,7 @@ pub fn prepare(input: &Registration, secret: Option<&str>) -> Result<String, Str
         json(&entries)?,
     ];
     Ok(format!(
-        "INSERT INTO oauth_clients (id, name, redirect_uris, post_logout_redirect_uris, backchannel_logout_uri, allowed_scopes, confidential, trust, secret_hash, sector, approved_at, created_at, homepage, pkce_exempt_until, access, allowed_emails) VALUES ({})",
+        "INSERT INTO oauth_clients (id, name, redirect_uris, post_logout_redirect_uris, backchannel_logout_uri, allowed_scopes, confidential, trust, secret_hash, sector, approved_at, created_at, require_passkey, homepage, pkce_exempt_until, access, allowed_emails) VALUES ({})",
         values.join(", ")
     ))
 }
@@ -344,6 +346,7 @@ mod tests {
             test_suite: false,
             access: Access::Everyone,
             allowed_emails: Vec::new(),
+            require_passkey: false,
         }
     }
 
@@ -676,6 +679,17 @@ mod tests {
         let plain = prepare(&team_app(), Some("s")).expect("valid");
         assert!(plain.ends_with(", NULL, NULL, 'everyone', '[]')"));
         assert!(!plain.contains("+7 days"));
+    }
+
+    #[test]
+    fn writes_whether_the_app_requires_a_passkey() {
+        let plain = prepare(&team_app(), Some("s")).expect("valid");
+        assert!(plain.contains(", created_at, require_passkey, homepage,"));
+        assert!(plain.contains("'now'), 0, NULL, NULL, 'everyone', '[]')"));
+        let mut strict = team_app();
+        strict.require_passkey = true;
+        let sql = prepare(&strict, Some("s")).expect("valid");
+        assert!(sql.contains("'now'), 1, NULL, NULL, 'everyone', '[]')"));
     }
 
     #[test]

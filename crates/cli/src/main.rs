@@ -21,6 +21,7 @@ const USAGE: &str = "usage:
                        [--backchannel <uri>] [--scope <scope> ...] [--homepage <uri>]
                        [--public] [--test-suite] [--local]
                        [--allow everyone|owner] [--allow-email <address or @domain> ...]
+                       [--require-passkey]
   pawl admin promote --email <address> [--local]
   pawl admin promote --list [--local]
   pawl admin disable <email> [--local]
@@ -89,9 +90,19 @@ fn access_rule(args: &[String]) -> Result<(client::Access, Vec<String>), String>
     Ok((access, emails))
 }
 
+fn passkey_rule(args: &[String]) -> Result<bool, String> {
+    if let Some(arg) = args.iter().find(|arg| {
+        arg.to_ascii_lowercase().starts_with("--req") && arg.as_str() != "--require-passkey"
+    }) {
+        return Err(format!("Unknown flag {arg}."));
+    }
+    Ok(has(args, "--require-passkey"))
+}
+
 fn registration(args: &[String]) -> Result<client::Registration, String> {
     let scopes = values(args, "--scope");
     let (access, allowed_emails) = access_rule(args)?;
+    let require_passkey = passkey_rule(args)?;
     Ok(client::Registration {
         id: value(args, "--id").map_or_else(client::new_id, str::to_owned),
         name: value(args, "--name").ok_or(USAGE)?.to_owned(),
@@ -109,6 +120,7 @@ fn registration(args: &[String]) -> Result<client::Registration, String> {
         test_suite: has(args, "--test-suite"),
         access,
         allowed_emails,
+        require_passkey,
     })
 }
 
@@ -234,6 +246,24 @@ mod tests {
             sql(&["--allow", "listed"]),
             Err("An access list needs at least one address or @domain.".to_owned())
         );
+    }
+
+    #[test]
+    fn require_passkey_reaches_the_statement_and_a_near_miss_is_refused() {
+        assert!(sql(&[]).unwrap().contains("'now'), 0, NULL,"));
+        assert!(
+            sql(&["--require-passkey"])
+                .unwrap()
+                .contains("'now'), 1, NULL,")
+        );
+        for flag in [
+            "--require-passkeys",
+            "--require-passkey=yes",
+            "--Require-Passkey",
+            "--requirepasskey",
+        ] {
+            assert_eq!(sql(&[flag]), Err(format!("Unknown flag {flag}.")), "{flag}");
+        }
     }
 
     #[test]

@@ -22,17 +22,19 @@ export interface NewClient {
   testSuite?: boolean;
   access?: Access;
   allowedEmails?: string[];
+  requirePasskey?: boolean;
 }
 
 export type ClientRecord = Omit<
   NewClient,
-  "testSuite" | "access" | "allowedEmails"
+  "testSuite" | "access" | "allowedEmails" | "requirePasskey"
 > & {
   id: string;
   createdAt: string;
   pkceExemptUntil: string | null;
   access: Access;
   allowedEmails: string[];
+  requirePasskey: boolean;
 };
 
 export class InvalidClient extends Error {}
@@ -52,6 +54,7 @@ interface Row {
   pkce_exempt_until: string | null;
   access: Access;
   allowed_emails: string;
+  require_passkey: number;
 }
 
 const ACCESS_RULES: readonly string[] = ["everyone", "owner", "listed"];
@@ -65,7 +68,8 @@ const LOOPBACK = new Set(["localhost", "127.0.0.1"]);
 const EXEMPT_MS = 7 * 24 * 3600 * 1000;
 const COLUMNS = `id, name, homepage, redirect_uris, post_logout_redirect_uris,
                  backchannel_logout_uri, allowed_scopes, confidential, trust,
-                 sector, created_at, pkce_exempt_until, access, allowed_emails`;
+                 sector, created_at, pkce_exempt_until, access, allowed_emails,
+                 require_passkey`;
 const LIVE = "disabled_at IS NULL";
 
 function newId(): string {
@@ -91,6 +95,7 @@ function toRecord(row: Row): ClientRecord {
     pkceExemptUntil: row.pkce_exempt_until,
     access: row.access,
     allowedEmails: JSON.parse(row.allowed_emails) as string[],
+    requirePasskey: row.require_passkey === 1,
   };
 }
 
@@ -260,8 +265,8 @@ export async function registerClient(
        (id, name, homepage, redirect_uris, post_logout_redirect_uris,
         backchannel_logout_uri, allowed_scopes, confidential, trust,
         secret_hash, sector, approved_at, created_by, created_at,
-        pkce_exempt_until, access, allowed_emails)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        pkce_exempt_until, access, allowed_emails, require_passkey)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   )
     .bind(
       id,
@@ -281,6 +286,7 @@ export async function registerClient(
       input.testSuite === true ? new Date(at + EXEMPT_MS).toISOString() : null,
       access,
       JSON.stringify(entries),
+      input.requirePasskey === true ? 1 : 0,
     )
     .run();
   return { id, secret };
@@ -342,7 +348,8 @@ export async function updateClient(
     `UPDATE oauth_clients
      SET name = ?, homepage = ?, redirect_uris = ?,
          post_logout_redirect_uris = ?, backchannel_logout_uri = ?,
-         allowed_scopes = ?, access = ?, allowed_emails = ?
+         allowed_scopes = ?, access = ?, allowed_emails = ?,
+         require_passkey = ?
      WHERE id = ? AND ${LIVE}`,
   )
     .bind(
@@ -354,6 +361,7 @@ export async function updateClient(
       JSON.stringify(next.allowedScopes),
       access,
       JSON.stringify(entries),
+      next.requirePasskey === true ? 1 : 0,
       id,
     )
     .run();
